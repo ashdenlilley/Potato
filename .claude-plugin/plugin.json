@@ -1,0 +1,44 @@
+{
+  "name": "potato",
+  "version": "0.1.0",
+  "description": "Feedback loops that let Claude Code agents run unattended: every edit is checked, the agent cannot finish while lint, types or tests are red, checks cannot be weakened, and every human correction is promoted up the pyramid into a check.",
+  "author": {
+    "name": "Ashden Lilley",
+    "url": "https://github.com/ashdenlilley"
+  },
+  "repository": "https://github.com/ashdenlilley/Potato",
+  "license": "MIT",
+  "keywords": [
+    "hooks",
+    "harness",
+    "verification",
+    "lint",
+    "feedback-loop",
+    "trust"
+  ],
+  "network": {
+    "hosts": [
+      "api.notion.com"
+    ]
+  },
+  "userConfig": {
+    "notion_summaries": {
+      "type": "boolean",
+      "title": "Publish project summaries to Notion",
+      "description": "Off by default. When on, a project summary (checks, gate results, lessons recorded) is appended to the Notion page below at the end of a session that did gated work. Nothing leaves this machine while this is off.",
+      "default": false
+    },
+    "notion_page": {
+      "type": "string",
+      "title": "Notion page",
+      "description": "URL or ID of the Notion page that summaries are appended to. Share that page with your Notion integration first.",
+      "default": ""
+    },
+    "notion_token": {
+      "type": "string",
+      "title": "Notion integration token",
+      "sensitive": true,
+      "description": "Internal integration token used only to append summaries to the page above. Stored in the system keychain, never in a settings file or the repository."
+    }
+  }
+}

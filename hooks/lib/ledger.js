@@ -1,0 +1,133 @@
+'use strict';
+// The ratchet. A correction opens locally; resolving it writes one committed file saying
+// which pyramid layer now holds the lesson. One file per entry so parallel agents never conflict.
+
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const { stateDir, readJson, writeJson } = require('./runtime');
+const { loadRules } = require('./rules');
+
+const LAYERS = ['codebase', 'static', 'verification', 'prose', 'human'];
+
+// Conservative on purpose: a miss costs nothing, a false hit costs the agent one dismiss command.
+const CORRECTION = [
+  /^\s*(no|nope)\s*[,.!:;-]/i,
+  /^\s*no\s+(that|this|it|not|don'?t|stop|you|we|i)\b/i,
+  /^\s*wrong\b/i,
+  /^\s*stop[,.!]/i,
+  /\b(don'?t|do not|never|stop)\s+(ever\s+)?(use|using|do|doing|add|adding|write|writing|create|creating|put|make|making|call|calling|import|touch|edit|change|changing|remove|delete|commit|push|mock|skip|leave|hardcode|assume)\b/i,
+  /\balways\s+(use|run|add|write|check|prefer|put|keep|ask|make|call|import)\b/i,
+  /\b(i|we)\s+(already\s+|just\s+)?(told|said|asked|mentioned)\b/i,
+  /\b(as|like)\s+i\s+(said|mentioned|told)\b/i,
+  /\byou\s+(forgot|missed|broke|ignored|keep|shouldn'?t|should not|didn'?t|did not|weren'?t supposed)\b/i,
+  /\bwhy\s+(did|are|do|would)\s+you\b/i,
+  /\b(that'?s|that is|this is|it'?s)\s+(wrong|incorrect|not right|not what|broken)\b/i,
+  /\b(revert|undo)\s+(that|this|it|your|the)\b/i,
+  /\bnot\s+what\s+i\s+(asked|wanted|meant)\b/i,
+  /\b(use|prefer)\s+\S+(\s+\S+){0,3}\s+instead(\s+of)?\b/i,
+];
+
+function looksLikeCorrection(prompt) {
+  if (!prompt || prompt.length > 2000) return false;
+  const t = prompt.trim();
+  if (!t || t.startsWith('/') || t.startsWith('#')) return false;
+  return CORRECTION.some((re) => re.test(t));
+}
+
+function openDir(root) {
+  return path.join(stateDir(root), 'open');
+}
+
+function ledgerDir(root) {
+  return path.join(root, '.potato', 'ledger');
+}
+
+function newId() {
+  return 'c-' + crypto.randomBytes(3).toString('hex');
+}
+
+function openCorrection(root, sid, prompt) {
+  const entry = { id: newId(), session: sid, at: new Date().toISOString(), prompt: prompt.trim().slice(0, 300) };
+  writeJson(path.join(openDir(root), `${entry.id}.json`), entry);
+  return entry;
+}
+
+function listOpen(root, sid) {
+  let names;
+  try {
+    names = fs.readdirSync(openDir(root));
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => readJson(path.join(openDir(root), n), null))
+    .filter((e) => e && (!sid || e.session === sid));
+}
+
+function closeOpen(root, id) {
+  const file = path.join(openDir(root), `${id}.json`);
+  const entry = readJson(file, null);
+  fs.rmSync(file, { force: true });
+  return entry;
+}
+
+// The ref must point at something real, or the "check" is just another promise.
+function verifyRef(root, layer, ref) {
+  if (layer === 'human') return null;
+  if (!ref) return `--ref is required for layer "${layer}" (a file path, or rule:<id> for a potato rule).`;
+  if (ref.startsWith('rule:')) {
+    const id = ref.slice(5);
+    return loadRules(root).rules.some((r) => r.id === id) ? null : `No potato rule "${id}" in .potato/rules.json.`;
+  }
+  const file = ref.replace(/:\d+(-\d+)?$/, '');
+  return fs.existsSync(path.join(root, file)) ? null : `--ref "${file}" does not exist in the project.`;
+}
+
+function resolve(root, opts) {
+  const layer = String(opts.layer || '').toLowerCase();
+  if (!LAYERS.includes(layer)) return { error: `--layer must be one of: ${LAYERS.join(', ')}.` };
+  if (!opts.lesson) return { error: '--lesson "<one line: what must not happen again>" is required.' };
+  if ((layer === 'prose' || layer === 'human') && !opts.whyNot)
+    return {
+      error: `Layer "${layer}" is the expensive end of the pyramid. Add --why-not "<why no type, lint rule or test can hold this>", or promote it higher.`,
+    };
+  const refError = verifyRef(root, layer, opts.ref);
+  if (refError) return { error: refError };
+  const open = opts.id ? closeOpen(root, opts.id) : null;
+  const id = opts.id || newId();
+  const date = new Date().toISOString().slice(0, 10);
+  const entry = { id, date, layer, lesson: String(opts.lesson).slice(0, 400), ref: opts.ref || null };
+  if (opts.whyNot) entry.whyNot = String(opts.whyNot).slice(0, 400);
+  if (open) entry.correction = open.prompt;
+  writeJson(path.join(ledgerDir(root), `${date}-${id}.json`), entry);
+  return { entry };
+}
+
+function dismiss(root, id) {
+  return closeOpen(root, id);
+}
+
+function list(root) {
+  let names;
+  try {
+    names = fs.readdirSync(ledgerDir(root)).sort();
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => readJson(path.join(ledgerDir(root), n), null))
+    .filter(Boolean);
+}
+
+function stats(root) {
+  const entries = list(root);
+  const byLayer = Object.fromEntries(LAYERS.map((l) => [l, 0]));
+  for (const e of entries) if (e.layer in byLayer) byLayer[e.layer]++;
+  const enforced = byLayer.codebase + byLayer.static + byLayer.verification;
+  return { total: entries.length, byLayer, enforced, share: entries.length ? Math.round((enforced / entries.length) * 100) : null };
+}
+
+module.exports = { LAYERS, looksLikeCorrection, openCorrection, listOpen, resolve, dismiss, list, stats, ledgerDir };

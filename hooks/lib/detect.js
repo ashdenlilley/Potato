@@ -1,0 +1,208 @@
+'use strict';
+// Find the project's own checks. Potato never invents a toolchain: it runs what the repo already has.
+
+const fs = require('fs');
+const path = require('path');
+
+const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'dist', 'build', 'out', 'venv', 'coverage']);
+const JS_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts'];
+const KIND_ORDER = { lint: 0, types: 1, test: 2, verify: 3 };
+
+function exists(...p) {
+  return fs.existsSync(path.join(...p));
+}
+
+function read(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+function onPath(bin) {
+  const exts = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : [''];
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    if (!dir) continue;
+    for (const e of exts) if (exists(dir, bin + e)) return path.join(dir, bin + e);
+  }
+  return null;
+}
+
+function q(s) {
+  return /^[A-Za-z0-9_./:@=-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, '\\$1')}"`;
+}
+
+function hasGlobbed(dir, re) {
+  try {
+    return fs.readdirSync(dir).some((n) => re.test(n));
+  } catch {
+    return false;
+  }
+}
+
+function detectJs(dir) {
+  if (!exists(dir, 'package.json')) return null;
+  let pkg;
+  try {
+    pkg = JSON.parse(read(path.join(dir, 'package.json')));
+  } catch {
+    pkg = {};
+  }
+  const scripts = pkg.scripts || {};
+  const pm = exists(dir, 'pnpm-lock.yaml')
+    ? 'pnpm'
+    : exists(dir, 'yarn.lock')
+      ? 'yarn'
+      : exists(dir, 'bun.lockb') || exists(dir, 'bun.lock')
+        ? 'bun'
+        : 'npm';
+  const bin = (name) => {
+    const p = path.join(dir, 'node_modules', '.bin', name);
+    return fs.existsSync(p) ? p : null;
+  };
+  const eslintCfg = hasGlobbed(dir, /^(\.eslintrc(\..+)?|eslint\.config\.[cm]?[jt]s)$/) || !!pkg.eslintConfig;
+  const biomeCfg = exists(dir, 'biome.json') || exists(dir, 'biome.jsonc');
+  const checks = [];
+  const onEdit = [];
+  const gaps = [];
+
+  if (scripts.lint) checks.push({ name: 'lint', kind: 'lint', run: `${pm} run lint` });
+  else if (eslintCfg && bin('eslint')) checks.push({ name: 'eslint', kind: 'lint', run: 'npx --no-install eslint .' });
+  else if (biomeCfg && bin('biome')) checks.push({ name: 'biome', kind: 'lint', run: 'npx --no-install biome lint .' });
+  else gaps.push('no JS/TS linter (add ESLint or Biome and a "lint" script)');
+
+  if (eslintCfg && bin('eslint')) onEdit.push({ name: 'eslint', exts: JS_EXT, argv: [bin('eslint')] });
+  else if (biomeCfg && bin('biome')) onEdit.push({ name: 'biome', exts: JS_EXT, argv: [bin('biome'), 'lint'] });
+
+  const tscript = ['typecheck', 'type-check', 'check-types', 'types', 'tsc'].find((s) => scripts[s]);
+  if (tscript) checks.push({ name: 'types', kind: 'types', run: `${pm} run ${tscript}` });
+  else if (exists(dir, 'tsconfig.json') && bin('tsc'))
+    checks.push({ name: 'tsc', kind: 'types', run: 'npx --no-install tsc --noEmit' });
+  else if (exists(dir, 'tsconfig.json')) gaps.push('tsconfig.json present but no typecheck script');
+  else gaps.push('no static types for JS (TypeScript would move mistakes up the pyramid)');
+
+  if (scripts.test && !/no test specified/.test(scripts.test))
+    checks.push({ name: 'test', kind: 'test', run: pm === 'npm' ? 'npm test --silent' : `${pm} run test` });
+  else gaps.push('no "test" script in package.json');
+
+  return { stack: 'js', checks, onEdit, gaps };
+}
+
+function detectPython(dir) {
+  const markers = ['pyproject.toml', 'setup.py', 'setup.cfg', 'requirements.txt', 'ruff.toml', '.ruff.toml'];
+  if (!markers.some((m) => exists(dir, m))) return null;
+  const pyproject = read(path.join(dir, 'pyproject.toml'));
+  const setupCfg = read(path.join(dir, 'setup.cfg'));
+  const bin = (name) => {
+    for (const v of ['.venv', 'venv']) {
+      const p = path.join(dir, v, process.platform === 'win32' ? 'Scripts' : 'bin', name);
+      if (fs.existsSync(p)) return p;
+    }
+    return onPath(name);
+  };
+  // What gets written into a command line: relative for a project venv, bare name for PATH.
+  const cmd = (name) => {
+    const p = bin(name);
+    return p && p.startsWith(dir + path.sep) ? q(path.relative(dir, p)) : name;
+  };
+  const checks = [];
+  const onEdit = [];
+  const gaps = [];
+
+  const ruff = bin('ruff');
+  if (ruff) {
+    checks.push({ name: 'ruff', kind: 'lint', run: `${cmd('ruff')} check .` });
+    onEdit.push({ name: 'ruff', exts: ['.py', '.pyi'], argv: [ruff, 'check', '--quiet'] });
+  } else {
+    gaps.push('no Python linter found (install ruff)');
+  }
+
+  const mypyCfg = exists(dir, 'mypy.ini') || exists(dir, '.mypy.ini') || /\[tool\.mypy\]/.test(pyproject) || /\[mypy\]/.test(setupCfg);
+  const pyrightCfg = exists(dir, 'pyrightconfig.json') || /\[tool\.pyright\]/.test(pyproject);
+  if (mypyCfg && bin('mypy')) checks.push({ name: 'mypy', kind: 'types', run: `${cmd('mypy')} .` });
+  else if (pyrightCfg && bin('pyright')) checks.push({ name: 'pyright', kind: 'types', run: cmd('pyright') });
+  else gaps.push('no Python type checker configured (mypy or pyright)');
+
+  const pytestCfg = exists(dir, 'pytest.ini') || /\[tool\.pytest/.test(pyproject) || exists(dir, 'tests') || exists(dir, 'test');
+  if (pytestCfg && bin('pytest')) checks.push({ name: 'pytest', kind: 'test', run: `${cmd('pytest')} -q`, okExit: [0, 5] });
+  else gaps.push('no pytest suite found');
+
+  return { stack: 'python', checks, onEdit, gaps };
+}
+
+function detectGo(dir) {
+  if (!exists(dir, 'go.mod') || !onPath('go')) return null;
+  const checks = [{ name: 'go vet', kind: 'lint', run: 'go vet ./...' }];
+  if (hasGlobbed(dir, /^\.golangci\.ya?ml$/) && onPath('golangci-lint'))
+    checks.push({ name: 'golangci-lint', kind: 'lint', run: 'golangci-lint run' });
+  checks.push({ name: 'go build', kind: 'types', run: 'go build ./...' });
+  checks.push({ name: 'go test', kind: 'test', run: 'go test ./...' });
+  return { stack: 'go', checks, onEdit: [{ name: 'go vet', exts: ['.go'], argv: ['go', 'vet'], pkgDir: true }], gaps: [] };
+}
+
+function detectRust(dir) {
+  if (!exists(dir, 'Cargo.toml') || !onPath('cargo')) return null;
+  const checks = [];
+  if (onPath('cargo-clippy')) checks.push({ name: 'clippy', kind: 'lint', run: 'cargo clippy --all-targets --quiet -- -D warnings' });
+  checks.push({ name: 'cargo check', kind: 'types', run: 'cargo check --all-targets --quiet' });
+  checks.push({ name: 'cargo test', kind: 'test', run: 'cargo test --quiet' });
+  return { stack: 'rust', checks, onEdit: [], gaps: onPath('cargo-clippy') ? [] : ['clippy not installed'] };
+}
+
+const DETECTORS = { js: detectJs, python: detectPython, go: detectGo, rust: detectRust };
+
+function subdirs(root) {
+  try {
+    return fs
+      .readdirSync(root, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIP_DIRS.has(d.name))
+      .map((d) => d.name)
+      .slice(0, 60);
+  } catch {
+    return [];
+  }
+}
+
+// Root first; for a stack the root does not own, look one level down (frontend/, backend/, ...).
+function autodetect(root) {
+  const found = [];
+  for (const fn of Object.values(DETECTORS)) {
+    const atRoot = fn(root);
+    if (atRoot) {
+      found.push({ ...atRoot, dir: '.' });
+      continue;
+    }
+    for (const d of subdirs(root)) {
+      const r = fn(path.join(root, d));
+      if (r) found.push({ ...r, dir: d });
+    }
+  }
+  const checks = [];
+  const onEdit = [];
+  const gaps = [];
+  for (const f of found) {
+    const tag = f.dir === '.' ? '' : `${f.dir}: `;
+    for (const c of f.checks) checks.push({ ...c, name: tag + c.name, cwd: f.dir });
+    for (const e of f.onEdit) onEdit.push({ ...e, cwd: f.dir });
+    for (const g of f.gaps) gaps.push(tag + g);
+  }
+  return { stacks: [...new Set(found.map((f) => f.stack))], checks, onEdit, gaps };
+}
+
+function resolve(root, cfg) {
+  const auto = autodetect(root);
+  let checks = Array.isArray(cfg.checks) ? cfg.checks : auto.checks;
+  checks = checks.concat(cfg.extraChecks || []).map((c) => ({ kind: 'verify', cwd: '.', ...c }));
+  checks.sort((a, b) => (KIND_ORDER[a.kind] ?? 3) - (KIND_ORDER[b.kind] ?? 3));
+  const onEdit = Array.isArray(cfg.onEdit) ? cfg.onEdit.map((e) => ({ cwd: '.', ...e })) : auto.onEdit;
+  const gaps = Array.isArray(cfg.checks) ? [] : auto.gaps.slice();
+  if (!checks.length) gaps.unshift('no checks detected: run /potato:init to wire up lint, types and tests');
+  else {
+    if (!checks.some((c) => c.kind === 'test')) gaps.push('no test command in the gate');
+    if (!checks.some((c) => c.kind === 'verify')) gaps.push('no runtime verification command (e2e, smoke run, property test)');
+  }
+  return { stacks: auto.stacks, checks, onEdit, gaps: [...new Set(gaps)], pinned: Array.isArray(cfg.checks) };
+}
+
+module.exports = { autodetect, resolve, onPath, q, JS_EXT };

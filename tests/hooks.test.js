@@ -1,0 +1,274 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
+
+const pre = (p, tool_name, tool_input) => hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name, tool_input });
+const post = (p, tool_name, tool_input) => hook(p, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name, tool_input });
+const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop', stop_hook_active: false });
+const say = (p, prompt) => hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt });
+const decision = (r) => r.json && r.json.hookSpecificOutput && r.json.hookSpecificOutput.permissionDecision;
+const ctx = (r) => (r.json && r.json.hookSpecificOutput && r.json.hookSpecificOutput.additionalContext) || '';
+
+test('SessionStart injects the loop and what gates the work; off mode is silent', () => {
+  const p = project({ '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const r = start(p);
+  assert.match(ctx(r), /POTATO MODE: gate/);
+  assert.match(ctx(r), /Gate: unit/);
+  assert.ok(ctx(r).length < 3500, 'injected prose stays small');
+  const off = project();
+  config(off, { mode: 'off' });
+  assert.equal(start(off).json, null);
+});
+
+test('guard: new suppressions and skipped tests are refused with a remedy', () => {
+  const p = project({ 'src/a.ts': 'export const a: number = 1;\n' });
+  start(p);
+  const f = path.join(p.dir, 'src/a.ts');
+  const deny = pre(p, 'Edit', { file_path: f, old_string: 'export const a', new_string: '// @ts-ignore\nexport const a' });
+  assert.equal(decision(deny), 'deny');
+  assert.match(deny.json.hookSpecificOutput.permissionDecisionReason, /Fix the code the check is complaining about/);
+  assert.equal(decision(pre(p, 'Write', { file_path: path.join(p.dir, 'src/a.test.ts'), content: 'it.skip("x", () => {})\n' })), 'deny');
+  assert.equal(pre(p, 'Edit', { file_path: f, old_string: '1', new_string: '2' }).json, null);
+  // Moving or removing an existing suppression is not adding one.
+  write(p.dir, { 'src/b.py': 'x = f()  # type: ignore\n' });
+  assert.equal(pre(p, 'Edit', { file_path: path.join(p.dir, 'src/b.py'), old_string: 'x = f()  # type: ignore', new_string: 'y = f()  # type: ignore' }).json, null);
+  assert.equal(pre(p, 'Write', { file_path: path.join(p.dir, 'docs/lint.md'), content: 'Avoid eslint-disable.\n' }).json, null);
+});
+
+test('guard: existing check config asks in gate mode, is refused in strict, and new config is allowed', () => {
+  const p = project({ 'tsconfig.json': '{"compilerOptions":{"strict":true}}\n' });
+  start(p);
+  const f = path.join(p.dir, 'tsconfig.json');
+  assert.equal(decision(pre(p, 'Edit', { file_path: f, old_string: 'true', new_string: 'false' })), 'ask');
+  assert.equal(pre(p, 'Write', { file_path: path.join(p.dir, 'eslint.config.js'), content: 'export default [];\n' }).json, null);
+  say(p, '/potato strict');
+  assert.equal(decision(pre(p, 'Edit', { file_path: f, old_string: 'true', new_string: 'false' })), 'deny');
+  say(p, '/potato advise');
+  const warned = pre(p, 'Edit', { file_path: f, old_string: 'true', new_string: 'false' });
+  assert.equal(decision(warned), undefined);
+  assert.match(ctx(warned), /Loosening it/);
+});
+
+test('guard: hook bypasses are refused, quoted text is not mistaken for flags, deleting tests asks', () => {
+  const p = project({ 'tests/a.test.js': '' });
+  start(p);
+  assert.equal(decision(pre(p, 'Bash', { command: 'git commit --no-verify -m wip' })), 'deny');
+  assert.equal(decision(pre(p, 'Bash', { command: 'git add -A && git commit -nm wip' })), 'deny');
+  assert.equal(decision(pre(p, 'Bash', { command: 'HUSKY=0 git push' })), 'deny');
+  assert.equal(pre(p, 'Bash', { command: 'git commit -m "document the -n and --no-verify flags"' }).json, null);
+  assert.equal(pre(p, 'Bash', { command: 'git commit --amend -m x' }).json, null);
+  assert.equal(pre(p, 'Bash', { command: 'git commit -uno -m x' }).json, null);
+  assert.equal(pre(p, 'Bash', { command: 'git config core.hooksPath .husky' }).json, null);
+  assert.equal(decision(pre(p, 'Bash', { command: 'git -c core.hooksPath=/dev/null commit -m x' })), 'deny');
+  assert.equal(pre(p, 'Bash', { command: 'rm tests/does-not-exist.log' }).json, null);
+  assert.equal(pre(p, 'Bash', { command: 'npm test' }).json, null);
+  assert.equal(decision(pre(p, 'Bash', { command: 'rm -rf tests' })), 'ask');
+  assert.equal(decision(pre(p, 'Bash', { command: 'git rm tests/a.test.js' })), 'ask');
+  assert.equal(pre(p, 'Bash', { command: 'rm -rf dist' }).json, null);
+});
+
+test('sense: a rule hit on a new line comes straight back with the remedy; clean edits are silent', () => {
+  const p = project({
+    'src/a.js': 'const a = 1;\n',
+    '.potato/rules.json': JSON.stringify({ rules: [{ id: 'no-timer', pattern: 'setTimeout\\(', message: 'Await the event instead of guessing with a timer.' }] }),
+  });
+  start(p);
+  const f = path.join(p.dir, 'src/a.js');
+  write(p.dir, { 'src/a.js': 'const a = 1;\nsetTimeout(go, 50);\n' });
+  const bad = post(p, 'Edit', { file_path: f, old_string: 'x', new_string: 'xy' });
+  assert.equal(bad.json.decision, 'block');
+  assert.match(bad.json.reason, /src\/a\.js:2 {2}\[no-timer\] Await the event/);
+  write(p.dir, { 'src/a.js': 'const a = 2;\n' });
+  assert.equal(post(p, 'Edit', { file_path: f, old_string: 'x', new_string: 'y' }).json, null);
+});
+
+test('sense: the project linter runs on the edited file (ruff)', { skip: !require('../hooks/lib/detect').onPath('ruff') }, () => {
+  const p = project({ 'pyproject.toml': '[project]\nname = "x"\nversion = "0"\n', 'app.py': 'x = 1\n' });
+  start(p);
+  write(p.dir, { 'app.py': 'import os\nx = 1\n' });
+  const r = post(p, 'Write', { file_path: path.join(p.dir, 'app.py'), content: 'import os\nx = 1\n' });
+  assert.equal(r.json.decision, 'block');
+  assert.match(r.json.reason, /F401/);
+});
+
+test('sense: growing a prose file gets the layer-4 nudge', () => {
+  const p = project({ 'CLAUDE.md': '# Rules\n' });
+  start(p);
+  write(p.dir, { 'CLAUDE.md': '# Rules\n- never use setTimeout\n' });
+  const r = post(p, 'Edit', { file_path: path.join(p.dir, 'CLAUDE.md'), old_string: '# Rules', new_string: '# Rules\n- never use setTimeout' });
+  assert.match(ctx(r), /prose, layer 4/);
+  assert.equal(r.json.decision, undefined);
+});
+
+test('gate: silent when nothing changed, blocks while red, goes quiet on green, and does not rerun on an unchanged tree', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  config(p, { checks: [{ name: 'lint', kind: 'lint', run: FAIL }, { name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  assert.equal(stop(p).json, null, 'no change since session start: no gate');
+
+  write(p.dir, { 'src/a.js': 'b\n' });
+  const red = stop(p);
+  assert.equal(red.json.decision, 'block');
+  assert.match(red.json.reason, /RED \(attempt 1\/5\)/);
+  assert.match(red.json.reason, /boom: expected 1 got 2/);
+  assert.match(red.json.reason, /not run until the above is green: unit/);
+
+  config(p, { checks: [{ name: 'lint', kind: 'lint', run: PASS }, { name: 'unit', kind: 'test', run: PASS }] });
+  const green = stop(p);
+  assert.equal(green.json.decision, undefined);
+  assert.match(green.json.systemMessage, /✓ lint · ✓ unit/);
+  assert.equal(stop(p).json, null, 'already verified: silent');
+});
+
+test('gate: after maxAttempts it releases to the human instead of looping forever', () => {
+  const p = project();
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }], gate: { maxAttempts: 2 } });
+  start(p);
+  write(p.dir, { 'x.js': '1\n' });
+  assert.equal(stop(p).json.decision, 'block');
+  assert.equal(stop(p).json.decision, 'block');
+  const released = stop(p);
+  assert.equal(released.json.decision, undefined);
+  assert.match(released.json.systemMessage, /still RED after 2 attempts/);
+  assert.equal(stop(p).json, null, 'same tree after release: do not nag');
+});
+
+test('gate: advise mode reports without blocking', () => {
+  const p = project();
+  config(p, { mode: 'advise', checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  start(p);
+  write(p.dir, { 'x.js': '1\n' });
+  const r = stop(p);
+  assert.equal(r.json.decision, undefined);
+  assert.match(ctx(r), /RED/);
+});
+
+test('gate: a suppression written around the guard (via the shell) is still caught in the diff', () => {
+  const p = project({ 'src/a.ts': 'export const a = 1;\n' });
+  start(p);
+  write(p.dir, { 'src/a.ts': '// @ts-nocheck\nexport const a = 1;\n' });
+  const r = stop(p);
+  assert.equal(r.json.decision, 'block');
+  assert.match(r.json.reason, /no-new-suppression/);
+});
+
+test('gate: changes committed mid-session are still gated against the session baseline', () => {
+  const p = project({ 'src/a.ts': 'export const a = 1;\n' });
+  start(p);
+  write(p.dir, { 'src/a.ts': '// @ts-nocheck\nexport const a = 1;\n' });
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'sneak']);
+  assert.equal(stop(p).json.decision, 'block');
+});
+
+test('gate: strict mode blocks on changed check config; gate mode flags it for the human', () => {
+  const p = project({ 'tsconfig.json': '{"strict":true}\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  write(p.dir, { 'tsconfig.json': '{"strict":false}\n' });
+  assert.match(stop(p).json.systemMessage, /check config changed: tsconfig\.json/);
+  const s = project({ 'tsconfig.json': '{"strict":true}\n' });
+  config(s, { mode: 'strict' });
+  sh(s.dir, 'git', ['add', '-A']);
+  start(s);
+  write(s.dir, { 'tsconfig.json': '{"strict":false}\n' });
+  assert.equal(stop(s).json.decision, 'block');
+});
+
+test('ratchet: a correction opens, blocks the stop, and resolving it writes a committed ledger entry', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  start(p);
+  assert.equal(say(p, "don't use timers to fix ordering").json, null, 'first prompt is a request, not a correction');
+  const c = say(p, "no, don't use setTimeout to fix ordering bugs");
+  const id = ctx(c).match(/c-[0-9a-f]{6}/)[0];
+  assert.match(ctx(c), /potato rule add/);
+
+  const blocked = stop(p);
+  assert.equal(blocked.json.decision, 'block');
+  assert.match(blocked.json.reason, new RegExp(id));
+
+  assert.notEqual(cli(p, ['ledger', 'resolve', id, '--layer', 'prose', '--lesson', 'no timers', '--ref', 'README.md']).code, 0, 'prose needs --why-not');
+  assert.notEqual(cli(p, ['ledger', 'resolve', id, '--layer', 'static', '--lesson', 'no timers', '--ref', 'rule:nope']).code, 0, 'ref must exist');
+  const add = cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--message', 'Await the event instead of guessing with a timer.', '--bad', 'setTimeout(f, 0)', '--good', 'await ready']);
+  assert.equal(add.code, 0, add.err);
+  const ok = cli(p, ['ledger', 'resolve', id, '--layer', 'static', '--lesson', 'no timers for ordering', '--ref', 'rule:no-timer']);
+  assert.equal(ok.code, 0, ok.err);
+
+  const files = fs.readdirSync(path.join(p.dir, '.potato/ledger'));
+  assert.equal(files.length, 1);
+  const entry = JSON.parse(fs.readFileSync(path.join(p.dir, '.potato/ledger', files[0]), 'utf8'));
+  assert.equal(entry.layer, 'static');
+  assert.equal(entry.ref, 'rule:no-timer');
+  const done = stop(p);
+  assert.ok(!done.json || !done.json.decision, 'resolved: free to finish');
+});
+
+test('ratchet: a ledger entry that quotes a suppression marker does not trip the gate', () => {
+  const p = project();
+  start(p);
+  say(p, 'hello');
+  const id = ctx(say(p, "no, don't add // @ts-ignore above functions, fix the type")).match(/c-[0-9a-f]{6}/)[0];
+  const r = cli(p, ['ledger', 'resolve', id, '--layer', 'human', '--lesson', 'fix types, never silence them', '--why-not', 'already enforced by the guard']);
+  assert.equal(r.code, 0, r.err);
+  write(p.dir, { 'data/fixture.json': '{"note": "eslint-disable"}\n' });
+  const done = stop(p);
+  assert.ok(!done.json || !done.json.decision, JSON.stringify(done.json));
+});
+
+test('ratchet: a false positive costs one dismiss', () => {
+  const p = project();
+  start(p);
+  say(p, 'hello');
+  const id = ctx(say(p, 'never mind the above, always use tabs here')).match(/c-[0-9a-f]{6}/)[0];
+  assert.equal(cli(p, ['ledger', 'dismiss', id]).code, 0);
+  assert.equal(stop(p).json, null);
+});
+
+test('modes: /potato switches and reports; off silences every hook', () => {
+  const p = project({ 'src/a.ts': 'a\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  start(p);
+  assert.match(ctx(say(p, '/potato')), /POTATO MODE ACTIVE: gate/);
+  assert.match(ctx(say(p, '/potato off')), /POTATO MODE OFF/);
+  write(p.dir, { 'src/a.ts': '// @ts-ignore\nb\n' });
+  assert.equal(pre(p, 'Write', { file_path: path.join(p.dir, 'src/a.ts'), content: '// @ts-ignore\n' }).json, null);
+  assert.equal(stop(p).json, null);
+  assert.match(ctx(say(p, '/potato gate')), /POTATO MODE: gate/);
+  assert.equal(stop(p).json.decision, 'block');
+});
+
+test('review: a large green change is sent to the independent reviewer once', () => {
+  const p = project();
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }], review: { suggestAtLines: 10 } });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  write(p.dir, { 'big.js': Array.from({ length: 40 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n' });
+  const r = stop(p);
+  assert.equal(r.json.decision, 'block');
+  assert.match(r.json.reason, /potato:reviewer/);
+  assert.equal(stop(p).json, null, 'asked once, tree unchanged');
+});
+
+test('subagents that write get the short loop; read-only ones get nothing', () => {
+  const p = project();
+  start(p);
+  assert.match(ctx(hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type: 'general-purpose' })), /POTATO MODE: gate/);
+  assert.equal(hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type: 'Explore' }).json, null);
+});
+
+test('a hook fed garbage exits 0 and stays out of the way', () => {
+  const p = project();
+  for (const s of ['potato-activate.js', 'potato-prompt.js', 'potato-guard.js', 'potato-sense.js', 'potato-gate.js', 'potato-end.js', 'potato-subagent.js']) {
+    const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'hooks', s)], {
+      cwd: p.dir,
+      input: 'not json',
+      encoding: 'utf8',
+      env: { ...process.env, POTATO_STATE_DIR: p.state },
+    });
+    assert.equal(r.status, 0, `${s}: ${r.stderr}`);
+  }
+});

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://anthropic.com/claude-code/marketplace.schema.json",
+  "name": "potato",
+  "description": "Trust your agents more by moving every fix up the pyramid: codebase, static analysis, verification, prose, human review.",
+  "owner": { "name": "Ashden Lilley", "url": "https://github.com/ashdenlilley" },
+  "plugins": [
+    {
+      "name": "potato",
+      "description": "Deterministic feedback loops for unattended Claude Code agents: edit checks, a Stop gate, guards against weakened checks, and a ratchet that turns corrections into checks.",
+      "source": "./",
+      "category": "development"
+    }
+  ]
+}

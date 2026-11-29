@@ -1,0 +1,58 @@
+'use strict';
+// PostToolUse on file edits: the fast loop. Rules and the per-file linter run now, so the
+// agent hears about a mistake one tool call after making it instead of at the end.
+
+const path = require('path');
+const rt = require('./lib/runtime');
+const git = require('./lib/git');
+const rules = require('./lib/rules');
+const detect = require('./lib/detect');
+const checks = require('./lib/checks');
+
+rt.run(async () => {
+  const input = await rt.readStdin();
+  const root = rt.findRoot(input.cwd);
+  const sid = input.session_id || 'none';
+  const ti = input.tool_input || {};
+  const file = ti.file_path || ti.notebook_path;
+  if (!file) return;
+  const rel = rt.relTo(root, path.resolve(input.cwd || root, file));
+  if (rel.startsWith('..')) return;
+  rt.recordTouched(root, sid, rel);
+
+  const cfg = rt.loadConfig(root);
+  const state = rt.loadSession(root, sid);
+  const mode = state ? state.mode : rt.defaultMode(cfg);
+  if (mode === 'off') return;
+
+  const sections = [];
+  const base = git.validBase(root, state && state.baseline ? state.baseline.head : null);
+  const scan = rules.scanFiles(root, [rel], { mode: 'added', base });
+  if (scan.hits.length) sections.push(`potato rules:\n${rules.formatHits(scan.hits, 15)}`);
+
+  const failures = checks.runOnEdit(root, rel, detect.resolve(root, cfg).onEdit);
+  for (const f of failures) sections.push(`${f.name}:\n${f.output}`);
+
+  let nudge = '';
+  const isProse = cfg.prose.files.includes(rel) || rules.matchGlob(rel, '.claude/rules/**');
+  const grew = input.tool_name === 'Write' || String(ti.new_string || '').length > String(ti.old_string || '').length;
+  if (isProse && grew) {
+    const n = rules.allLines(root, rel).length;
+    const over = n > cfg.prose.budget ? ` It is now ${n} lines, over the ${cfg.prose.budget}-line budget.` : '';
+    nudge = `potato: ${rel} is prose, layer 4. Every line is re-read on every task and can still be missed.${over} If what you added is a rule with no exceptions, make it a check (\`potato rule add\`, a lint rule, a type, a test) and delete the line. Keep prose for judgment only.`;
+  }
+
+  if (!sections.length && !nudge) return;
+  const out = {};
+  if (sections.length) {
+    rt.logEvent(root, { sid, type: 'sense', file: rel, failed: failures.map((f) => f.name).concat(scan.hits.length ? ['rules'] : []) });
+    const text = `potato: ${rel} fails a check. Fix the root cause now, before building on it.\n\n${sections.join('\n\n')}`;
+    if (mode === 'advise') nudge = nudge ? `${text}\n\n${nudge}` : text;
+    else {
+      out.decision = 'block';
+      out.reason = text;
+    }
+  }
+  if (nudge) out.hookSpecificOutput = { hookEventName: 'PostToolUse', additionalContext: nudge };
+  rt.emit(out);
+});

@@ -1,0 +1,19 @@
+{
+  "name": "potato-claude-plugin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Claude Code hook plugin: feedback loops that push every fix up the pyramid.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "lint": "eslint . bin/potato",
+    "test": "node --test tests/*.test.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0"
+  }
+}

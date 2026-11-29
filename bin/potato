@@ -1,0 +1,241 @@
+#!/usr/bin/env node
+'use strict';
+// potato CLI. On PATH inside Claude Code's Bash tool while the plugin is enabled.
+// Everything here only ever strengthens: rules can be added, not removed; lessons recorded, not erased.
+
+const fs = require('fs');
+const path = require('path');
+const lib = path.join(__dirname, '..', 'hooks', 'lib');
+const rt = require(path.join(lib, 'runtime'));
+const rules = require(path.join(lib, 'rules'));
+const git = require(path.join(lib, 'git'));
+const detect = require(path.join(lib, 'detect'));
+const checks = require(path.join(lib, 'checks'));
+const ledger = require(path.join(lib, 'ledger'));
+const instructions = require(path.join(lib, 'instructions'));
+const summary = require(path.join(lib, 'summary'));
+
+const HELP = `potato: push every fix up the pyramid.
+
+  potato status                         mode, detected checks, gaps, ledger
+  potato doctor                         run every gate check once and report (establish a green baseline)
+  potato check [--all] [--base <ref>]   run potato rules: changed lines (default), all files, or since a ref
+  potato init                           create .potato/ (config, rules, vendored CI runner)
+
+  potato rule add --id <id> --pattern "<regex>" --message "<what to do instead>"
+                  [--paths "<glob,glob>"] [--except "<glob,glob>"] [--flags i]
+                  [--bad "<text that must match>"] [--good "<text that must not match>"]
+  potato rule list
+
+  potato ledger resolve <id> --layer codebase|static|verification|prose|human
+                  --lesson "<one line>" [--ref <file[:line]|rule:id>] [--why-not "<reason>"]
+  potato ledger add     (same flags, no id: record a lesson nobody had to correct you on)
+  potato ledger dismiss <id>
+  potato ledger open | list
+
+  potato summary [--publish]            project summary as markdown; --publish appends it to Notion
+`;
+
+function parse(argv) {
+  const pos = [];
+  const flags = {};
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+      const next = argv[i + 1];
+      if (next === undefined || next.startsWith('--')) flags[key] = true;
+      else flags[key] = argv[++i];
+    } else pos.push(a);
+  }
+  return { pos, flags };
+}
+
+function fail(msg) {
+  console.error(`potato: ${msg}`);
+  process.exit(1);
+}
+
+function list(v) {
+  return typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+}
+
+function cmdStatus(root) {
+  const cfg = rt.loadConfig(root);
+  console.log(`mode: ${rt.defaultMode(cfg)} (project default; /potato <off|advise|gate|strict> switches a session)`);
+  console.log(instructions.status(root, cfg, detect.resolve(root, cfg)));
+  const open = ledger.listOpen(root);
+  if (open.length) console.log(`Open corrections: ${open.map((e) => e.id).join(', ')}`);
+}
+
+function cmdDoctor(root) {
+  const cfg = rt.loadConfig(root);
+  const plan = detect.resolve(root, cfg);
+  if (!plan.checks.length) fail('no checks detected. Add them under "checks" in .potato/config.json (potato init creates it).');
+  let red = 0;
+  for (const c of plan.checks) {
+    const r = checks.runCheck(root, c, { timeout: cfg.gate.checkTimeout, outputChars: 1500 });
+    console.log(`${r.ok ? '✓' : '✗'} ${c.kind.padEnd(6)} ${c.name}  (${(r.ms / 1000).toFixed(1)}s)  ${c.run}`);
+    if (!r.ok) {
+      red++;
+      console.log(r.output.replace(/^/gm, '    '));
+    }
+  }
+  for (const g of plan.gaps) console.log(`gap: ${g}`);
+  if (red) fail(`${red} check(s) red. The gate will block on these; start from green.`);
+  console.log('All green. This is the baseline agents are held to.');
+}
+
+function cmdCheck(root, flags) {
+  const cfg = rt.loadConfig(root);
+  let files;
+  let opts;
+  if (flags.all) {
+    files = git.isRepo(root) ? git.git(root, ['ls-files']).out.split('\n').filter(Boolean) : [];
+    opts = { mode: 'all' };
+  } else {
+    let base = typeof flags.base === 'string' ? flags.base : null;
+    if (base) {
+      const mb = git.git(root, ['merge-base', base, 'HEAD']);
+      if (mb.ok) base = mb.out.trim();
+    }
+    files = git.changedSince(root, base).filter((c) => c.code !== 'D').map((c) => c.path);
+    opts = { mode: 'added', base: git.validBase(root, base), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude };
+  }
+  const res = rules.scanFiles(root, files, opts);
+  if (res.error) console.error(res.error);
+  if (res.hits.length) {
+    console.error(rules.formatHits(res.hits, 200));
+    fail(`${res.hits.length} violation(s) in ${flags.all ? 'tracked files' : 'changed lines'}.`);
+  }
+  console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
+}
+
+function cmdInit(root) {
+  const dir = path.join(root, '.potato');
+  fs.mkdirSync(dir, { recursive: true });
+  const made = [];
+  const write = (name, content) => {
+    const f = path.join(dir, name);
+    if (fs.existsSync(f)) return;
+    fs.writeFileSync(f, content);
+    made.push(`.potato/${name}`);
+  };
+  write('config.json', JSON.stringify({ mode: 'gate', extraChecks: [], prose: { budget: 200 } }, null, 2) + '\n');
+  write('rules.json', JSON.stringify({ rules: [] }, null, 2) + '\n');
+  const runner = path.join(dir, 'check.js');
+  const src = fs.readFileSync(path.join(lib, 'rules.js'), 'utf8');
+  if (!fs.existsSync(runner) || fs.readFileSync(runner, 'utf8') !== src) {
+    fs.writeFileSync(runner, src);
+    made.push('.potato/check.js');
+  }
+  console.log(made.length ? `Wrote ${made.join(', ')}.` : '.potato/ is already set up.');
+  const plan = detect.resolve(root, rt.loadConfig(root));
+  console.log(plan.checks.length ? 'Detected gate:' : 'No checks detected. Add them under "checks" in .potato/config.json:');
+  for (const c of plan.checks) console.log(`  ${c.kind.padEnd(6)} ${c.name}: ${c.run}${c.cwd && c.cwd !== '.' ? `  (in ${c.cwd}/)` : ''}`);
+  if (!plan.checks.length) console.log('  { "name": "test", "kind": "test", "run": "<command>" }   kinds: lint, types, test, verify');
+  for (const g of plan.gaps) console.log(`  gap: ${g}`);
+  console.log('\nCI (so the rules hold for humans and other tools too):\n  node .potato/check.js --base origin/main');
+  console.log('Next: `potato doctor` to confirm the baseline is green, then commit .potato/.');
+}
+
+function cmdRule(root, sub, flags) {
+  const file = rules.rulesPath(root);
+  const data = rt.readJson(file, { rules: [] });
+  if (!Array.isArray(data.rules)) data.rules = [];
+  if (sub === 'list') {
+    if (!data.rules.length) return console.log('No potato rules yet.');
+    for (const r of data.rules) console.log(`${r.id}  /${r.pattern}/${r.flags || ''}  ${(r.paths || ['**']).join(',')}\n    ${r.message}`);
+    return;
+  }
+  if (sub !== 'add') fail('usage: potato rule add|list (rules are removed by a human editing .potato/rules.json)');
+  for (const k of ['id', 'pattern', 'message']) if (typeof flags[k] !== 'string') fail(`--${k} is required.`);
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(flags.id)) fail('--id must be kebab-case.');
+  if (data.rules.some((r) => r.id === flags.id)) fail(`rule "${flags.id}" already exists.`);
+  if (flags.message.trim().length < 20)
+    fail('--message is read by the next agent that trips the rule. Say what to do instead and why, in a full sentence.');
+  let re;
+  try {
+    re = new RegExp(flags.pattern, typeof flags.flags === 'string' ? flags.flags.replace(/[gy]/g, '') : '');
+  } catch (e) {
+    fail(`--pattern is not a valid regular expression: ${e.message}`);
+  }
+  if (typeof flags.bad === 'string' && !re.test(flags.bad)) fail('--bad does not match the pattern, so the rule would miss the mistake it is for.');
+  if (typeof flags.good === 'string' && re.test(flags.good)) fail('--good matches the pattern, so the rule would flag correct code.');
+  const rule = { id: flags.id, pattern: flags.pattern, message: flags.message.trim() };
+  if (typeof flags.flags === 'string') rule.flags = flags.flags;
+  if (list(flags.paths)) rule.paths = list(flags.paths);
+  if (list(flags.except)) rule.except = list(flags.except);
+  rule.added = new Date().toISOString().slice(0, 10);
+  data.rules.push(rule);
+  rt.writeJson(file, data);
+  console.log(`Added rule "${rule.id}". It now fails any newly written line that matches, on edit, at the gate, and in CI.`);
+  if (git.isRepo(root)) {
+    let backlog = 0;
+    for (const f of git.git(root, ['ls-files']).out.split('\n').filter(Boolean)) {
+      if (rules.ruleApplies(rule, f)) backlog += rules.allLines(root, f).filter((l) => re.test(l.text)).length;
+    }
+    if (backlog) console.log(`Backlog: ${backlog} existing line(s) already match. New code is stopped now; clean up the old with \`potato check --all\`.`);
+  }
+  console.log(`Record the lesson:  potato ledger resolve <id> --layer static --ref rule:${rule.id} --lesson "..."`);
+}
+
+function cmdLedger(root, sub, pos, flags) {
+  if (sub === 'open') {
+    const open = ledger.listOpen(root);
+    if (!open.length) return console.log('No open corrections.');
+    for (const e of open) console.log(`${e.id}  ${e.at.slice(0, 16)}  "${e.prompt.replace(/\s+/g, ' ').slice(0, 120)}"`);
+    return;
+  }
+  if (sub === 'list') {
+    const s = ledger.stats(root);
+    for (const e of ledger.list(root)) console.log(`${e.date}  ${e.layer.padEnd(12)} ${e.lesson}${e.ref ? `  (${e.ref})` : ''}`);
+    console.log(s.total ? `\n${s.total} lesson(s); ${s.share}% held by code or checks.` : 'Ledger is empty.');
+    return;
+  }
+  if (sub === 'dismiss') {
+    if (!pos[0]) fail('usage: potato ledger dismiss <id>');
+    return console.log(ledger.dismiss(root, pos[0]) ? `Dismissed ${pos[0]}.` : `No open correction ${pos[0]}.`);
+  }
+  if (sub === 'resolve' || sub === 'add') {
+    const id = sub === 'resolve' ? pos[0] : undefined;
+    if (sub === 'resolve' && !id) fail('usage: potato ledger resolve <id> --layer ... --lesson "..." [--ref ...]');
+    if (id && !ledger.listOpen(root).some((e) => e.id === id)) fail(`no open correction ${id}. Use \`potato ledger add\` for a lesson with no id.`);
+    const r = ledger.resolve(root, {
+      id,
+      layer: flags.layer,
+      lesson: typeof flags.lesson === 'string' ? flags.lesson : '',
+      ref: typeof flags.ref === 'string' ? flags.ref : '',
+      whyNot: typeof flags.whyNot === 'string' ? flags.whyNot : '',
+    });
+    if (r.error) fail(r.error);
+    console.log(`Recorded ${r.entry.id} at layer "${r.entry.layer}" in .potato/ledger/. Commit it with the change.`);
+    return;
+  }
+  fail('usage: potato ledger resolve|add|dismiss|open|list');
+}
+
+async function cmdSummary(root, flags) {
+  process.stdout.write(summary.toMarkdown(summary.build(root)));
+  if (!flags.publish) return;
+  const r = await summary.publish(root, { page: typeof flags.page === 'string' ? flags.page : undefined });
+  if (r.ok) console.log(`\nAppended to Notion page ${r.page}.`);
+  else fail(`not published: ${r.reason}. With the Notion connector, append the markdown above to the project page instead.`);
+}
+
+async function main() {
+  const { pos, flags } = parse(process.argv.slice(2));
+  const cmd = pos.shift();
+  if (!cmd || cmd === 'help' || flags.help) return process.stdout.write(HELP);
+  const root = rt.findRoot(process.cwd());
+  if (cmd === 'status') return cmdStatus(root);
+  if (cmd === 'doctor') return cmdDoctor(root);
+  if (cmd === 'check') return cmdCheck(root, flags);
+  if (cmd === 'init') return cmdInit(root);
+  if (cmd === 'rule') return cmdRule(root, pos.shift(), flags);
+  if (cmd === 'ledger') return cmdLedger(root, pos.shift(), pos, flags);
+  if (cmd === 'summary') return cmdSummary(root, flags);
+  fail(`unknown command "${cmd}". Run \`potato help\`.`);
+}
+
+main().catch((e) => fail(e && e.message ? e.message : String(e)));
