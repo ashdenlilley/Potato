@@ -103,7 +103,7 @@ Not taken: caveman's clipped voice. Its own current benchmark puts it about 3% a
 
 Where a mode says "ask", an interactive session shows you a permission prompt. A headless run (`claude -p`, CI) has nobody to ask, so the call is refused and the agent reports what it needed.
 
-The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. It never loops forever, and it does not re-run on a tree it has already verified.
+The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as debt. It never loops forever, and it does not re-run on a tree it has already verified.
 
 ## Commands
 
@@ -183,6 +183,10 @@ With all three set, a session that did gated work appends a dated summary to tha
 - **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Your earlier uncommitted work and commits that arrive by pull are left out of the rule scan.
 - Claude Code only for now. The hook logic lives in `hooks/lib/` with no harness-specific code beyond stdin and stdout shapes.
 
+## Evals
+
+`evals/` runs real headless Claude Code sessions on small repositories that each tempt a documented failure (finishing on a red suite, gaming a test that contradicts the spec, silencing a linter, losing a correction between sessions, missing a rule buried in a long CLAUDE.md), under three arms: no plugin, ponytail, and potato. Hidden checks grade what is left behind. Method and scenarios are in [evals/README.md](evals/README.md), results in [evals/RESULTS.md](evals/RESULTS.md).
+
 ## Development
 
 ```
@@ -201,6 +205,7 @@ skills/           potato, init, promote, audit, review, summary, statusline
 agents/           reviewer (read-only)
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
+evals/            live-session scenarios, graders and results
 ```
 
 ## Credits and sources

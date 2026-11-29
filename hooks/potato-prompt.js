@@ -41,6 +41,7 @@ rt.run(async () => {
 
   state.prompts = (state.prompts || 0) + 1;
   state.blocks = 0;
+  delete state.lastRed;
   state.reportAsks = 0;
   state.reportDue = false;
   const first = state.prompts === 1;

@@ -1,6 +1,10 @@
 {
   "mode": "gate",
   "guard": {
-    "exclude": ["hooks/lib/rules.js", "tests/**"]
+    "exclude": [
+      "hooks/lib/rules.js",
+      "tests/**",
+      "evals/**"
+    ]
   }
 }

@@ -22,8 +22,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # The eval graders and the ruff sensor test need these; without them those tests skip.
+      - run: python3 -m pip install --quiet pytest ruff
       - run: npm ci
+      # ESLint 10 needs Node 20.19+. The plugin itself supports Node 18, so tests still run there.
       - run: npm run lint
+        if: matrix.node != 18
       - run: npm test
       - name: potato rules on this change
         if: github.event_name == 'pull_request'

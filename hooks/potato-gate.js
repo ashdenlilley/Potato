@@ -188,9 +188,15 @@ rt.run(async () => {
       return;
     }
 
-    if (state.blocks > max) {
+    // Stopping again with the tree untouched and the same failures is the agent saying it cannot fix this
+    // from here. Asking three more times buys nothing, so hand back now.
+    const after = git.fingerprint(root, touched);
+    const stuck = !!state.lastRed && state.lastRed.key === settledKey(after) && state.lastRed.failed === failed.join(',');
+    state.lastRed = { key: settledKey(after), failed: failed.join(',') };
+    if (state.blocks > max || stuck) {
       // Unverified work handed back is debt, written where the next person will see it.
-      const what = `Gate released red after ${max} attempts; failing: ${failed.join(', ')}`;
+      const attempts = stuck ? state.blocks - 1 : max;
+      const what = `Gate released red after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' with no further change' : ''}; failing: ${failed.join(', ')}`;
       if (!ledger.listDebt(root).some((d) => d.auto && d.what === what))
         ledger.addDebt(root, { what, upgrade: 'before this work is merged or built on', auto: true });
       state.blocks = 0;
@@ -199,7 +205,7 @@ rt.run(async () => {
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'released', failed, ms: tookMs });
       rt.emit({
-        systemMessage: `potato: gate still RED after ${max} attempts, handing back to you. Failing: ${failed.join(', ')}. This work is not verified.`,
+        systemMessage: `potato: gate still RED after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' and no further change' : ''}, handing back to you. Failing: ${failed.join(', ')}. This work is not verified.`,
       });
       return;
     }
@@ -211,7 +217,7 @@ rt.run(async () => {
       decision: 'block',
       reason:
         `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.\n\n${body}\n\n` +
-        `Do not suppress, skip or weaken a check to get green. If a failure predates your work or cannot be fixed from here, say so plainly; after ${max} attempts the gate releases and reports the failures to the human.`,
+        `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
     });
     return;
   }
@@ -221,6 +227,7 @@ rt.run(async () => {
   state.blocks = 0;
   delete state.releasedAt;
   delete state.advisedAt;
+  delete state.lastRed;
   if (ran.length) {
     state.gate = { result: 'green', at: Date.now(), checks: ran.length };
     rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });
