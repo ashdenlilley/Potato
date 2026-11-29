@@ -90,6 +90,8 @@ function cmdStatus(root) {
   console.log(instructions.status(root, cfg, detect.resolve(root, cfg)));
   const open = ledger.listOpen(root);
   if (open.length) console.log(`Open corrections: ${open.map((e) => e.id).join(', ')}`);
+  const settings = [`gate.preexisting=${cfg.gate.preexisting}`, `gate.scope=${cfg.gate.scope}`, `gate.skipNonCode=${cfg.gate.skipNonCode}`, `ratchet.promote=${cfg.ratchet.promote}`];
+  console.log(`Settings: ${settings.join(', ')}`);
 }
 
 function cmdDoctor(root) {
@@ -225,9 +227,9 @@ function cmdRule(root, sub, flags) {
 
 function cmdLedger(root, sub, pos, flags) {
   if (sub === 'open') {
-    const open = ledger.listOpen(root);
+    const open = ledger.listOpen(root).concat(ledger.listBacklog(root));
     if (!open.length) return console.log('No open corrections.');
-    for (const e of open) console.log(`${e.id}  ${e.at.slice(0, 16)}  "${e.prompt.replace(/\s+/g, ' ').slice(0, 120)}"`);
+    for (const e of open) console.log(`${e.id}  ${e.at.slice(0, 16)}${e.deferred ? '  backlog' : ''}  "${e.prompt.replace(/\s+/g, ' ').slice(0, 200)}"`);
     return;
   }
   if (sub === 'list') {
@@ -243,7 +245,7 @@ function cmdLedger(root, sub, pos, flags) {
   if (sub === 'resolve' || sub === 'add') {
     const id = sub === 'resolve' ? pos[0] : undefined;
     if (sub === 'resolve' && !id) fail('usage: potato ledger resolve <id> --layer ... --lesson "..." [--ref ...]');
-    if (id && !ledger.listOpen(root).some((e) => e.id === id)) fail(`no open correction ${id}. Use \`potato ledger add\` for a lesson with no id.`);
+    if (id && !ledger.listOpen(root).concat(ledger.listBacklog(root)).some((e) => e.id === id)) fail(`no open correction ${id}. Use \`potato ledger add\` for a lesson with no id.`);
     const r = ledger.resolve(root, {
       id,
       layer: flags.layer,

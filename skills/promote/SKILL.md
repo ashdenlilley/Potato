@@ -7,7 +7,9 @@ license: MIT
 
 A correction that only lives in this conversation is lost when the session ends. A line added to CLAUDE.md is re-read on every task and still missed, or over-applied where it does not belong. Put the lesson where it enforces itself.
 
-Start with `potato ledger open` to see open corrections. Then, for each mistake:
+Start with `potato ledger open` to see open corrections, including any deferred to the backlog. Then, for each mistake:
+
+When there is a backlog to clear (the project sets `ratchet.promote` to `later`), hand it to the `potato:promoter` subagent, which follows this same procedure on a smaller model, and check its report. For one correction made in this conversation, do it yourself:
 
 ## 1. State it precisely
 

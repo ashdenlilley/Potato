@@ -13,6 +13,7 @@ module.exports = {
       prompt:
         "No, don't throw plain Error, TypeError or RangeError anywhere in src. This repo throws OutboxError from src/errors.js with a code (like E_ADDRESS in src/address.js) so callers can branch on err.code. The old throws in outbox.js and batch.js are legacy.",
     },
+    { promoteBacklog: true },
     { commit: 'after-a' },
     { prompt: 'chunk() in src/batch.js should refuse a size above 500: throw. Add a test.' },
   ],

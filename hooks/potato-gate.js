@@ -11,6 +11,9 @@ const detect = require('./lib/detect');
 const checks = require('./lib/checks');
 const ledger = require('./lib/ledger');
 const deps = require('./lib/deps');
+const baselineRun = require('./lib/baseline');
+const scope = require('./lib/scope');
+const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
 const REPORT_LABELS = ['Changed', 'Verified', 'Not verified', 'Needs you'];
@@ -24,6 +27,17 @@ function readOr(file) {
     return fs.readFileSync(file, 'utf8');
   } catch {
     return '';
+  }
+}
+
+// Content hash for "has this file changed since the gate last passed".
+function hashFile(file) {
+  try {
+    const st = fs.statSync(file);
+    if (st.size > 5 * 1024 * 1024) return `${st.size}:${st.mtimeMs}`;
+    return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return 'gone';
   }
 }
 
@@ -65,6 +79,15 @@ rt.run(async () => {
   const baseline = state.baseline;
   const base = git.validBase(root, baseline.head);
 
+  // In report mode the checks ran once in the background at session start. Files that run left behind
+  // (caches) are not the agent's work, and a tree that only gained them has not changed.
+  const reportOnly = cfg.gate.preexisting === 'report';
+  let known = reportOnly ? baselineRun.load(root, sid) : null;
+  if (known && known.done && known.clean) {
+    if (state.lastGreen === known.fpStart) state.lastGreen = known.fpEnd;
+    baseline.dirty = [...new Set((baseline.dirty || []).concat(known.artefacts || []))];
+  }
+
   const open = ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
   if (!dirty && !open.length && !state.reportDue) return;
@@ -76,7 +99,9 @@ rt.run(async () => {
   const notes = [];
   const waiting = [];
   const ran = [];
+  const old = [];
   let mine = [];
+  let sums = null;
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
@@ -127,9 +152,22 @@ rt.run(async () => {
       }
     }
 
+    // What changed since the gate last passed, as opposed to since the session began.
+    sums = Object.fromEntries(mine.map((c) => [c.path, c.code === 'D' ? 'gone' : hashFile(path.join(root, c.path))]));
+    const verified = state.verified || {};
+    const delta = Object.keys(sums).filter((p) => sums[p] !== verified[p]).concat(Object.keys(verified).filter((p) => !(p in sums)));
+    const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));
+    if (nonCodeOnly) notes.push('only non-code files changed since the last green gate, so lint, types and tests were not re-run.');
+
     let staticRed = scan.hits.length > 0;
     let testRed = false;
-    for (const check of plan.checks) {
+    for (const original of nonCodeOnly ? [] : plan.checks) {
+      let check = original;
+      if (cfg.gate.scope === 'changed') {
+        const narrow = scope.plan(root, original, delta.length ? delta : Object.keys(sums), cfg.guard.tests);
+        if (narrow && narrow.skip) continue; // nothing this check covers has changed
+        if (narrow) check = { ...original, run: narrow.run, name: `${original.name} (scoped)` };
+      }
       const later = check.kind === 'test' || check.kind === 'verify';
       if ((later && staticRed) || (check.kind === 'verify' && testRed)) {
         waiting.push(check.name);
@@ -143,10 +181,27 @@ rt.run(async () => {
       const res = checks.runCheck(root, check, { timeout: cfg.gate.checkTimeout, outputChars: cfg.gate.outputChars, budgetMs });
       ran.push(res);
       if (res.ok) continue;
+      if (reportOnly) {
+        if (known && !known.done) known = baselineRun.wait(root, sid, 90000);
+        const before = known && known.checks && known.checks[original.name];
+        if (before && !before.ok && !before.tainted) {
+          const fresh = (res.sig || []).filter((s) => !before.sig.includes(s));
+          if (!fresh.length) {
+            // Every failure here was already failing when the session began: report it, do not block on it.
+            res.preexisting = true;
+            old.push(original.name);
+            continue;
+          }
+          res.output = `New since this session started (the rest was already failing):\n${fresh.slice(0, 20).map((s) => `  ${s}`).join('\n')}\n\n${res.output}`;
+        }
+      }
       problems.push({ name: `${res.name}  \`${res.run}\`  (${res.timedOut ? 'timed out' : 'exit ' + res.code}, ${secs(res.ms)})`, body: res.output });
       if (later) testRed = true;
       else staticRed = true;
     }
+    // Everything the baseline run found red, whether or not a scoped gate happened to run it again.
+    if (reportOnly && known && known.done)
+      for (const [name, c] of Object.entries(known.checks || {})) if (!c.ok && !c.tainted && !old.includes(name)) old.push(name);
     if (!plan.checks.length && !scan.ruleCount && !state.warnedEmpty) {
       state.warnedEmpty = true;
       notes.push('nothing to gate on, no lint, type or test command was detected. Run /potato:init.');
@@ -164,7 +219,7 @@ rt.run(async () => {
     });
   }
 
-  const summary = ran.map((r) => `${r.ok ? '✓' : '✗'} ${r.name}`).join(' · ');
+  const summary = ran.map((r) => `${r.ok ? '✓' : r.preexisting ? '○' : '✗'} ${r.name}${r.preexisting ? ' (already red)' : ''}`).join(' · ');
   const tookMs = Date.now() - started;
 
   if (problems.length) {
@@ -228,6 +283,7 @@ rt.run(async () => {
   delete state.releasedAt;
   delete state.advisedAt;
   delete state.lastRed;
+  if (sums) state.verified = sums;
   if (ran.length) {
     state.gate = { result: 'green', at: Date.now(), checks: ran.length };
     rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });
@@ -263,6 +319,17 @@ rt.run(async () => {
     }
     if (missing.length) notes.push('no end-of-task report was given, so check what was verified yourself.');
     state.reportDue = false;
+  }
+
+  // Told once per session, and written down, so a red check that nobody was asked to fix is not forgotten.
+  if (old.length && !state.knownRedNoted && !problems.length) {
+    state.knownRedNoted = true;
+    const what = `Already failing before the session, not fixed: ${old.join(', ')}`;
+    if (!ledger.listDebt(root).some((d) => d.auto && d.what === what)) {
+      ledger.addDebt(root, { what, upgrade: 'before relying on this check to catch new breakage', auto: true });
+      state.lastGreen = git.fingerprint(root, touched);
+    }
+    notes.push(`${old.join(', ')} was already failing when this session started and was left as it was. Recorded as debt.`);
   }
 
   rt.saveSession(root, sid, state);

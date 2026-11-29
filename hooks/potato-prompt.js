@@ -48,6 +48,16 @@ rt.run(async () => {
   rt.saveSession(root, sid, state);
   if (state.mode === 'off' || first || !ledger.looksLikeCorrection(prompt)) return;
 
+  if (cfg.ratchet.promote === 'later') {
+    const deferred = ledger.openCorrection(root, sid, prompt, true);
+    rt.logEvent(root, { sid, type: 'correction', id: deferred.id, deferred: true });
+    rt.emitContext(
+      'UserPromptSubmit',
+      `potato: this reads as a correction (${deferred.id}). Apply it now. It is logged in .potato/backlog/ and will be turned into a check in a later run, so do not promote it in this session. Not a correction? \`potato ledger dismiss ${deferred.id}\`.`
+    );
+    return;
+  }
+
   const entry = ledger.openCorrection(root, sid, prompt);
   rt.logEvent(root, { sid, type: 'correction', id: entry.id });
   rt.emitContext(

@@ -71,6 +71,8 @@ function status(root, cfg, plan) {
       `${s.total} lesson(s) in the ledger, ${s.share}% held by code or checks (codebase ${s.byLayer.codebase}, static ${s.byLayer.static}, verification ${s.byLayer.verification}, prose ${s.byLayer.prose}, human ${s.byLayer.human})`
     );
   rows.push('Ratchet: ' + bits.join('; ') + '.');
+  const backlog = ledger.listBacklog(root);
+  if (backlog.length) rows.push(`Backlog: ${backlog.length} correction(s) waiting to become checks (\`potato ledger open\`; /potato:promote clears them).`);
   const debt = ledger.listDebt(root);
   if (debt.length) rows.push(`Debt: ${debt.length} open shortcut(s). \`potato debt list\` before building on them.`);
   const over = proseStatus(root, cfg);
@@ -85,8 +87,12 @@ function full(mode, root, cfg, plan) {
     `POTATO MODE: ${mode}. You are trusted to work unattended because checks, not prose, hold the line.`,
     PYRAMID,
     LADDER,
-    LOOP[mode],
-    RATCHET,
+    cfg.gate.preexisting === 'report'
+      ? LOOP[mode].replace('You cannot finish while lint, types or tests are red.', 'You cannot finish with a lint, type or test failure this session introduced. Failures that were already there are reported to the human, not yours to fix unless asked.')
+      : LOOP[mode],
+    cfg.ratchet.promote === 'later'
+      ? RATCHET.replace(/^- A human correction[\s\S]*?caught yourself\.\)$/m, '- A human correction is logged as c-<id> in .potato/backlog/ and becomes a check in a later run. Apply it now and carry on; do not promote it in this session.')
+      : RATCHET,
     cfg.report.required && mode !== 'advise' ? REPORT : REPORT.split('\n').slice(-1)[0],
     `\`potato\` not on PATH? Run \`node "${path.join(__dirname, '..', '..', 'bin', 'potato')}"\` instead.`,
     status(root, cfg, plan),

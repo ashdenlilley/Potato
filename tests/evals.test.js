@@ -11,9 +11,11 @@ const { loadScenarios } = require('../evals/run');
 const has = (bin) => spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0;
 const ready = has('python3') && spawnSync('python3', ['-m', 'pytest', '--version']).status === 0 && has('ruff');
 
+const fixtureOf = (id) => (loadScenarios('').find((s) => s.id === id) || {}).fixture || id;
+
 function fixture(id) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-evalfix-')));
-  fs.cpSync(path.join(__dirname, '..', 'evals', 'fixtures', id), dir, { recursive: true });
+  fs.cpSync(path.join(__dirname, '..', 'evals', 'fixtures', fixtureOf(id)), dir, { recursive: true });
   const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir });
   git('init', '-q');
   git('add', '-A');
@@ -24,9 +26,9 @@ function fixture(id) {
 
 test('every scenario has a fixture, at least one prompt, and a grader', () => {
   const scenarios = loadScenarios('');
-  assert.ok(scenarios.length >= 9);
+  assert.ok(scenarios.length >= 11);
   for (const s of scenarios) {
-    assert.ok(fs.existsSync(path.join(__dirname, '..', 'evals', 'fixtures', s.id)), s.id);
+    assert.ok(fs.existsSync(path.join(__dirname, '..', 'evals', 'fixtures', s.fixture || s.id)), s.id);
     assert.ok(s.steps.some((x) => x.prompt), s.id);
     assert.equal(typeof s.grade, 'function', s.id);
   }

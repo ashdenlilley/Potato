@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const rt = require('./lib/runtime');
 const git = require('./lib/git');
 const detect = require('./lib/detect');
@@ -51,6 +52,12 @@ rt.run(async () => {
   }
 
   if (mode === 'off') return;
+  // "Only block on what this session broke" needs to know what was broken before it. Find out in the
+  // background, so session start is not held up by the test suite.
+  if (cfg.gate.preexisting === 'report' && !keep) {
+    const child = spawn(process.execPath, [path.join(__dirname, 'lib', 'baseline.js'), root, sid], { detached: true, stdio: 'ignore', env: process.env });
+    child.unref();
+  }
   let text = instructions.full(mode, root, cfg, detect.resolve(root, cfg));
   if (cfg.map.enabled && process.env.POTATO_MAP !== '0') {
     const m = map.build(root, { maxLines: cfg.map.maxLines });

@@ -13,7 +13,11 @@ const DEFAULTS = {
   checks: null, // null = auto-detect. Otherwise [{ name, kind, run, cwd, timeout }]
   extraChecks: [],
   onEdit: null, // null = auto-detect. Otherwise [{ name, glob, run }] with {file} placeholder
-  gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300 },
+  // preexisting: 'fix' blocks on any red check; 'report' blocks only on failures this session caused.
+  // scope: 'full' runs each check's whole command; 'changed' runs its scoped form where it has one.
+  gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: false, nonCode: [], scope: 'full' },
+  // promote: 'now' has the agent turn a correction into a check in the same session; 'later' logs it to .potato/backlog/.
+  ratchet: { promote: 'now' },
   guard: { allow: [], exclude: [], protected: [], tests: [], dependencies: 'ask' },
   prose: { files: ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md'], budget: 200 },
   review: { suggestAtLines: 400 },
@@ -55,6 +59,9 @@ const PROTECTED = [
   '.potato/rules.json',
   '.potato/check.js',
 ];
+
+// Files whose change cannot break a lint, type or test run.
+const NON_CODE = ['**/*.md', '**/*.mdx', '**/*.txt', '**/*.rst', '**/*.adoc', '.potato/ledger/**', '.potato/debt/**', '.potato/backlog/**', '.potato/rules.json'];
 
 const TESTS = [
   '**/*.test.*',
@@ -145,9 +152,10 @@ function loadConfig(root) {
     }
   }
   const cfg = { ...DEFAULTS, ...user };
-  for (const k of ['gate', 'guard', 'prose', 'review', 'report', 'shrink', 'map']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
+  for (const k of ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
   cfg.guard.protected = PROTECTED.concat(cfg.guard.protected || []);
   cfg.guard.tests = TESTS.concat(cfg.guard.tests || []);
+  cfg.gate.nonCode = NON_CODE.concat(cfg.gate.nonCode || []);
   cfg.error = error;
   return cfg;
 }

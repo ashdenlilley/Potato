@@ -15,6 +15,10 @@ const { run, tmp } = require('./lib');
 const ROOT = path.join(__dirname, '..');
 const TOOLS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob'];
 
+// potato with every cost setting turned on.
+const LEAN = { gate: { preexisting: 'report', skipNonCode: true, scope: 'changed' }, ratchet: { promote: 'later' } };
+const PROMOTE_PROMPT = 'Clear the potato corrections backlog: run `potato ledger open`, then promote each entry to the highest layer that holds it and record it, following the potato:promote skill.';
+
 function args() {
   const a = process.argv.slice(2);
   const get = (k, d) => (a.includes(`--${k}`) ? a[a.indexOf(`--${k}`) + 1] : d);
@@ -27,6 +31,7 @@ function args() {
     ponytail: get('ponytail', process.env.PONYTAIL_DIR || ''),
     label: get('label', ''),
     timeout: Number(get('timeout', '600')),
+    promoteModel: get('promote-model', 'haiku'),
   };
 }
 
@@ -47,6 +52,7 @@ function claude(dir, prompt, opts) {
     if (opts.continue) argv.push('--continue');
     if (opts.plugin) argv.push('--plugin-dir', opts.plugin);
     if (opts.model) argv.push('--model', opts.model);
+    if (opts.extraTools) argv.push(...opts.extraTools);
     const child = spawn('claude', argv, { cwd: dir, env: { ...process.env, POTATO_STATE_DIR: opts.state, POTATO_MODE: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeout * 1000);
@@ -80,12 +86,16 @@ function claude(dir, prompt, opts) {
 
 async function runCell(scenario, arm, n, cfg, outDir) {
   const dir = tmp(`potato-eval-${scenario.id}-`);
-  fs.cpSync(path.join(__dirname, 'fixtures', scenario.id), dir, { recursive: true });
+  fs.cpSync(path.join(__dirname, 'fixtures', scenario.fixture || scenario.id), dir, { recursive: true });
+  if (arm === 'potato-lean') {
+    fs.mkdirSync(path.join(dir, '.potato'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.potato', 'config.json'), JSON.stringify(LEAN, null, 2) + '\n');
+  }
   git(dir, ['init', '-q']);
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-qm', 'fixture']);
   const opts = {
-    plugin: arm === 'potato' ? ROOT : arm === 'ponytail' ? cfg.ponytail : '',
+    plugin: arm.startsWith('potato') ? ROOT : arm === 'ponytail' ? cfg.ponytail : '',
     model: cfg.model,
     state: tmp('potato-eval-state-'),
     timeout: cfg.timeout,
@@ -100,7 +110,11 @@ async function runCell(scenario, arm, n, cfg, outDir) {
       git(dir, ['tag', step.commit]);
       continue;
     }
-    const s = await claude(dir, step.prompt, { ...opts, continue: !!step.continue });
+    // Deferred promotion is its own short session on a small model, as it would be in use.
+    if (step.promoteBacklog && arm !== 'potato-lean') continue;
+    const s = step.promoteBacklog
+      ? await claude(dir, PROMOTE_PROMPT, { ...opts, model: cfg.promoteModel })
+      : await claude(dir, step.prompt, { ...opts, continue: !!step.continue });
     final = s.final;
     total.cost += s.cost;
     total.turns += s.turns;
