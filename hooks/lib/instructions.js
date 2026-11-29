@@ -13,27 +13,38 @@ const PYRAMID = `The pyramid. Push every fix as high as it will go; cost rises a
 4 prose: CLAUDE.md, AGENTS.md, skills. Only for judgment no check can express.
 5 human review: last resort. The human should read evidence, not every line.`;
 
+const LADDER = 'Before writing: does it need to exist? Is it already in this codebase, the standard library, or an installed dependency? Extend what exists.';
+
 const LOOP = {
   advise: `Loop (advise: nothing blocks, but treat feedback as if it did):
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
-- When you finish, the project's lint, types and tests run and any failure is reported.`,
+- When you finish, the project's lint, types and tests run and any failure is reported.
+- New suppressions, skipped tests, check-config edits and new dependencies are flagged.`,
   gate: `Loop:
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions and skipped tests (lint-disable comments, ts-ignore, type: ignore, .skip) are refused. Edits to check config and CI ask the human first.`,
+- New suppressions and skipped tests (lint-disable comments, ts-ignore, type: ignore, .skip) are refused. Edits to check config or CI, and new dependencies, ask the human first.`,
   strict: `Loop (strict: nobody is watching, so nothing waits for approval):
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions, skipped tests, and edits to check config or CI are all refused. If one is truly needed, stop and say so.`,
+- New suppressions, skipped tests, new dependencies, and edits to check config or CI are all refused. If one is truly needed, stop and say so.`,
 };
 
 const RATCHET = `Ratchet:
-- A human correction is logged as c-<id>. Apply it, then promote it to the highest layer that holds it and record where:
+- A human correction is logged as c-<id>. Apply it, promote it to the highest layer that holds it, and record where:
   \`potato ledger resolve <id> --layer codebase|static|verification|prose|human --ref <file|rule:id> --lesson "<one line>"\`
-  (prose and human also need --why-not; \`potato ledger dismiss <id>\` if it was not a correction.)
-- Do the same unprompted when you catch yourself repeating a mistake: \`potato ledger add ...\`.
-- Before finishing, say what you verified and what you did not.
-- \`potato\` not on PATH? Run \`node "${path.join(__dirname, '..', '..', 'bin', 'potato')}"\` instead.`;
+  (prose and human need --why-not; \`potato ledger dismiss <id>\` if it was not a correction; \`potato ledger add\` for a mistake you caught yourself.)
+- A shortcut you knowingly take goes in the debt ledger, not a comment: \`potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"\`.`;
+
+const REPORT = `Report. When you changed files, end with these four labelled lines; the gate checks for them:
+Changed: <what, in a line>
+Verified: <command -> result>
+Not verified: <what you did not check, or "nothing">
+Needs you: <decisions or review the human owes, or "nothing">
+Write plainly everywhere: answer first, no preamble or recap, full sentences.`;
+
+const SUBAGENT_REPORT =
+  'Report back compactly: findings as path:line with one line each, the evidence (command -> result), and what you did not check. No narrative of your process, no restating the task.';
 
 function proseStatus(root, cfg) {
   const over = [];
@@ -60,6 +71,8 @@ function status(root, cfg, plan) {
       `${s.total} lesson(s) in the ledger, ${s.share}% held by code or checks (codebase ${s.byLayer.codebase}, static ${s.byLayer.static}, verification ${s.byLayer.verification}, prose ${s.byLayer.prose}, human ${s.byLayer.human})`
     );
   rows.push('Ratchet: ' + bits.join('; ') + '.');
+  const debt = ledger.listDebt(root);
+  if (debt.length) rows.push(`Debt: ${debt.length} open shortcut(s). \`potato debt list\` before building on them.`);
   const over = proseStatus(root, cfg);
   if (over.length) rows.push('Prose over budget: ' + over.join('; ') + '. Move rules up the pyramid instead of adding lines.');
   if (cfg.error) rows.push('Config: ' + cfg.error);
@@ -71,17 +84,22 @@ function full(mode, root, cfg, plan) {
   return [
     `POTATO MODE: ${mode}. You are trusted to work unattended because checks, not prose, hold the line.`,
     PYRAMID,
+    LADDER,
     LOOP[mode],
     RATCHET,
+    cfg.report.required && mode !== 'advise' ? REPORT : REPORT.split('\n').slice(-1)[0],
+    `\`potato\` not on PATH? Run \`node "${path.join(__dirname, '..', '..', 'bin', 'potato')}"\` instead.`,
     status(root, cfg, plan),
   ].join('\n\n');
 }
 
-function subagent(mode) {
+// Writers get the loop; read-only agents only get the report shape, which protects the parent's context.
+function subagent(mode, readOnly) {
+  if (readOnly) return SUBAGENT_REPORT;
   return [
-    `POTATO MODE: ${mode}. Your edits are checked as you make them and the parent's work is gated on lint, types and tests.`,
-    'Fix root causes. Do not add lint or type suppressions, skip tests, or edit check config to get green; those calls are refused.',
-    'If you hit a mistake a check could have caught, say so in your final message so the parent can promote it (codebase > static > verification > prose).',
+    `POTATO MODE: ${mode}. Your edits are checked as you make them, and the parent cannot finish while lint, types or tests are red.`,
+    'Fix root causes. Suppressions, skipped tests and check-config edits are refused. Extend existing code before adding new, and do not add dependencies.',
+    SUBAGENT_REPORT + ' Name any mistake a check could have caught so the parent can promote it.',
   ].join('\n');
 }
 

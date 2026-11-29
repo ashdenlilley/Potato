@@ -8,29 +8,41 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
-const VERSION = 1;
+const VERSION = 2;
 
+const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro'];
+const PY = ['.py', '.pyi', '.ipynb'];
+
+// Each marker only counts in the languages where it means something, so Python's model.fit(
+// or a Rust iterator's it.skip( are never mistaken for a skipped test.
 const SUPPRESSIONS = [
-  { id: 'eslint-disable', re: /eslint-disable/, what: 'ESLint suppression' },
-  { id: 'ts-ignore', re: /@ts-(ignore|nocheck|expect-error)/, what: 'TypeScript suppression' },
-  { id: 'biome-ignore', re: /biome-ignore/, what: 'Biome suppression' },
-  { id: 'type-ignore', re: /#\s*type:\s*ignore/, what: 'Python type suppression' },
-  { id: 'pyright-ignore', re: /#\s*pyright:\s*ignore/, what: 'Pyright suppression' },
-  { id: 'noqa', re: /#\s*noqa\b/, what: 'Ruff/flake8 suppression' },
-  { id: 'pylint-disable', re: /#\s*pylint:\s*disable/, what: 'Pylint suppression' },
-  { id: 'nolint', re: /\/\/\s*nolint\b/, what: 'golangci-lint suppression' },
-  { id: 'rust-allow', re: /#!?\[allow\(/, what: 'Rust lint suppression' },
-  { id: 'rust-ignore', re: /#\[ignore\b/, what: 'ignored Rust test' },
-  { id: 'js-skip', re: /\b(describe|it|test|context|suite)\.(skip|only)\s*\(/, what: 'skipped or focused test' },
-  { id: 'js-xtest', re: /\b(xit|xdescribe|xtest|fit|fdescribe)\s*\(/, what: 'skipped or focused test' },
-  { id: 'py-skip', re: /@(pytest\.mark\.skip|unittest\.skip)/, what: 'skipped test' },
+  { id: 'eslint-disable-file', exts: JS, re: /eslint-disable(?!-(?:next-)?line)/, what: 'file-wide ESLint suppression' },
+  { id: 'eslint-disable', exts: JS, re: /eslint-disable-(?:next-)?line/, what: 'ESLint suppression' },
+  { id: 'ts-nocheck', exts: JS, re: /@ts-nocheck/, what: 'file-wide TypeScript suppression' },
+  { id: 'ts-ignore', exts: JS, re: /@ts-(?:ignore|expect-error)/, what: 'TypeScript suppression' },
+  { id: 'biome-ignore', exts: JS, re: /biome-ignore/, what: 'Biome suppression' },
+  { id: 'js-skip', exts: JS, re: /(?<![.\w$])(?:describe|it|test|context|suite)\.(?:skip|only)\s*\(/, what: 'skipped or focused test' },
+  { id: 'js-xtest', exts: JS, re: /(?<![.\w$])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/, what: 'skipped or focused test' },
+  { id: 'type-ignore', exts: PY, re: /#\s*type:\s*ignore/, what: 'Python type suppression' },
+  { id: 'pyright-ignore', exts: PY, re: /#\s*pyright:\s*ignore/, what: 'Pyright suppression' },
+  { id: 'noqa', exts: PY, re: /#\s*noqa\b/, what: 'Ruff/flake8 suppression' },
+  { id: 'pylint-disable', exts: PY, re: /#\s*pylint:\s*disable/, what: 'Pylint suppression' },
+  { id: 'py-skip', exts: PY, re: /@(?:pytest\.mark\.skip|unittest\.skip)/, what: 'skipped test' },
+  { id: 'nolint', exts: ['.go'], re: /\/\/\s*nolint\b/, what: 'golangci-lint suppression' },
+  { id: 'rust-allow', exts: ['.rs'], re: /#!?\[allow\(/, what: 'Rust lint suppression' },
+  { id: 'rust-ignore', exts: ['.rs'], re: /#\[ignore\b/, what: 'ignored Rust test' },
 ];
 
-// Suppression markers only mean something in source code. Docs, data and the ledger may quote them.
-const CODE = /\.(js|jsx|ts|tsx|mjs|cjs|mts|cts|vue|svelte|astro|py|pyi|ipynb|go|rs)$/i;
+const CODE = new Set(SUPPRESSIONS.flatMap((s) => s.exts));
 
+// Suppression markers only mean something in source code. Docs, data and the ledger may quote them.
 function isCode(rel) {
-  return CODE.test(rel) && !rel.startsWith('.potato/');
+  return CODE.has(path.extname(rel).toLowerCase()) && !rel.startsWith('.potato/');
+}
+
+function markersFor(rel, allow) {
+  const ext = path.extname(rel).toLowerCase();
+  return SUPPRESSIONS.filter((s) => s.exts.includes(ext) && !(allow && allow.includes(s.id)));
 }
 
 function toPosix(p) {
@@ -68,18 +80,23 @@ function globToRegExp(glob) {
       re += c.replace(/[.+^$()|[\]\\{}]/g, '\\$&');
     }
   }
-  return new RegExp('^' + re + '$');
+  return new RegExp('^' + re + ')'.repeat(depth) + '$');
 }
 
+const NEVER = /$^/;
 const globCache = new Map();
 function matchGlob(rel, glob) {
   let re = globCache.get(glob);
   if (!re) {
-    re = globToRegExp(glob);
+    try {
+      re = globToRegExp(String(glob));
+    } catch {
+      re = NEVER; // A malformed glob matches nothing; it must never take a hook down.
+    }
     globCache.set(glob, re);
   }
   if (re.test(rel)) return true;
-  return !glob.includes('/') && re.test(rel.split('/').pop());
+  return !String(glob).includes('/') && re.test(rel.split('/').pop());
 }
 
 function matchAny(rel, globs) {
@@ -128,34 +145,14 @@ function scanRules(lines, rel, rules) {
   return hits;
 }
 
-function suppressionsIn(text, allow) {
+// [{ id, what, count }] for the markers present in `text`, as they apply to file `rel`.
+function suppressionsIn(text, rel, allow) {
   const found = [];
-  for (const s of SUPPRESSIONS) {
-    if (allow && allow.includes(s.id)) continue;
+  for (const s of markersFor(rel, allow)) {
     const m = text.match(new RegExp(s.re.source, 'g'));
     if (m) found.push({ id: s.id, what: s.what, count: m.length });
   }
   return found;
-}
-
-function scanSuppressions(lines, rel, allow) {
-  if (!isCode(rel)) return [];
-  const hits = [];
-  for (const l of lines) {
-    for (const s of SUPPRESSIONS) {
-      if (allow && allow.includes(s.id)) continue;
-      if (s.re.test(l.text)) {
-        hits.push({
-          file: rel,
-          line: l.n,
-          id: 'no-new-suppression',
-          message: `New ${s.what}. Fix the root cause instead of silencing the check.`,
-          text: l.text.trim().slice(0, 160),
-        });
-      }
-    }
-  }
-  return hits;
 }
 
 function git(root, args) {
@@ -163,16 +160,19 @@ function git(root, args) {
   return { ok: r.status === 0, out: r.stdout || '' };
 }
 
-function allLines(root, rel) {
-  let text;
+function readText(root, rel) {
   try {
     const buf = fs.readFileSync(path.join(root, rel));
-    if (buf.length > 2 * 1024 * 1024 || buf.subarray(0, 8000).includes(0)) return [];
-    text = buf.toString('utf8');
+    if (buf.length > 2 * 1024 * 1024 || buf.subarray(0, 8000).includes(0)) return '';
+    return buf.toString('utf8');
   } catch {
-    return [];
+    return '';
   }
-  return text.split('\n').map((t, i) => ({ n: i + 1, text: t }));
+}
+
+function allLines(root, rel) {
+  const text = readText(root, rel);
+  return text ? text.split('\n').map((t, i) => ({ n: i + 1, text: t })) : [];
 }
 
 // Lines added to `rel` relative to `base`. Untracked files and non-git trees count as fully added.
@@ -185,13 +185,35 @@ function addedLines(root, rel, base) {
   let n = 0;
   for (const row of d.out.split('\n')) {
     const h = row.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (h) {
-      n = Number(h[1]);
-    } else if (n && row.startsWith('+') && !row.startsWith('+++')) {
-      lines.push({ n: n++, text: row.slice(1) });
-    }
+    if (h) n = Number(h[1]);
+    else if (n && row.startsWith('+')) lines.push({ n: n++, text: row.slice(1) }); // n is 0 until the first hunk, so the +++ header never lands here
   }
   return lines;
+}
+
+// Suppressions this change introduces: a net increase per marker against the base version of the file.
+// Counting, not line-matching, so editing or moving a line that already carried a marker is not "new".
+function newSuppressions(root, rel, opts) {
+  const o = opts || {};
+  if (!isCode(rel)) return [];
+  const after = readText(root, rel);
+  if (!after) return [];
+  const baseRef = o.base || 'HEAD';
+  const shown = git(root, ['show', `${baseRef}:${o.from || rel}`]);
+  const before = shown.ok ? shown.out : '';
+  const had = new Map(suppressionsIn(before, rel, o.allow).map((s) => [s.id, s.count]));
+  const hits = [];
+  let added = null;
+  for (const s of suppressionsIn(after, rel, o.allow)) {
+    const extra = s.count - (had.get(s.id) || 0);
+    if (extra <= 0) continue;
+    if (!added) added = shown.ok ? addedLines(root, rel, baseRef) : allLines(root, rel);
+    const marker = SUPPRESSIONS.find((m) => m.id === s.id);
+    const where = added.filter((l) => marker.re.test(l.text)).slice(-extra);
+    for (const l of where.length ? where : [{ n: 1, text: `(${extra} more than before)` }])
+      hits.push({ file: rel, line: l.n, id: 'no-new-suppression', message: `New ${s.what}. Fix the root cause instead of silencing the check.`, text: l.text.trim().slice(0, 160) });
+  }
+  return hits;
 }
 
 function formatHits(hits, limit) {
@@ -201,7 +223,8 @@ function formatHits(hits, limit) {
   return rows.join('\n');
 }
 
-// Scan a set of files. mode 'added' = only lines added since base (the ratchet); 'all' = whole files.
+// Scan a set of files. mode 'added' = only what changed since base (the ratchet); 'all' = whole files.
+// opts.renames maps a new path to the path it had at base.
 function scanFiles(root, files, opts) {
   const o = opts || {};
   const { rules, error } = loadRules(root);
@@ -209,11 +232,16 @@ function scanFiles(root, files, opts) {
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
     const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base);
-    if (!lines.length) continue;
-    hits.push(...scanRules(lines, rel, rules));
-    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...scanSuppressions(lines, rel, o.allow));
+    if (lines.length) hits.push(...scanRules(lines, rel, rules));
+    if (o.suppressions && !matchAny(rel, o.exclude))
+      hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from: o.renames && o.renames[rel] }));
   }
   return { hits, error, ruleCount: rules.length };
+}
+
+function listTracked(root) {
+  const r = git(root, ['ls-files', '-z']);
+  return r.ok ? r.out.split('\0').filter(Boolean) : null;
 }
 
 function main(argv) {
@@ -224,11 +252,24 @@ function main(argv) {
   let mode = 'all';
   if (base) {
     const mb = git(root, ['merge-base', base, 'HEAD']);
-    if (mb.ok) base = mb.out.trim();
-    files = git(root, ['diff', '--name-only', '--diff-filter=AMR', base]).out.split('\n').filter(Boolean);
+    if (!mb.ok) {
+      console.error(`potato: cannot find a merge base with "${base}". Fetch full history (fetch-depth: 0) so the change can be compared.`);
+      process.exit(2);
+    }
+    base = mb.out.trim();
+    const d = git(root, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', base]);
+    if (!d.ok) {
+      console.error(`potato: git diff against ${base} failed.`);
+      process.exit(2);
+    }
+    files = d.out.split('\0').filter(Boolean);
     mode = 'added';
   } else {
-    files = git(root, ['ls-files']).out.split('\n').filter(Boolean);
+    files = listTracked(root);
+    if (!files) {
+      console.error('potato: not a git repository.');
+      process.exit(2);
+    }
   }
   let guard;
   try {
@@ -236,17 +277,11 @@ function main(argv) {
   } catch {
     guard = {};
   }
-  const res = scanFiles(root, files, {
-    mode,
-    base,
-    suppressions: mode === 'added',
-    allow: guard.allow,
-    exclude: guard.exclude,
-  });
+  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude });
   if (res.error) console.error(res.error);
   if (res.hits.length) {
     console.error(formatHits(res.hits, 200));
-    console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'added lines' : 'tracked files'}.`);
+    console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'this change' : 'tracked files'}.`);
     process.exit(1);
   }
   console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
@@ -265,9 +300,11 @@ module.exports = {
   ruleApplies,
   scanRules,
   suppressionsIn,
-  scanSuppressions,
+  newSuppressions,
   addedLines,
   allLines,
+  readText,
+  listTracked,
   formatHits,
   scanFiles,
 };

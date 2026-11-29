@@ -24,7 +24,8 @@ function trim(text, max, logPath) {
   return `${t.slice(0, head)}\n… [${t.length - max} chars omitted; full log: ${logPath}] …\n${t.slice(-tail)}`;
 }
 
-function logFile(root, name) {
+function logFile(root, rawName) {
+  const name = String(rawName || 'check');
   const dir = path.join(stateDir(root), 'logs');
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, name.replace(/[^A-Za-z0-9_.-]+/g, '_') + '.log');
@@ -34,9 +35,11 @@ function runCheck(root, check, opts) {
   const o = opts || {};
   const timeoutMs = Math.max(1000, Math.min((check.timeout || o.timeout || 300) * 1000, o.budgetMs || Infinity));
   const started = Date.now();
+  const posix = process.platform !== 'win32';
   const r = spawnSync(check.run, {
     cwd: path.join(root, check.cwd || '.'),
     shell: true,
+    detached: posix, // its own process group, so a timeout can take the test runner down with the shell
     encoding: 'utf8',
     env: { ...process.env, ...ENV },
     timeout: timeoutMs,
@@ -45,6 +48,13 @@ function runCheck(root, check, opts) {
   });
   const ms = Date.now() - started;
   const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
+  if (timedOut && posix && r.pid) {
+    try {
+      process.kill(-r.pid, 'SIGKILL');
+    } catch {
+      // Group already gone.
+    }
+  }
   const okExit = check.okExit || [0];
   const ok = !timedOut && !r.error && okExit.includes(r.status);
   const res = { name: check.name, kind: check.kind, run: check.run, ok, ms, timedOut, code: r.status };
@@ -75,8 +85,11 @@ function runOnEdit(root, rel, sensors, opts) {
     if (s.argv) {
       if (!s.exts.includes(ext(rel))) continue;
       const target = s.pkgDir ? './' + (path.posix.dirname(inside) === '.' ? '' : path.posix.dirname(inside)) : inside;
-      r = spawnSync(s.argv[0], s.argv.slice(1).concat(target), {
+      // Windows package shims are .cmd files, which only run through a shell.
+      const win = process.platform === 'win32';
+      r = spawnSync(win ? s.argv.concat(target).map((a) => `"${a}"`).join(' ') : s.argv[0], win ? [] : s.argv.slice(1).concat(target), {
         cwd: path.join(root, cwd),
+        shell: win,
         encoding: 'utf8',
         env: { ...process.env, ...ENV },
         timeout: (o.timeout || 20) * 1000,

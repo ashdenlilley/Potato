@@ -67,6 +67,7 @@ function listOpen(root, sid) {
 }
 
 function closeOpen(root, id) {
+  if (!/^c-[0-9a-f]{6}$/.test(String(id))) return null;
   const file = path.join(openDir(root), `${id}.json`);
   const entry = readJson(file, null);
   fs.rmSync(file, { force: true });
@@ -81,8 +82,17 @@ function verifyRef(root, layer, ref) {
     const id = ref.slice(5);
     return loadRules(root).rules.some((r) => r.id === id) ? null : `No potato rule "${id}" in .potato/rules.json.`;
   }
-  const file = ref.replace(/:\d+(-\d+)?$/, '');
-  return fs.existsSync(path.join(root, file)) ? null : `--ref "${file}" does not exist in the project.`;
+  return isProjectFile(root, ref) ? null : `--ref "${ref}" is not a file in this project.`;
+}
+
+function isProjectFile(root, ref) {
+  const abs = path.resolve(root, String(ref).replace(/:\d+(-\d+)?$/, ''));
+  if (path.relative(root, abs).startsWith('..') || path.isAbsolute(path.relative(root, abs))) return false;
+  try {
+    return fs.statSync(abs).isFile();
+  } catch {
+    return false;
+  }
 }
 
 function resolve(root, opts) {
@@ -130,4 +140,50 @@ function stats(root) {
   return { total: entries.length, byLayer, enforced, share: entries.length ? Math.round((enforced / entries.length) * 100) : null };
 }
 
-module.exports = { LAYERS, looksLikeCorrection, openCorrection, listOpen, resolve, dismiss, list, stats, ledgerDir };
+function debtDir(root) {
+  return path.join(root, '.potato', 'debt');
+}
+
+// A shortcut is fine when it is written down with the condition that ends it.
+function addDebt(root, opts) {
+  const what = String(opts.what || '').trim();
+  const upgrade = String(opts.upgrade || '').trim();
+  if (what.length < 10) return { error: '--what "<the shortcut taken or the check left red>" is required.' };
+  if (!upgrade) return { error: '--upgrade "<the condition under which this must be fixed>" is required.' };
+  if (opts.ref && !isProjectFile(root, opts.ref)) return { error: `--ref "${opts.ref}" is not a file in this project.` };
+  const date = new Date().toISOString().slice(0, 10);
+  const entry = { id: 'd-' + crypto.randomBytes(3).toString('hex'), date, what: what.slice(0, 400), upgrade: upgrade.slice(0, 300), ref: opts.ref || null };
+  if (opts.auto) entry.auto = true;
+  writeJson(path.join(debtDir(root), `${date}-${entry.id}.json`), entry);
+  return { entry };
+}
+
+function listDebt(root) {
+  let names;
+  try {
+    names = fs.readdirSync(debtDir(root)).sort();
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => readJson(path.join(debtDir(root), n), null))
+    .filter(Boolean);
+}
+
+function payDebt(root, id) {
+  if (!/^d-[0-9a-f]{6}$/.test(String(id))) return null;
+  let names;
+  try {
+    names = fs.readdirSync(debtDir(root));
+  } catch {
+    return null;
+  }
+  const name = names.find((n) => n.endsWith(`-${id}.json`));
+  if (!name) return null;
+  const entry = readJson(path.join(debtDir(root), name), null);
+  fs.rmSync(path.join(debtDir(root), name), { force: true });
+  return entry;
+}
+
+module.exports = { addDebt, listDebt, payDebt, LAYERS, looksLikeCorrection, openCorrection, listOpen, resolve, dismiss, list, stats, ledgerDir };

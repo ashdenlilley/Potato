@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const rt = require('./lib/runtime');
 const rules = require('./lib/rules');
+const deps = require('./lib/deps');
 
 function decide(decision, reason) {
   rt.emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason } });
@@ -15,58 +16,111 @@ function warn(text) {
   rt.emitContext('PreToolUse', text);
 }
 
+function readOr(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+// The file's content if this edit is applied.
+function resulting(tool, ti, before) {
+  if (tool === 'Write') return ti.content || '';
+  const edits = tool === 'MultiEdit' && Array.isArray(ti.edits) ? ti.edits : [ti];
+  let text = before;
+  for (const e of edits) {
+    if (typeof e.old_string !== 'string' || !e.old_string) continue;
+    const to = e.new_string || '';
+    text = e.replace_all ? text.split(e.old_string).join(to) : text.replace(e.old_string, () => to);
+  }
+  return text;
+}
+
+// The current source of one notebook cell, or null if it cannot be found.
+function notebookCell(abs, cellId) {
+  try {
+    const cell = (JSON.parse(fs.readFileSync(abs, 'utf8')).cells || []).find((c) => c.id === cellId);
+    if (!cell) return null;
+    return Array.isArray(cell.source) ? cell.source.join('') : String(cell.source || '');
+  } catch {
+    return null;
+  }
+}
+
 function editPairs(tool, ti, abs) {
   if (tool === 'Edit') return [{ before: ti.old_string || '', after: ti.new_string || '' }];
   if (tool === 'MultiEdit' && Array.isArray(ti.edits))
     return ti.edits.map((e) => ({ before: e.old_string || '', after: e.new_string || '' }));
-  if (tool === 'Write') {
-    let before;
-    try {
-      before = fs.readFileSync(abs, 'utf8');
-    } catch {
-      before = '';
-    }
-    return [{ before, after: ti.content || '' }];
+  if (tool === 'Write') return [{ before: readOr(abs), after: ti.content || '' }];
+  if (tool === 'NotebookEdit') {
+    if (ti.edit_mode === 'insert') return [{ before: '', after: ti.new_source || '' }];
+    const cell = notebookCell(abs, ti.cell_id);
+    return [{ before: cell === null ? readOr(abs) : cell, after: ti.new_source || '' }];
   }
-  if (tool === 'NotebookEdit') return [{ before: '', after: ti.new_source || '' }];
   return [];
 }
 
-function introduced(pairs, allow) {
+// Markers this edit adds on balance. Moving or rewording a line that already had one is not adding one.
+function introduced(pairs, rel, allow) {
   const net = new Map();
   for (const p of pairs) {
-    for (const s of rules.suppressionsIn(p.after, allow)) net.set(s.id, { what: s.what, n: (net.get(s.id)?.n || 0) + s.count });
-    for (const s of rules.suppressionsIn(p.before, allow)) net.set(s.id, { what: s.what, n: (net.get(s.id)?.n || 0) - s.count });
+    for (const s of rules.suppressionsIn(p.after, rel, allow)) net.set(s.id, { what: s.what, n: (net.get(s.id)?.n || 0) + s.count });
+    for (const s of rules.suppressionsIn(p.before, rel, allow)) net.set(s.id, { what: s.what, n: (net.get(s.id)?.n || 0) - s.count });
   }
   return [...net].filter(([, v]) => v.n > 0).map(([id, v]) => `${v.what} (${id})`);
 }
 
-function stripQuoted(cmd) {
-  return cmd.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
+// Text inside heredocs and quotes is data (a commit message, a grep pattern), not flags.
+function bare(cmd) {
+  return String(cmd)
+    .replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ')
+    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
 }
 
+function segments(cmd) {
+  return cmd.split(/&&|\|\||[;|\n]/).map((s) => s.trim()).filter(Boolean);
+}
+
+const NO_VERIFY = /(^|\s)--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?=\s|$)/;
+const VERIFIED_SUBCOMMANDS = ['commit', 'push', 'merge', 'pull', 'rebase', 'am', 'cherry-pick'];
+
 function bypassesHooks(cmd) {
-  const bare = stripQuoted(cmd);
-  return (
-    /\bgit\b[^;&|]*\b(commit|push|merge|rebase|am|cherry-pick)\b[^;&|]*--no-verify\b/.test(bare) ||
-    /\bgit\b[^;&|]*\bcommit\b[^;&|]*\s-[aeqsv]*n[aeqsv]*m?(\s|$)/.test(bare) ||
-    /\bHUSKY=0\b/.test(bare) ||
-    /-c\s+core\.hooksPath=/.test(bare)
-  );
+  for (const seg of segments(bare(cmd))) {
+    const env = seg.match(/^((?:export\s+)?(?:\w+=\S*\s+)*)/)[1];
+    if (/\bHUSKY=0\b/.test(env) || /^export\s+HUSKY=0\b/.test(seg)) return true;
+    const g = seg.slice(env.length).match(/^git\s+((?:-[cC]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*)(\S+)(.*)$/);
+    if (!g) continue;
+    const [, globals, sub, rest] = g;
+    if (/(^|\s)-c\s+core\.hooksPath=/.test(globals)) return true;
+    if (sub === 'config' && /core\.hooksPath\s+(\/dev\/null|"")(\s|$)/.test(rest)) return true;
+    if (VERIFIED_SUBCOMMANDS.includes(sub) && NO_VERIFY.test(rest)) return true;
+    if (sub === 'commit' && /(^|\s)-[aeqsv]*n[aeqsv]*[mFC]?(?=\s|$)/.test(rest)) return true;
+  }
+  return false;
 }
 
 function deletedTests(cmd, cwd, root, testGlobs) {
   const out = [];
-  for (const seg of cmd.split(/[;&|]+/)) {
-    const tokens = seg.trim().split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
+  let dir = cwd;
+  const text = String(cmd).replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ');
+  for (const seg of segments(text)) {
+    const tokens = seg.split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
+    if (tokens[0] === 'cd' && tokens[1]) {
+      dir = path.resolve(dir, tokens[1]);
+      continue;
+    }
     const at = tokens[0] === 'rm' ? 1 : tokens[0] === 'git' && tokens[1] === 'rm' ? 2 : 0;
     if (!at) continue;
     for (const t of tokens.slice(at)) {
       if (!t || t.startsWith('-')) continue;
-      const abs = path.resolve(cwd, t);
+      const abs = path.resolve(dir, t);
       const rel = rt.relTo(root, abs);
-      if (rel.startsWith('..') || !fs.existsSync(abs)) continue;
-      if (rules.matchAny(rel, testGlobs) || rules.matchAny(rel + '/x', testGlobs)) out.push(rel);
+      if (rel.startsWith('..')) continue;
+      const globbed = /[*?[]/.test(t);
+      if (!globbed && !fs.existsSync(abs)) continue;
+      const probe = rel.replace(/[*?]+|\[[^\]]*\]/g, 'x');
+      if (rules.matchAny(probe, testGlobs) || rules.matchAny(probe + '/x', testGlobs)) out.push(rel);
     }
   }
   return out;
@@ -83,6 +137,16 @@ rt.run(async () => {
   const tool = input.tool_name;
   const ti = input.tool_input || {};
   const log = (kind, decision, target) => rt.logEvent(root, { sid, type: 'guard', kind, decision, target });
+  const dependency = (names) => {
+    const what = `this adds ${names.length === 1 ? 'a dependency' : 'dependencies'} (${names.slice(0, 6).join(', ')})`;
+    const ladder = 'Check the ladder first: is it already in this codebase, the standard library, or a dependency that is already installed?';
+    const decision = mode === 'strict' ? 'deny' : mode === 'gate' ? 'ask' : 'warn';
+    log('dependency', decision, names[0]);
+    if (decision === 'deny')
+      return decide('deny', `potato (strict): refused. ${what}, and nobody is watching to approve it. ${ladder} If nothing else will do, stop and tell the human which dependency and why.`);
+    if (decision === 'ask') return decide('ask', `potato: ${what}. ${ladder} Approve if it is needed.`);
+    return warn(`potato: ${what}. ${ladder}`);
+  };
 
   if (tool === 'Bash') {
     const cmd = String(ti.command || '');
@@ -99,6 +163,8 @@ rt.run(async () => {
       log('delete-tests', decision, tests[0]);
       return decision === 'warn' ? warn(msg) : decide(decision, msg);
     }
+    const installs = cfg.guard.dependencies === 'allow' ? [] : deps.installsIn(bare(cmd));
+    if (installs.length) return dependency(installs);
     return;
   }
 
@@ -109,7 +175,7 @@ rt.run(async () => {
   if (rel.startsWith('..')) return;
 
   if (rules.isCode(rel) && !rules.matchAny(rel, cfg.guard.exclude)) {
-    const added = introduced(editPairs(tool, ti, abs), cfg.guard.allow);
+    const added = introduced(editPairs(tool, ti, abs), rel, cfg.guard.allow);
     if (added.length) {
       const msg = `potato: refused. This edit to ${rel} adds: ${added.join(', ')}. Silencing a check pushes the problem down the pyramid to human review. Fix the code the check is complaining about. If the check is wrong for this codebase, stop and tell the human which rule and why; only they can allow it (guard.allow in .potato/config.json).`;
       log('suppression', mode === 'advise' ? 'warn' : 'deny', rel);
@@ -132,5 +198,11 @@ rt.run(async () => {
     }
     log('protected', 'warn', rel);
     return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
+  }
+
+  if (cfg.guard.dependencies !== 'allow' && deps.isManifest(rel)) {
+    const before = readOr(abs);
+    const added = deps.added(rel, before, resulting(tool, ti, before));
+    if (added.length) return dependency(added);
   }
 });

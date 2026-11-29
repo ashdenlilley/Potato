@@ -2,7 +2,7 @@
 
 A Claude Code hook plugin that lets agents run on their own by giving them feedback loops they cannot talk their way past. Every edit is checked, the agent cannot finish while the project's lint, types or tests are red, checks cannot be weakened to get green, and every human correction is pushed up the pyramid into something that enforces itself.
 
-It is built on Lauren Tan's "poteto pyramid" for trusting agents, and borrows its plugin shape from [ponytail](https://github.com/DietrichGebert/ponytail).
+It is built on Lauren Tan's "poteto pyramid" for trusting agents. Its plugin shape and several features are adapted from [ponytail](https://github.com/DietrichGebert/ponytail), and its handling of context from [caveman](https://github.com/JuliusBrussee/caveman); [what was taken from each](#adapted-from-ponytail-and-caveman) is listed below.
 
 ```
         cost
@@ -38,13 +38,15 @@ It works with no configuration: it finds the lint, type and test commands your r
 
 | Layer | Hook | What happens |
 |---|---|---|
-| Codebase | `SessionStart`, the `promote` and `audit` skills | The agent is told to make mistakes unwritable first (types, one paved path, deleting the bad example others would copy). The ledger shows how many lessons ended up here. |
+| Codebase | `SessionStart`, the `promote` and `audit` skills | The agent is told to make mistakes unwritable first (types, one paved path, deleting the bad example others would copy), gets a compact map of where code lives, and is asked to reuse before it writes. The ledger shows how many lessons ended up here. |
+| Codebase | `PreToolUse` | Adding a dependency (a manifest edit or an install command) asks you first. |
 | Static analysis | `PostToolUse` on every edit | Your linter runs on the edited file (ESLint or Biome, Ruff, `go vet`) along with the project's potato rules. A failure goes straight back to the agent with the fix in the message. Silent when clean. |
 | Static analysis | `Stop` | The gate. Lint and types run; tests run once those are green; verification runs once tests are green. Red means the agent keeps working. Output is trimmed to the useful head and tail, with the full log on disk. |
-| Static analysis | `PreToolUse` | The guard. New `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(` and friends are refused with "fix the root cause". Edits to lint, type, test and CI config ask you first. `--no-verify` is refused. |
+| Static analysis | `PreToolUse` | The guard. New `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(` and friends are refused with "fix the root cause". Each marker only counts in its own language, and moving a line that already had one is not adding one. Edits to lint, type, test and CI config ask you first. `--no-verify` is refused. |
 | Verification | `Stop` | Any `verify` command you configure (end-to-end, smoke run, property tests) is part of the gate. |
-| Prose | `SessionStart`, `PostToolUse` | One short injection (about 300 words) instead of a rules file. Growing CLAUDE.md or AGENTS.md gets a nudge to make the line a check instead. A line budget (default 200) is reported when exceeded. |
-| Human review | `Stop`, `SessionEnd` | One line when the gate is green. Anything that needs your eye (changed check config, deleted tests) is called out. A large diff is sent to an independent reviewer subagent once. Opt-in project summaries to Notion. |
+| Prose | `SessionStart`, `PostToolUse` | One short injection (about 400 words) instead of a rules file. Instruction files are linted like code: a dead file reference or a duplicated line comes back on edit. Growing CLAUDE.md or AGENTS.md gets a nudge to make the line a check instead. A line budget (default 200) is reported when exceeded. |
+| Human review | `Stop`, `SessionEnd` | The agent must close with a four-line report (changed, verified, not verified, needs you). One line from the gate when it is green. Anything that needs your eye (changed check config, deleted tests, new dependencies) is called out. A large diff is sent to an independent reviewer subagent once. Opt-in project summaries to Notion. |
+| Context | `PostToolUse` on Bash, `SubagentStart` | Long output from a command that succeeded is folded to its head and tail before the model reads it, with the full text on disk. Subagents are asked for compact reports. |
 
 ### The ratchet
 
@@ -67,6 +69,27 @@ potato ledger resolve c-4f2a91 --layer static --ref rule:no-raw-fetch \
 
 The ledger gives you one number to watch: the share of lessons held by code or checks rather than by prose or people.
 
+## Adapted from ponytail and caveman
+
+Both projects are mostly prose rulesets. Potato takes the ideas that serve trust and turns each into something a hook can enforce where that is possible.
+
+From ponytail:
+
+- **The reuse ladder.** Before writing: does it need to exist, is it already in this codebase, the standard library, or an installed dependency? One line of instruction, plus the part that can be enforced: a new dependency (an edit to `package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml` or `go.mod` that adds a name, or an `npm install x` / `pip install x` / `cargo add x` / `go get x`) asks you first, is refused in strict mode, and is reported at the gate if it arrived another way. Version bumps and plain installs pass. `guard.dependencies: "allow"` turns it off.
+- **The codebase map.** Session start includes up to 24 lines of where code lives (directories, file counts, dominant file types) so the agent extends what exists. `map.enabled: false` or `POTATO_MAP=0` turns it off.
+- **The debt ledger.** Ponytail marks shortcuts with a `shortcut:` comment. Here comments are not where knowledge lives, so a shortcut is a file in `.potato/debt/`: `potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"`. When the gate releases red after its attempts, that is recorded as debt automatically. `potato debt list`, `potato debt pay <id>`.
+- **The status line.** `/potato:statusline` sets it up: `potato gate · ✓ green 2m · 1 correction open · 71% in checks · 2 debt`. Terminal and desktop app only.
+- **Ending with what was not checked** became the enforced report below.
+
+From caveman:
+
+- **Folding noisy output.** Any successful command whose output exceeds `shrink.maxChars` (default 8000) reaches the model as its head and tail, with a marker naming the file that holds the rest. Failed commands are never folded, so no error is ever hidden. Caveman does this with a proxy and a small model; here it is one deterministic hook.
+- **The enforced report.** After a turn that changed files, the final message must contain `Changed:`, `Verified:`, `Not verified:` and `Needs you:`. If it does not, the agent is asked for it (twice at most, then you are told). `report.required: false` turns it off.
+- **The prose linter.** Instead of compressing CLAUDE.md with a model, `potato prose` checks it: file references that no longer exist, duplicated lines, files over budget (these fail), and lines that read as hard rules and could be checks (these are listed). Dead references and duplicates also come back the moment an instruction file is edited.
+- **Terse subagent reports.** Every subagent is asked to report findings as `path:line`, the evidence, and what it did not check, with no narrative.
+
+Not taken: caveman's clipped voice. Its own current benchmark puts it about 3% ahead of a plain "answer concisely" on recent models, for roughly 1,160 extra input tokens of rules. Potato spends one line on it instead: answer first, no preamble or recap, full sentences. Also not taken: ponytail's band and its adapters for other agents.
+
 ## Modes
 
 `/potato <mode>` switches the current session. Set the project default with `"mode"` in `.potato/config.json`.
@@ -75,8 +98,10 @@ The ledger gives you one number to watch: the share of lessons held by code or c
 |---|---|---|---|
 | `off` | none | none | allowed |
 | `advise` | reported | reported, never blocks | warned |
-| `gate` (default) | block | blocks until green | suppressions refused; config edits ask you |
+| `gate` (default) | block | blocks until green | suppressions refused; config edits and new dependencies ask you |
 | `strict` | block | blocks until green | all refused, nothing waits for approval. For unattended runs. |
+
+Where a mode says "ask", an interactive session shows you a permission prompt. A headless run (`claude -p`, CI) has nobody to ask, so the call is refused and the agent reports what it needed.
 
 The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. It never loops forever, and it does not re-run on a tree it has already verified.
 
@@ -92,8 +117,9 @@ Skills (in Claude Code):
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers. |
 | `/potato:review` | Independent read of the diff by a reviewer subagent that did not write it. |
 | `/potato:summary` | Project summary; publishes to Notion if you opted in. |
+| `/potato:statusline` | Turn the status line badge on or off. |
 
-CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor`, `check`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `summary`.
+CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor`, `check`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`.
 
 The CLI can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.
 
@@ -112,14 +138,17 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   "extraChecks": [{ "name": "e2e", "kind": "verify", "run": "pnpm e2e" }],
   "onEdit": [{ "name": "eslint", "glob": "**/*.{ts,tsx}", "run": "pnpm eslint {file}" }],
   "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300 },
-  "guard": { "allow": [], "exclude": [], "protected": [], "tests": [] },
+  "guard": { "allow": [], "exclude": [], "protected": [], "tests": [], "dependencies": "ask" },
   "prose": { "files": ["CLAUDE.md", "AGENTS.md"], "budget": 200 },
-  "review": { "suggestAtLines": 400 }
+  "review": { "suggestAtLines": 400 },
+  "report": { "required": true },
+  "shrink": { "enabled": true, "maxChars": 8000 },
+  "map": { "enabled": true, "maxLines": 24 }
 }
 ```
 
 - `checks` replaces auto-detection; `extraChecks` adds to it. Kinds run cheapest first: `lint`, `types`, `test`, `verify`.
-- `guard.allow` lists suppression kinds to permit (for example `"rust-allow"`); `guard.exclude` lists paths the suppression guard skips; `guard.protected` and `guard.tests` add to the built-in globs.
+- `guard.allow` lists suppression kinds to permit (for example `"rust-allow"` or `"ts-ignore"`; the kinds are named in refusals); `guard.exclude` lists paths the suppression guard skips; `guard.protected` and `guard.tests` add to the built-in globs.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
@@ -128,7 +157,7 @@ What is committed and what is not:
 
 | Path | |
 |---|---|
-| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/` | Committed. Shared by every teammate and every cloud agent. |
+| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/`, `.potato/debt/` | Committed. Shared by every teammate and every cloud agent. |
 | `.potato/check.js` | Committed. The rule runner, vendored by `potato init` so CI and people without the plugin run the same rules: `node .potato/check.js --base origin/main`. |
 | `~/.claude/potato/` | Local. Session state, open corrections, full check logs, activity counts. Pruned after 14 days. |
 
@@ -147,8 +176,11 @@ With all three set, a session that did gated work appends a dated summary to tha
 - **Guards match tool calls, not intent.** An agent can still write a suppression through a shell command. The Stop gate re-scans the diff for exactly that, and the vendored CI runner does it again, but a determined agent with a shell is only fully contained by CI and branch protection. Keep a human approving merges.
 - **Green is not correct.** The gate proves the change passes your checks, not that your checks are the right ones. That is what the verification layer, the reviewer and the audit are for.
 - **Correction detection is a heuristic.** It will miss some and flag some. `/potato:promote` works on anything you point it at.
+- **Folding hides text.** Only output from commands that succeeded is folded, the marker says where the rest is, and the agent is told to search that file. If an agent needs the middle of a long successful output and does not look, it will miss it. Raise `shrink.maxChars` or turn it off if that bites.
+- **The report is checked for its labels, not its truth.** The gate can see that `Verified:` is there, not that what follows is accurate. That is what you read.
 - **It starts from your baseline.** If the checks are red before the agent begins, the gate will hold the agent to fixing them. Run `potato doctor` first.
 - **Edits made by subagents are checked as they happen, but the gate runs once**, when the main agent stops.
+- **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Your earlier uncommitted work and commits that arrive by pull are left out of the rule scan.
 - Claude Code only for now. The hook logic lives in `hooks/lib/` with no harness-specific code beyond stdin and stdout shapes.
 
 ## Development
@@ -165,7 +197,7 @@ Layout, following ponytail:
 ```
 .claude-plugin/   plugin.json, marketplace.json
 hooks/            hooks.json, one script per event, lib/ shared by hooks and CLI
-skills/           potato, init, promote, audit, review, summary
+skills/           potato, init, promote, audit, review, summary, statusline
 agents/           reviewer (read-only)
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
@@ -173,10 +205,11 @@ tests/            node --test, including end-to-end runs of every hook
 
 ## Credits and sources
 
-Not affiliated with or endorsed by Lauren Tan, Cursor, or the ponytail project. The pyramid and the practices here come from Lauren Tan's talks and posts as reported in the write-ups below; the hook design draws on the harness-engineering writing listed after them.
+Not affiliated with or endorsed by Lauren Tan, Cursor, or the ponytail and caveman projects. The pyramid and the practices here come from Lauren Tan's talks and posts as reported in the write-ups below; the hook design draws on the harness-engineering writing listed after them.
 
 - Lauren Tan (@poteto), "how do I trust my agents more?" and the talk "All Code Is Slop (Except Mine)": [post](https://x.com/poteto/status/2111133080526495985), write-ups by [XiaoHu.AI](https://xiaohu.ai/en/article/lauren-tan-agent-code-quality/) and [Paul Kuo](https://paulkuo.tw/en/articles/agent-mistakes-into-checks/), [talk transcript](https://www.usetranscribe.io/yt/NjoZoUm85x0/ai-agents-code-quality).
-- Dietrich Gebert, [ponytail](https://github.com/DietrichGebert/ponytail): the plugin layout, mode switching, and "full rules once, nothing per prompt".
+- Dietrich Gebert, [ponytail](https://github.com/DietrichGebert/ponytail): the plugin layout, mode switching, "full rules once, nothing per prompt", the reuse ladder, the codebase map, the debt ledger and the status line.
+- Julius Brussee, [caveman](https://github.com/JuliusBrussee/caveman): folding tool output before the model reads it, terse subagent reports, and treating instruction files as something to be kept small.
 - Birgitta Böckeler, [Harness engineering for coding agent users](https://www.martinfowler.com/articles/harness-engineering.html): guides and sensors, computational before inferential, keep quality left.
 - OpenAI, [Harness engineering](https://openai.com/index/harness-engineering/): lint messages that carry the remedy, a map instead of a manual, invariants over instructions.
 - Mitchell Hashimoto, [My AI adoption journey](https://mitchellh.com/writing/my-ai-adoption-journey): engineer the harness so the agent never makes that mistake again.

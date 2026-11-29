@@ -91,7 +91,7 @@ test('summary --publish appends blocks to the configured Notion page, and only w
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   const api = `http://127.0.0.1:${server.address().port}`;
-  const page = 'https://www.notion.so/Project-0123456789abcdef0123456789abcdef';
+  const page = 'https://www.notion.so/acme/Plain-Title-0123456789abcdef0123456789abcdef?pvs=4';
   const run = (extra) =>
     new Promise((resolve) => {
       const c = spawn(process.execPath, [path.join(ROOT, 'bin', 'potato'), 'summary', '--publish'], {
@@ -102,13 +102,21 @@ test('summary --publish appends blocks to the configured Notion page, and only w
       c.stderr.on('data', (d) => (err += d));
       c.on('close', (code) => resolve({ code, err }));
     });
-  const none = await run({ CLAUDE_PLUGIN_OPTION_NOTION_PAGE: page });
+  const on = { CLAUDE_PLUGIN_OPTION_NOTION_SUMMARIES: 'true', CLAUDE_PLUGIN_OPTION_NOTION_PAGE: page };
+  let off, none, ok;
+  try {
+    off = await run({ CLAUDE_PLUGIN_OPTION_NOTION_PAGE: page, CLAUDE_PLUGIN_OPTION_NOTION_TOKEN: 'secret_x', NOTION_TOKEN: 'ambient' });
+    none = await run(on);
+    ok = seen.length ? null : await run({ ...on, CLAUDE_PLUGIN_OPTION_NOTION_TOKEN: 'secret_x' });
+  } finally {
+    server.close();
+  }
+  assert.equal(off.code, 1, 'a token alone is not consent');
+  assert.match(off.err, /publishing to Notion is off/);
   assert.equal(none.code, 1);
   assert.match(none.err, /no Notion token/);
-  assert.equal(seen.length, 0);
-  const ok = await run({ CLAUDE_PLUGIN_OPTION_NOTION_PAGE: page, CLAUDE_PLUGIN_OPTION_NOTION_TOKEN: 'secret_x' });
-  server.close();
   assert.equal(ok.code, 0, ok.err);
+  assert.equal(seen.length, 1);
   assert.equal(seen[0].method, 'PATCH');
   assert.equal(seen[0].url, '/v1/blocks/0123456789abcdef0123456789abcdef/children');
   assert.equal(seen[0].auth, 'Bearer secret_x');

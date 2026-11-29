@@ -11,8 +11,8 @@ Find where this repository relies on prose or people for something code or a che
 ## Gather
 
 1. `potato status` and `potato doctor`: the gate, the gaps, how long each check takes, whether the baseline is green.
-2. Every prose instruction file: CLAUDE.md, AGENTS.md, `.claude/rules/`, skills, CONTRIBUTING, style guides. Count lines.
-3. `potato ledger list`: where past lessons landed.
+2. `potato prose`: dead references, duplicated lines, files over budget, and every line that reads as a hard rule. Then read the prose files it does not cover: skills, CONTRIBUTING, style guides.
+3. `potato ledger list` and `potato debt list`: where past lessons landed, and which shortcuts are still open.
 4. The CI workflow: what runs there that the gate does not, and the reverse.
 5. A sample of recent history (`git log --oneline -50`, a few reverted or "fix" commits): what kind of mistake recurs.
 
@@ -27,7 +27,7 @@ For each rule-like line in the instruction files, decide which it is:
 
 ## Look for what agents will copy
 
-Search for the workarounds that multiply: existing suppression comments, skipped tests, timers used for ordering, `any` and untyped escapes, duplicated helpers, two ways of doing the same thing, comments explaining why a problem was not solved. Count each. One conventional way per job; every second way is a future inconsistency.
+Search for the workarounds that multiply: dependencies that duplicate each other or the standard library, existing suppression comments, skipped tests, timers used for ordering, `any` and untyped escapes, duplicated helpers, two ways of doing the same thing, comments explaining why a problem was not solved. Count each. One conventional way per job; every second way is a future inconsistency.
 
 ## Check the checks
 

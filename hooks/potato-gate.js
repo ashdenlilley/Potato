@@ -2,17 +2,50 @@
 // Stop: the back pressure. The agent may not finish while the project's own checks are red.
 // Cheapest first: rules, lint and types run together; tests wait for those; verification waits for tests.
 
+const fs = require('fs');
+const path = require('path');
 const rt = require('./lib/runtime');
 const git = require('./lib/git');
 const rules = require('./lib/rules');
 const detect = require('./lib/detect');
 const checks = require('./lib/checks');
 const ledger = require('./lib/ledger');
+const deps = require('./lib/deps');
 
 const BUDGET_MS = 1000 * 1000;
+const REPORT_LABELS = ['Changed', 'Verified', 'Not verified', 'Needs you'];
+
+function hasLabel(text, label) {
+  return new RegExp(`(^|\\n)[\\s>*#_-]*${label}[*_]*\\s*:`, 'i').test(text);
+}
+
+function readOr(file) {
+  try {
+    return fs.readFileSync(file, 'utf8');
+  } catch {
+    return '';
+  }
+}
 
 function secs(ms) {
   return (ms / 1000).toFixed(1) + 's';
+}
+
+// Adding potato rules only tightens. The file counts as weakened only if a rule that existed at base is gone or altered.
+function rulesOnlyAdded(root, base) {
+  const shown = base ? git.git(root, ['show', `${base}:.potato/rules.json`]) : { ok: false };
+  if (!shown.ok) return true;
+  let before;
+  let after;
+  try {
+    before = JSON.parse(shown.out).rules || [];
+    after = JSON.parse(readOr(path.join(root, '.potato', 'rules.json'))).rules || [];
+  } catch {
+    return false;
+  }
+  const key = (r) => JSON.stringify([r.id, r.pattern, r.flags || '', r.paths || [], r.except || []]);
+  const now = new Set(after.map(key));
+  return before.every((r) => now.has(key(r)));
 }
 
 rt.run(async () => {
@@ -23,41 +56,51 @@ rt.run(async () => {
   const cfg = rt.loadConfig(root);
   const touched = rt.readTouched(root, sid);
   const fp = git.fingerprint(root, touched);
-  const state = rt.loadSession(root, sid) || {
-    mode: rt.defaultMode(cfg),
-    prompts: 0,
-    blocks: 0,
-    baseline: { head: git.head(root), dirty: [] },
-    lastGreen: touched.length ? null : fp,
-  };
+  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  // No SessionStart for this session (plugin enabled mid-way): start measuring from here, unless edits were already seen.
+  if (!state.baseline) state.baseline = { head: git.head(root), dirty: [] };
+  if (state.lastGreen === undefined) state.lastGreen = touched.length ? null : fp;
   const mode = state.mode;
   if (mode === 'off') return;
-  const baseline = state.baseline || { head: git.head(root), dirty: [] };
+  const baseline = state.baseline;
+  const base = git.validBase(root, baseline.head);
 
   const open = ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
-  if (!dirty && !open.length) return;
-  if (fp === state.releasedAt || fp === state.advisedAt) return;
+  if (!dirty && !open.length && !state.reportDue) return;
+  // "Already handed back" is specific to this tree and these open corrections; anything new is gated again.
+  const settledKey = (print) => `${print}|${open.map((e) => e.id).sort().join(',')}`;
+  if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return;
 
   const problems = [];
   const notes = [];
   const waiting = [];
   const ran = [];
+  let mine = [];
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
-    const changed = git.isRepo(root) ? git.changedSince(root, baseline.head) : touched.map((p) => ({ path: p, code: 'M' }));
+    const repo = git.isRepo(root);
+    const changed = repo ? git.changedSince(root, baseline.head) : touched.map((p) => ({ path: p, code: 'M' }));
+    // Attribute to this session only what it could have produced: files it edited, files changed in the
+    // working tree, and files in commits made since it started. Not the user's earlier edits, not a teammate's pull.
     const preexisting = new Set((baseline.dirty || []).filter((p) => !touched.includes(p)));
-    const mine = changed.filter((c) => !preexisting.has(c.path));
+    const working = new Set(git.status(root).map((s) => s.path));
+    const committed = repo ? git.committedSince(root, baseline.head, state.startedAt) : new Set();
+    mine = changed.filter((c) => !preexisting.has(c.path) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
 
+    const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
     const scan = rules.scanFiles(
       root,
       mine.filter((c) => c.code !== 'D').map((c) => c.path),
-      { mode: 'added', base: git.validBase(root, baseline.head), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude }
+      { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames }
     );
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
 
-    const configChanged = mine.filter((c) => c.code !== 'A' && rules.matchAny(c.path, cfg.guard.protected)).map((c) => c.path);
+    const configChanged = mine
+      .filter((c) => c.code !== 'A' && rules.matchAny(c.path, cfg.guard.protected))
+      .filter((c) => !(c.path === '.potato/rules.json' && rulesOnlyAdded(root, base)))
+      .map((c) => c.path);
     const testsDeleted = mine.filter((c) => c.code === 'D' && rules.matchAny(c.path, cfg.guard.tests)).map((c) => c.path);
     if (configChanged.length) {
       const msg = `check config changed: ${configChanged.join(', ')}`;
@@ -68,6 +111,20 @@ rt.run(async () => {
       const msg = `tests deleted: ${testsDeleted.join(', ')}`;
       if (mode === 'strict') problems.push({ name: 'weakened checks', body: `${msg}\nRestore them unless the behaviour they covered is gone, and say which.` });
       else notes.push(`${msg}. Worth your eye.`);
+    }
+
+    if (cfg.guard.dependencies !== 'allow') {
+      const added = [];
+      for (const c of mine) {
+        if (c.code === 'D' || !deps.isManifest(c.path)) continue;
+        const before = base ? git.git(root, ['show', `${base}:${c.from || c.path}`]).out : '';
+        for (const name of deps.added(c.path, before, readOr(path.join(root, c.path)))) added.push(`${name} (${c.path})`);
+      }
+      if (added.length) {
+        const msg = `new dependencies: ${added.join(', ')}`;
+        if (mode === 'strict') problems.push({ name: 'new dependencies', body: `${msg}\nRemove them and use what the codebase, the standard library or an installed dependency already offers, or say which is needed and why.` });
+        else notes.push(`${msg}. Worth your eye.`);
+      }
     }
 
     let staticRed = scan.hits.length > 0;
@@ -107,7 +164,6 @@ rt.run(async () => {
     });
   }
 
-  const after = dirty ? git.fingerprint(root, touched) : fp;
   const summary = ran.map((r) => `${r.ok ? '✓' : '✗'} ${r.name}`).join(' · ');
   const tookMs = Date.now() - started;
 
@@ -121,7 +177,8 @@ rt.run(async () => {
 
     if (mode === 'advise') {
       state.blocks = 0;
-      state.advisedAt = after;
+      state.advisedAt = settledKey(git.fingerprint(root, touched));
+      state.gate = { result: 'red', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'advised', failed, ms: tookMs });
       rt.emit({
@@ -132,8 +189,13 @@ rt.run(async () => {
     }
 
     if (state.blocks > max) {
+      // Unverified work handed back is debt, written where the next person will see it.
+      const what = `Gate released red after ${max} attempts; failing: ${failed.join(', ')}`;
+      if (!ledger.listDebt(root).some((d) => d.auto && d.what === what))
+        ledger.addDebt(root, { what, upgrade: 'before this work is merged or built on', auto: true });
       state.blocks = 0;
-      state.releasedAt = after;
+      state.releasedAt = settledKey(git.fingerprint(root, touched));
+      state.gate = { result: 'released', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'released', failed, ms: tookMs });
       rt.emit({
@@ -142,6 +204,7 @@ rt.run(async () => {
       return;
     }
 
+    state.gate = { result: 'red', at: Date.now(), attempt: state.blocks, max, failed };
     rt.saveSession(root, sid, state);
     rt.logEvent(root, { sid, type: 'gate', result: 'red', attempt: state.blocks, failed, ms: tookMs });
     rt.emit({
@@ -154,20 +217,45 @@ rt.run(async () => {
   }
 
   const firstTry = !state.blocks;
-  state.lastGreen = after;
+  state.lastGreen = dirty ? git.fingerprint(root, touched) : fp;
   state.blocks = 0;
   delete state.releasedAt;
   delete state.advisedAt;
-  if (ran.length) rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });
+  if (ran.length) {
+    state.gate = { result: 'green', at: Date.now(), checks: ran.length };
+    rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });
+  }
 
-  const lines = dirty && !state.reviewAsked && cfg.review.suggestAtLines > 0 ? git.changedLineCount(root, baseline.head) : 0;
-  if (lines >= cfg.review.suggestAtLines && cfg.review.suggestAtLines > 0 && !state.reviewAsked) {
-    state.reviewAsked = true;
-    rt.saveSession(root, sid, state);
-    const ask = `potato: the gate is green, and this is a large change (${lines} lines). Before finishing, get a read from someone who did not write it: launch the potato:reviewer subagent on the diff, fix any blocker it reports, then stop again. It checks correctness and missing verification, not style.`;
-    if (mode === 'advise') rt.emit({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: ask } });
-    else rt.emit({ decision: 'block', reason: ask });
-    return;
+  const threshold = cfg.review.suggestAtLines;
+  if (dirty && threshold > 0 && !state.reviewAsked) {
+    const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path));
+    if (lines >= threshold) {
+      state.reviewAsked = true;
+      rt.saveSession(root, sid, state);
+      const ask = `potato: the gate is green, and this is a large change (${lines} lines). Before finishing, get a read from someone who did not write it: launch the potato:reviewer subagent on the diff, fix any blocker it reports, then stop again. It checks correctness and missing verification, not style.`;
+      if (mode === 'advise') rt.emit({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: ask } });
+      else rt.emit({ decision: 'block', reason: ask });
+      return;
+    }
+  }
+
+  const last = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : null;
+  if (cfg.report.required && mode !== 'advise' && last !== null && (state.reportDue || mine.length > 0)) {
+    const missing = REPORT_LABELS.filter((l) => !hasLabel(last, l));
+    if (missing.length && (state.reportAsks || 0) < 2) {
+      state.reportDue = true;
+      state.reportAsks = (state.reportAsks || 0) + 1;
+      rt.saveSession(root, sid, state);
+      rt.emit({
+        decision: 'block',
+        reason:
+          `potato: the gate is green. Close with the report so the human reviews evidence instead of the diff (missing: ${missing.join(', ')}). ` +
+          'Four labelled lines, plain and short:\nChanged: <what, in a line>\nVerified: <command -> result>\nNot verified: <what you did not check, or "nothing">\nNeeds you: <decisions or review the human owes, or "nothing">',
+      });
+      return;
+    }
+    if (missing.length) notes.push('no end-of-task report was given, so check what was verified yourself.');
+    state.reportDue = false;
   }
 
   rt.saveSession(root, sid, state);

@@ -86,7 +86,7 @@ test('sense: a rule hit on a new line comes straight back with the remedy; clean
 });
 
 test('sense: the project linter runs on the edited file (ruff)', { skip: !require('../hooks/lib/detect').onPath('ruff') }, () => {
-  const p = project({ 'pyproject.toml': '[project]\nname = "x"\nversion = "0"\n', 'app.py': 'x = 1\n' });
+  const p = project({ 'pyproject.toml': '[project]\nname = "x"\nversion = "0"\n\n[tool.ruff]\nline-length = 100\n', 'app.py': 'x = 1\n' });
   start(p);
   write(p.dir, { 'app.py': 'import os\nx = 1\n' });
   const r = post(p, 'Write', { file_path: path.join(p.dir, 'app.py'), content: 'import os\nx = 1\n' });
@@ -135,6 +135,8 @@ test('gate: after maxAttempts it releases to the human instead of looping foreve
   assert.equal(released.json.decision, undefined);
   assert.match(released.json.systemMessage, /still RED after 2 attempts/);
   assert.equal(stop(p).json, null, 'same tree after release: do not nag');
+  const debt = cli(p, ['debt', 'list']).out;
+  assert.match(debt, /Gate released red after 2 attempts; failing: unit/);
 });
 
 test('gate: advise mode reports without blocking', () => {
@@ -253,11 +255,15 @@ test('review: a large green change is sent to the independent reviewer once', ()
   assert.equal(stop(p).json, null, 'asked once, tree unchanged');
 });
 
-test('subagents that write get the short loop; read-only ones get nothing', () => {
+test('subagents: writers get the short loop, read-only ones only the compact report shape, the reviewer keeps its own', () => {
   const p = project();
   start(p);
-  assert.match(ctx(hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type: 'general-purpose' })), /POTATO MODE: gate/);
-  assert.equal(hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type: 'Explore' }).json, null);
+  const sub = (agent_type) => hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type });
+  assert.match(ctx(sub('general-purpose')), /POTATO MODE: gate/);
+  assert.match(ctx(sub('general-purpose')), /Report back compactly/);
+  assert.match(ctx(sub('Explore')), /^Report back compactly/);
+  assert.doesNotMatch(ctx(sub('Explore')), /POTATO MODE/);
+  assert.equal(sub('potato:reviewer').json, null);
 });
 
 test('a hook fed garbage exits 0 and stays out of the way', () => {

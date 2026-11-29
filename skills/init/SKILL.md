@@ -37,6 +37,8 @@ Set this project up so an agent can be held to its checks. Do each step and show
 
    The checkout needs history for the base (`fetch-depth: 0`).
 
-6. Report: the gate (each command and its time from doctor), the gaps that remain, and that `.potato/` should be committed so teammates and cloud agents share it.
+6. Run `potato prose`. Fix dead references and duplicates in the instruction files now; list the lines it flags as checkable for a later `potato:promote` pass.
+
+7. Report: the gate (each command and its time from doctor), the gaps that remain, and that `.potato/` should be committed so teammates and cloud agents share it.
 
 Do not write project rules into CLAUDE.md as part of setup. If a convention matters, it goes in as a check (`potato:promote`).

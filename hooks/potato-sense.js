@@ -8,6 +8,7 @@ const git = require('./lib/git');
 const rules = require('./lib/rules');
 const detect = require('./lib/detect');
 const checks = require('./lib/checks');
+const prose = require('./lib/prose');
 
 rt.run(async () => {
   const input = await rt.readStdin();
@@ -35,6 +36,10 @@ rt.run(async () => {
 
   let nudge = '';
   const isProse = cfg.prose.files.includes(rel) || rules.matchGlob(rel, '.claude/rules/**');
+  if (isProse) {
+    const stale = prose.lint(root, cfg, rel).filter((f) => prose.ERRORS.has(f.id));
+    if (stale.length) sections.push(`prose lint:\n${prose.format(stale.slice(0, 10))}`);
+  }
   const grew = input.tool_name === 'Write' || String(ti.new_string || '').length > String(ti.old_string || '').length;
   if (isProse && grew) {
     const n = rules.allLines(root, rel).length;
@@ -45,7 +50,7 @@ rt.run(async () => {
   if (!sections.length && !nudge) return;
   const out = {};
   if (sections.length) {
-    rt.logEvent(root, { sid, type: 'sense', file: rel, failed: failures.map((f) => f.name).concat(scan.hits.length ? ['rules'] : []) });
+    rt.logEvent(root, { sid, type: 'sense', file: rel, failed: sections.map((s) => s.split(':')[0]) });
     const text = `potato: ${rel} fails a check. Fix the root cause now, before building on it.\n\n${sections.join('\n\n')}`;
     if (mode === 'advise') nudge = nudge ? `${text}\n\n${nudge}` : text;
     else {

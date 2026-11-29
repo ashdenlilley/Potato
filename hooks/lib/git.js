@@ -47,29 +47,52 @@ function validBase(root, base) {
 }
 
 // Everything that differs from `base` (a commit), committed or not, plus untracked files.
+// Renames are followed, so a moved file is { code: 'R', path: new, from: old }, not a delete plus an add.
 function changedSince(root, base) {
   const rows = new Map();
   const b = validBase(root, base);
   if (b) {
-    const r = git(root, ['diff', '--name-status', '-z', '--no-renames', b]);
-    const parts = r.out.split('\0');
-    for (let i = 0; i + 1 < parts.length; i += 2) rows.set(parts[i + 1], parts[i][0]);
+    const parts = git(root, ['diff', '--name-status', '-z', '-M', b]).out.split('\0');
+    for (let i = 0; i + 1 < parts.length; ) {
+      const code = parts[i][0];
+      if (code === 'R' || code === 'C') {
+        rows.set(parts[i + 2], { code: code === 'R' ? 'R' : 'A', from: code === 'R' ? parts[i + 1] : undefined });
+        i += 3;
+      } else {
+        rows.set(parts[i + 1], { code });
+        i += 2;
+      }
+    }
   }
-  for (const s of status(root)) if (s.code === '?' || !b) rows.set(s.path, s.code === '?' ? 'A' : s.code);
-  return [...rows].map(([p, code]) => ({ path: p, code }));
+  for (const s of status(root)) if (s.code === '?' || !b) rows.set(s.path, { code: s.code === '?' ? 'A' : s.code });
+  return [...rows].filter(([p]) => p).map(([p, v]) => ({ path: p, ...v }));
 }
 
-function changedLineCount(root, base) {
+// Paths touched by commits made since `sinceIso` on top of `base`. Commits that arrived by pull or
+// merge carry older dates, so a teammate's work is not attributed to this session.
+function committedSince(root, base, sinceIso) {
+  const b = validBase(root, base);
+  if (!b || b === head(root)) return new Set();
+  const args = ['log', '--no-merges', '--format=', '--name-only', '-z'];
+  if (sinceIso) args.push(`--since=${sinceIso}`);
+  const r = git(root, args.concat(`${b}..HEAD`));
+  return new Set(r.out.split(/[\0\n]/).filter(Boolean));
+}
+
+function changedLineCount(root, base, paths) {
+  const list = (paths || []).slice(0, 400);
+  if (!list.length) return 0;
   let n = 0;
   const b = validBase(root, base);
   if (b) {
-    for (const row of git(root, ['diff', '--numstat', b]).out.split('\n')) {
+    for (const row of git(root, ['diff', '--numstat', b, '--', ...list]).out.split('\n')) {
       const m = row.match(/^(\d+)\t(\d+)\t/);
       if (m) n += Number(m[1]) + Number(m[2]);
     }
   }
+  const want = new Set(list);
   for (const s of status(root)) {
-    if (s.code !== '?') continue;
+    if (s.code !== '?' || !want.has(s.path)) continue;
     try {
       const buf = fs.readFileSync(path.join(root, s.path));
       if (buf.length < 1024 * 1024 && !buf.subarray(0, 8000).includes(0)) n += buf.toString('utf8').split('\n').length;
@@ -80,15 +103,17 @@ function changedLineCount(root, base) {
   return n;
 }
 
-// Changes whenever the tree's content changes. Untracked files contribute size + mtime.
+// Changes whenever the tree's content changes. Untracked files contribute size + mtime;
+// before the first commit there is no HEAD to diff against, so every file does.
 function fingerprint(root, touched) {
   const h = crypto.createHash('sha1');
   if (isRepo(root)) {
-    h.update(head(root) || 'no-head');
-    h.update(git(root, ['diff', '--no-ext-diff', 'HEAD']).out);
+    const at = head(root);
+    h.update(at || 'no-head');
+    if (at) h.update(git(root, ['diff', '--no-ext-diff', 'HEAD']).out);
     for (const s of status(root)) {
       h.update(`${s.code} ${s.path}`);
-      if (s.code === '?') statInto(h, path.join(root, s.path));
+      if (s.code === '?' || !at) statInto(h, path.join(root, s.path));
     }
   } else {
     for (const rel of [...(touched || [])].sort()) {
@@ -108,4 +133,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { git, isRepo, head, status, changedSince, changedLineCount, fingerprint, validBase };
+module.exports = { git, isRepo, head, status, changedSince, committedSince, changedLineCount, fingerprint, validBase };

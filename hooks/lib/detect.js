@@ -58,7 +58,7 @@ function detectJs(dir) {
         ? 'bun'
         : 'npm';
   const bin = (name) => {
-    const p = path.join(dir, 'node_modules', '.bin', name);
+    const p = path.join(dir, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
     return fs.existsSync(p) ? p : null;
   };
   const eslintCfg = hasGlobbed(dir, /^(\.eslintrc(\..+)?|eslint\.config\.[cm]?[jt]s)$/) || !!pkg.eslintConfig;
@@ -110,12 +110,15 @@ function detectPython(dir) {
   const onEdit = [];
   const gaps = [];
 
-  const ruff = bin('ruff');
+  // Only gate on ruff where the project has adopted it; a ruff that merely happens to be on PATH is not the repo's check.
+  const requirements = ['requirements.txt', 'requirements-dev.txt', 'dev-requirements.txt'].map((f) => read(path.join(dir, f))).join('\n');
+  const usesRuff = exists(dir, 'ruff.toml') || exists(dir, '.ruff.toml') || /\bruff\b/.test(pyproject) || /^ruff\b/m.test(requirements) || ['.venv', 'venv'].some((v) => exists(dir, v, 'bin', 'ruff') || exists(dir, v, 'Scripts', 'ruff.exe'));
+  const ruff = usesRuff ? bin('ruff') : null;
   if (ruff) {
     checks.push({ name: 'ruff', kind: 'lint', run: `${cmd('ruff')} check .` });
     onEdit.push({ name: 'ruff', exts: ['.py', '.pyi'], argv: [ruff, 'check', '--quiet'] });
   } else {
-    gaps.push('no Python linter found (install ruff)');
+    gaps.push('no Python linter configured (add ruff to the project)');
   }
 
   const mypyCfg = exists(dir, 'mypy.ini') || exists(dir, '.mypy.ini') || /\[tool\.mypy\]/.test(pyproject) || /\[mypy\]/.test(setupCfg);
@@ -169,14 +172,18 @@ function autodetect(root) {
   const found = [];
   for (const fn of Object.values(DETECTORS)) {
     const atRoot = fn(root);
-    if (atRoot) {
+    if (atRoot && atRoot.checks.length) {
       found.push({ ...atRoot, dir: '.' });
       continue;
     }
+    // A root manifest with nothing to run (a bare workspace package.json) must not hide the packages below it.
+    const below = [];
     for (const d of subdirs(root)) {
       const r = fn(path.join(root, d));
-      if (r) found.push({ ...r, dir: d });
+      if (r) below.push({ ...r, dir: d });
     }
+    if (below.length) found.push(...below);
+    else if (atRoot) found.push({ ...atRoot, dir: '.' });
   }
   const checks = [];
   const onEdit = [];
@@ -193,7 +200,10 @@ function autodetect(root) {
 function resolve(root, cfg) {
   const auto = autodetect(root);
   let checks = Array.isArray(cfg.checks) ? cfg.checks : auto.checks;
-  checks = checks.concat(cfg.extraChecks || []).map((c) => ({ kind: 'verify', cwd: '.', ...c }));
+  checks = checks
+    .concat(cfg.extraChecks || [])
+    .filter((c) => c && typeof c.run === 'string' && c.run.trim())
+    .map((c) => ({ kind: 'verify', cwd: '.', ...c, name: c.name || c.run }));
   checks.sort((a, b) => (KIND_ORDER[a.kind] ?? 3) - (KIND_ORDER[b.kind] ?? 3));
   const onEdit = Array.isArray(cfg.onEdit) ? cfg.onEdit.map((e) => ({ cwd: '.', ...e })) : auto.onEdit;
   const gaps = Array.isArray(cfg.checks) ? [] : auto.gaps.slice();

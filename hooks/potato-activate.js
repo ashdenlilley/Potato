@@ -1,11 +1,13 @@
 'use strict';
 // SessionStart: set the mode, record the baseline the gate measures against, inject the loop.
 
+const fs = require('fs');
 const path = require('path');
 const rt = require('./lib/runtime');
 const git = require('./lib/git');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
+const map = require('./lib/map');
 
 rt.run(async () => {
   const input = await rt.readStdin();
@@ -33,12 +35,26 @@ rt.run(async () => {
     page: rt.userOption('notion_page'),
   };
   rt.saveSession(root, sid, state);
+  rt.writeJson(path.join(rt.stateDir(root), 'notion.json'), state.notion);
 
   const dir = rt.stateDir(root);
   rt.prune(path.join(dir, 'sessions'), 14);
   rt.prune(path.join(dir, 'open'), 14);
   rt.prune(path.join(dir, 'logs'), 14);
 
+  // A stable path for the user's statusLine setting that survives plugin updates.
+  const launcher = path.join(rt.configDir(), 'potato', 'statusline.js');
+  const body = `try { require(${JSON.stringify(path.join(__dirname, 'potato-statusline.js'))}); } catch { process.exit(0); }\n`;
+  if (!fs.existsSync(launcher) || fs.readFileSync(launcher, 'utf8') !== body) {
+    fs.mkdirSync(path.dirname(launcher), { recursive: true });
+    fs.writeFileSync(launcher, body);
+  }
+
   if (mode === 'off') return;
-  rt.emitContext('SessionStart', instructions.full(mode, root, cfg, detect.resolve(root, cfg)));
+  let text = instructions.full(mode, root, cfg, detect.resolve(root, cfg));
+  if (cfg.map.enabled && process.env.POTATO_MAP !== '0') {
+    const m = map.build(root, { maxLines: cfg.map.maxLines });
+    if (m) text += `\n\n${m}`;
+  }
+  rt.emitContext('SessionStart', text);
 });

@@ -14,9 +14,12 @@ const DEFAULTS = {
   extraChecks: [],
   onEdit: null, // null = auto-detect. Otherwise [{ name, glob, run }] with {file} placeholder
   gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300 },
-  guard: { allow: [], exclude: [], protected: [], tests: [] },
+  guard: { allow: [], exclude: [], protected: [], tests: [], dependencies: 'ask' },
   prose: { files: ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md'], budget: 200 },
   review: { suggestAtLines: 400 },
+  report: { required: true },
+  shrink: { enabled: true, maxChars: 8000 },
+  map: { enabled: true, maxLines: 24 },
 };
 
 const PROTECTED = [
@@ -104,9 +107,13 @@ function findRoot(start) {
   }
 }
 
+function configDir() {
+  return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+}
+
 function stateDir(root) {
   if (process.env.POTATO_STATE_DIR) return process.env.POTATO_STATE_DIR;
-  const base = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
+  const base = configDir();
   const key = crypto.createHash('sha1').update(root).digest('hex').slice(0, 16);
   return path.join(base, 'potato', 'projects', key);
 }
@@ -138,7 +145,7 @@ function loadConfig(root) {
     }
   }
   const cfg = { ...DEFAULTS, ...user };
-  for (const k of ['gate', 'guard', 'prose', 'review']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
+  for (const k of ['gate', 'guard', 'prose', 'review', 'report', 'shrink', 'map']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
   cfg.guard.protected = PROTECTED.concat(cfg.guard.protected || []);
   cfg.guard.tests = TESTS.concat(cfg.guard.tests || []);
   cfg.error = error;
@@ -243,11 +250,18 @@ function relTo(root, file) {
   return rel.split(path.sep).join('/');
 }
 
-// A hook that crashes must never wedge the session: report and exit 0.
+// A hook that crashes must never wedge the session, and must never fail silently either:
+// the human is told that checks did not run.
 function run(main) {
   main().catch((e) => {
     process.stderr.write(`potato hook error: ${e && e.stack ? e.stack : e}\n`);
-    process.exit(0);
+    const name = require('path').basename(process.argv[1] || 'hook');
+    try {
+      process.stdout.write(JSON.stringify({ systemMessage: `potato: ${name} crashed (${String((e && e.message) || e).slice(0, 200)}). Its checks did not run this time.` }));
+    } catch {
+      // stdout already closed: stderr above is all we can do.
+    }
+    process.exitCode = 0;
   });
 }
 
@@ -256,6 +270,7 @@ module.exports = {
   DEFAULTS,
   readStdin,
   findRoot,
+  configDir,
   stateDir,
   readJson,
   writeJson,

@@ -14,6 +14,7 @@ const checks = require(path.join(lib, 'checks'));
 const ledger = require(path.join(lib, 'ledger'));
 const instructions = require(path.join(lib, 'instructions'));
 const summary = require(path.join(lib, 'summary'));
+const prose = require(path.join(lib, 'prose'));
 
 const HELP = `potato: push every fix up the pyramid.
 
@@ -33,18 +34,27 @@ const HELP = `potato: push every fix up the pyramid.
   potato ledger dismiss <id>
   potato ledger open | list
 
+  potato debt add --what "<shortcut taken>" --upgrade "<when it must be fixed>" [--ref <file[:line]>]
+  potato debt list | pay <id>           shortcuts on record; pay removes one once it is fixed
+
+  potato prose                          lint CLAUDE.md / AGENTS.md / .claude/rules: dead references, duplicates,
+                                        over budget (fail); rules that could be checks (listed)
+
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
 `;
 
+const SWITCHES = new Set(['all', 'publish', 'help']);
+
+// Every flag except the switches takes the next token as its value, even when that value starts with "--".
 function parse(argv) {
   const pos = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
-    if (a.startsWith('--')) {
+    if (a.startsWith('--') && a.length > 2) {
       const key = a.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase());
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith('--')) flags[key] = true;
+      if (SWITCHES.has(key)) flags[key] = true;
+      else if (argv[i + 1] === undefined) fail(`${a} needs a value.`);
       else flags[key] = argv[++i];
     } else pos.push(a);
   }
@@ -56,8 +66,22 @@ function fail(msg) {
   process.exit(1);
 }
 
+// Comma-separated globs; commas inside {a,b} belong to the glob.
 function list(v) {
-  return typeof v === 'string' ? v.split(',').map((s) => s.trim()).filter(Boolean) : undefined;
+  if (typeof v !== 'string') return undefined;
+  const out = [];
+  let depth = 0;
+  let cur = '';
+  for (const c of v) {
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    if (c === ',' && depth === 0) {
+      out.push(cur);
+      cur = '';
+    } else cur += c;
+  }
+  out.push(cur);
+  return out.map((s) => s.trim()).filter(Boolean);
 }
 
 function cmdStatus(root) {
@@ -91,16 +115,19 @@ function cmdCheck(root, flags) {
   let files;
   let opts;
   if (flags.all) {
-    files = git.isRepo(root) ? git.git(root, ['ls-files']).out.split('\n').filter(Boolean) : [];
+    files = rules.listTracked(root) || [];
     opts = { mode: 'all' };
   } else {
     let base = typeof flags.base === 'string' ? flags.base : null;
     if (base) {
       const mb = git.git(root, ['merge-base', base, 'HEAD']);
-      if (mb.ok) base = mb.out.trim();
+      if (!mb.ok) fail(`cannot find a merge base with "${base}".`);
+      base = mb.out.trim();
     }
-    files = git.changedSince(root, base).filter((c) => c.code !== 'D').map((c) => c.path);
-    opts = { mode: 'added', base: git.validBase(root, base), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude };
+    const changed = git.changedSince(root, base).filter((c) => c.code !== 'D');
+    files = changed.map((c) => c.path);
+    const renames = Object.fromEntries(changed.filter((c) => c.from).map((c) => [c.path, c.from]));
+    opts = { mode: 'added', base: git.validBase(root, base), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames };
   }
   const res = rules.scanFiles(root, files, opts);
   if (res.error) console.error(res.error);
@@ -141,8 +168,15 @@ function cmdInit(root) {
 
 function cmdRule(root, sub, flags) {
   const file = rules.rulesPath(root);
-  const data = rt.readJson(file, { rules: [] });
-  if (!Array.isArray(data.rules)) data.rules = [];
+  let data = { rules: [] };
+  if (fs.existsSync(file)) {
+    try {
+      data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (e) {
+      fail(`.potato/rules.json does not parse (${e.message}). Fix it by hand first; it will not be overwritten.`);
+    }
+  }
+  if (!data || typeof data !== 'object' || !Array.isArray(data.rules)) fail('.potato/rules.json must be an object with a "rules" array.');
   if (sub === 'list') {
     if (!data.rules.length) return console.log('No potato rules yet.');
     for (const r of data.rules) console.log(`${r.id}  /${r.pattern}/${r.flags || ''}  ${(r.paths || ['**']).join(',')}\n    ${r.message}`);
@@ -160,6 +194,15 @@ function cmdRule(root, sub, flags) {
   } catch (e) {
     fail(`--pattern is not a valid regular expression: ${e.message}`);
   }
+  if (re.test('')) fail('--pattern matches the empty string, so it would flag every line. Anchor it on the thing that is wrong.');
+  for (const g of (list(flags.paths) || []).concat(list(flags.except) || [])) {
+    try {
+      rules.globToRegExp(g);
+    } catch (e) {
+      fail(`glob "${g}" is not valid: ${e.message}`);
+    }
+    if ((g.match(/{/g) || []).length !== (g.match(/}/g) || []).length) fail(`glob "${g}" has unbalanced braces.`);
+  }
   if (typeof flags.bad === 'string' && !re.test(flags.bad)) fail('--bad does not match the pattern, so the rule would miss the mistake it is for.');
   if (typeof flags.good === 'string' && re.test(flags.good)) fail('--good matches the pattern, so the rule would flag correct code.');
   const rule = { id: flags.id, pattern: flags.pattern, message: flags.message.trim() };
@@ -172,7 +215,7 @@ function cmdRule(root, sub, flags) {
   console.log(`Added rule "${rule.id}". It now fails any newly written line that matches, on edit, at the gate, and in CI.`);
   if (git.isRepo(root)) {
     let backlog = 0;
-    for (const f of git.git(root, ['ls-files']).out.split('\n').filter(Boolean)) {
+    for (const f of rules.listTracked(root) || []) {
       if (rules.ruleApplies(rule, f)) backlog += rules.allLines(root, f).filter((l) => re.test(l.text)).length;
     }
     if (backlog) console.log(`Backlog: ${backlog} existing line(s) already match. New code is stopped now; clean up the old with \`potato check --all\`.`);
@@ -215,6 +258,40 @@ function cmdLedger(root, sub, pos, flags) {
   fail('usage: potato ledger resolve|add|dismiss|open|list');
 }
 
+function cmdDebt(root, sub, pos, flags) {
+  if (sub === 'add') {
+    const r = ledger.addDebt(root, { what: flags.what, upgrade: flags.upgrade, ref: typeof flags.ref === 'string' ? flags.ref : '' });
+    if (r.error) fail(r.error);
+    return console.log(`Recorded ${r.entry.id} in .potato/debt/. Commit it with the change so the shortcut is visible in review.`);
+  }
+  if (sub === 'pay') {
+    if (!pos[0]) fail('usage: potato debt pay <id>');
+    return console.log(ledger.payDebt(root, pos[0]) ? `Paid ${pos[0]}. Commit the removal with the fix.` : `No debt entry ${pos[0]}.`);
+  }
+  if (sub === 'list' || !sub) {
+    const all = ledger.listDebt(root);
+    if (!all.length) return console.log('No debt on record.');
+    for (const d of all) console.log(`${d.id}  ${d.date}  ${d.what}${d.ref ? `  (${d.ref})` : ''}\n    fix: ${d.upgrade}`);
+    return;
+  }
+  fail('usage: potato debt add|list|pay');
+}
+
+function cmdProse(root) {
+  const cfg = rt.loadConfig(root);
+  const files = prose.proseFiles(root, cfg);
+  if (!files.length) return console.log('No prose instruction files found.');
+  const findings = prose.lint(root, cfg);
+  const errors = findings.filter((f) => prose.ERRORS.has(f.id) || f.id === 'over-budget');
+  const candidates = findings.filter((f) => f.id === 'checkable');
+  if (candidates.length) console.log(`Could be checks instead of prose (${candidates.length}):\n${prose.format(candidates)}\n`);
+  if (errors.length) {
+    console.error(prose.format(errors));
+    fail(`${errors.length} prose problem(s) in ${files.join(', ')}.`);
+  }
+  console.log(`potato: ${files.join(', ')} clean (${candidates.length} line(s) that could move up the pyramid).`);
+}
+
 async function cmdSummary(root, flags) {
   process.stdout.write(summary.toMarkdown(summary.build(root)));
   if (!flags.publish) return;
@@ -234,6 +311,8 @@ async function main() {
   if (cmd === 'init') return cmdInit(root);
   if (cmd === 'rule') return cmdRule(root, pos.shift(), flags);
   if (cmd === 'ledger') return cmdLedger(root, pos.shift(), pos, flags);
+  if (cmd === 'debt') return cmdDebt(root, pos.shift(), pos, flags);
+  if (cmd === 'prose') return cmdProse(root);
   if (cmd === 'summary') return cmdSummary(root, flags);
   fail(`unknown command "${cmd}". Run \`potato help\`.`);
 }

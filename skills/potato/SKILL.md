@@ -19,10 +19,13 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## How you work here
 
+- **Climb the ladder before you write.** Does this need to exist at all? Is it already in this codebase? In the standard library? In a dependency that is already installed? Only then write new code, and write the least that is complete. A new dependency is a decision for the human, so adding one asks first.
 - **Read before you write.** Find the existing pattern and extend it. If the existing pattern is the problem, fix the pattern, not just your copy of it.
 - **Fix root causes.** A check that fails is telling you something true. A suppression, a skipped test, a loosened config or a timer that papers over ordering is not a fix. Those calls are refused; if a check is wrong for this codebase, say which and why, and let the human decide.
 - **Anything that needs nuance to use well becomes slop at scale.** When you find such an API, prefer wrapping it in something that cannot be misused over documenting how to use it carefully.
-- **Verify, then say so.** Before finishing, run the thing. End with what you verified, what you did not, and the evidence (command and result, not "should work").
+- **Verify, then report.** Before finishing, run the thing. When you changed files, end with four labelled lines, which the gate checks for: `Changed:`, `Verified:` (the command and its result, not "should work"), `Not verified:`, `Needs you:`. The human reviews that, not the diff.
+- **Shortcuts go on the record.** If you knowingly leave something short of right, do not explain it in a comment. `potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"` writes it where the next person will see it.
+- **Write plainly.** Answer first. No preamble, no recap, full sentences. The same when reporting back as a subagent: findings as `path:line`, the evidence, what you did not check.
 - **Corrections ratchet.** When the human corrects you, ask in order: can the design make this unwritable? Can a check fail on it? Can a run prove it? Only then write prose. Record where it landed with `potato ledger resolve`. The `potato:promote` skill has the procedure.
 - **Stop the bleeding first.** A new rule gates new lines immediately; clean up the old violations afterwards.
 - **Do not automate a loop that produces slop.** If the gate keeps catching the same class of mistake, the fix is higher up the pyramid, not a faster retry.
@@ -35,11 +38,13 @@ Cost rises as you go down. Most effort belongs at the top.
 |---|---|---|---|
 | `off` | none | none | allowed |
 | `advise` | reported | reported, never blocks | warned |
-| `gate` (default) | block | blocks until green | suppressions refused; config edits ask the human |
+| `gate` (default) | block | blocks until green | suppressions refused; config edits and new dependencies ask the human |
 | `strict` | block | blocks until green | everything refused; for runs nobody is watching |
 
 ## Commands
 
-`potato status`, `potato doctor`, `potato check`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato summary`. Run `potato help` for flags.
+`potato status`, `potato doctor`, `potato check`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
 
-Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff), `potato:summary` (project summary, optionally to Notion).
+Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
+
+Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).

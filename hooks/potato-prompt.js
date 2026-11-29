@@ -29,6 +29,8 @@ rt.run(async () => {
     const was = state.mode;
     state.mode = arg;
     state.blocks = 0;
+    delete state.releasedAt;
+    delete state.advisedAt;
     rt.saveSession(root, sid, state);
     rt.logEvent(root, { sid, type: 'mode', mode: arg });
     if (arg === 'off') rt.emitContext('UserPromptSubmit', 'POTATO MODE OFF. Gates, guards and edit checks are disabled for this session. Tell the user in one line.');
@@ -39,6 +41,8 @@ rt.run(async () => {
 
   state.prompts = (state.prompts || 0) + 1;
   state.blocks = 0;
+  state.reportAsks = 0;
+  state.reportDue = false;
   const first = state.prompts === 1;
   rt.saveSession(root, sid, state);
   if (state.mode === 'off' || first || !ledger.looksLikeCorrection(prompt)) return;

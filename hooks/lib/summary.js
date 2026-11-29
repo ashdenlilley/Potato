@@ -50,8 +50,16 @@ function build(root) {
     li(`Green on the first attempt: ${pct(green.filter((e) => e.firstTry).length, green.length)}.`);
     li(`${guards.length} attempt(s) to weaken a check were refused or sent for approval.`);
     li(`${events.filter((e) => e.type === 'correction').length} human correction(s) detected.`);
+    const folded = events.filter((e) => e.type === 'shrink');
+    if (folded.length) li(`${folded.length} long command output(s) folded, keeping ${folded.reduce((n, e) => n + (e.saved || 0), 0)} characters out of context.`);
   } else {
     li('No gate runs recorded here (activity is local to each machine and is not committed).');
+  }
+
+  const debt = ledger.listDebt(root);
+  if (debt.length) {
+    h('Debt on record');
+    for (const d of debt.slice(-8)) li(`${d.date} ${d.what} Fix: ${d.upgrade}`);
   }
 
   if (entries.length) {
@@ -81,19 +89,29 @@ function toNotionBlocks(items) {
   return blocks.slice(0, 100);
 }
 
+// Notion URLs end in "<Title-Slug>-<32 hex>"; the id is the last 32 hex characters of the path.
 function pageId(input) {
-  const m = String(input || '').replace(/-/g, '').match(/[0-9a-f]{32}/i);
-  return m ? m[0] : null;
+  const last = String(input || '').split(/[?#]/)[0].replace(/\/+$/, '').split('/').pop().replace(/-/g, '');
+  const m = last.match(/[0-9a-f]{32}$/i);
+  return m ? m[0].toLowerCase() : null;
+}
+
+function optedIn(root) {
+  if (/^(true|1|yes|on)$/i.test(rt.userOption('notion_summaries'))) return true;
+  return !!rt.readJson(path.join(rt.stateDir(root), 'notion.json'), {}).enabled;
 }
 
 // Appends the summary as a dated section to one Notion page.
 async function publish(root, opts) {
   const o = opts || {};
+  if (!optedIn(root)) return { ok: false, reason: 'publishing to Notion is off (turn on "Publish project summaries to Notion" in the plugin options)' };
   const token = o.token || rt.userOption('notion_token') || process.env.NOTION_TOKEN || '';
-  const id = pageId(o.page || rt.userOption('notion_page'));
+  const id = pageId(o.page || rt.userOption('notion_page') || rt.readJson(path.join(rt.stateDir(root), 'notion.json'), {}).page);
   if (!token) return { ok: false, reason: 'no Notion token available in this process' };
   if (!id) return { ok: false, reason: 'no Notion page configured (plugin option "Notion page")' };
-  const base = process.env.POTATO_NOTION_API || 'https://api.notion.com';
+  // The override exists for tests and is honoured for loopback only, so the token cannot be redirected.
+  const override = process.env.POTATO_NOTION_API || '';
+  const base = /^http:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/.test(override) ? override : 'https://api.notion.com';
   const res = await fetch(`${base}/v1/blocks/${id}/children`, {
     method: 'PATCH',
     headers: { Authorization: `Bearer ${token}`, 'Notion-Version': '2022-06-28', 'Content-Type': 'application/json' },
@@ -104,7 +122,7 @@ async function publish(root, opts) {
   return { ok: true, page: id };
 }
 
-module.exports = { build, toMarkdown, toNotionBlocks, publish, pageId };
+module.exports = { build, toMarkdown, toNotionBlocks, publish, pageId, optedIn };
 
 if (require.main === module) {
   const root = process.argv[2] || rt.findRoot(process.cwd());

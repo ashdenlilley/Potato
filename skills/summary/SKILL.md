@@ -5,7 +5,7 @@ disable-model-invocation: true
 license: MIT
 ---
 
-1. Run `potato summary` and show the user the result, briefly: the share of lessons held by code or checks, the gaps, and gate activity. Activity counts are local to this machine; the ledger is the shared record.
+1. Run `potato summary` and show the user the result, briefly: the share of lessons held by code or checks, the gaps, open debt, and gate activity. Activity counts are local to this machine; the ledger is the shared record.
 
 2. Publishing to Notion is opt-in. Publish only if the user asked for it in this request or has turned on "Publish project summaries to Notion" in the plugin options (`/plugin` then configure potato).
    - With a Notion integration token configured in the plugin options, the summary is appended automatically when a session that did gated work ends. To publish now, run `potato summary --publish` (add `--page <url>` to target a specific page).
