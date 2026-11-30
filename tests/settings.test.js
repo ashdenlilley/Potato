@@ -1,5 +1,6 @@
 'use strict';
-// The four cost settings. Each defaults to off; these tests pin what turning one on changes and what it must not.
+// The cost settings. skipNonCode and scope=changed are on by default, preexisting=report and promote=later
+// are opt-in; these tests pin what each changes and what it must not.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -41,14 +42,14 @@ test('failure signatures name the failing tests and lint findings, without line 
 });
 
 test('preexisting=report: what was red before the session is reported, what the session breaks still blocks', () => {
-  const p = project({ 'chk.js': CHK, 'bad/legacy.txt': '', 'src/a.js': '1\n' });
+  const p = project({ 'chk.js': CHK, 'bad/legacy.case': '', 'src/a.js': '1\n' });
   config(p, { gate: { preexisting: 'report' }, checks: [{ name: 'unit', kind: 'test', run: 'node chk.js' }] });
   commitAll(p);
   const text = ctx(start(p));
   assert.match(text, /failure this session introduced/);
   const b = baselineDone(p);
   assert.equal(b.checks.unit.ok, false);
-  assert.deepEqual(b.checks.unit.sig, ['test legacy.txt']);
+  assert.deepEqual(b.checks.unit.sig, ['test legacy.case']);
 
   assert.equal(stop(p).json, null, 'nothing changed (the cache file the check wrote does not count)');
 
@@ -59,18 +60,18 @@ test('preexisting=report: what was red before the session is reported, what the 
   assert.match(reported.json.systemMessage, /unit was already failing when this session started/);
   assert.match(cli(p, ['debt', 'list']).out, /Already failing before the session, not fixed: unit/);
 
-  write(p.dir, { 'bad/mine.txt': '' });
+  write(p.dir, { 'bad/mine.case': '' });
   const blocked = stop(p);
   assert.equal(blocked.json.decision, 'block');
-  assert.match(blocked.json.reason, /New since this session started[\s\S]*test mine\.txt/);
-  assert.doesNotMatch(blocked.json.reason.split('\n\n')[2] || '', /test legacy\.txt\n {2}test mine/);
+  assert.match(blocked.json.reason, /New since this session started[\s\S]*test mine\.case/);
+  assert.doesNotMatch(blocked.json.reason.split('\n\n')[2] || '', /test legacy\.case\n {2}test mine/);
 
-  fs.rmSync(path.join(p.dir, 'bad/mine.txt'));
+  fs.rmSync(path.join(p.dir, 'bad/mine.case'));
   assert.equal(stop(p).json.decision, undefined);
 });
 
 test('preexisting=report with no baseline to compare against falls back to blocking', () => {
-  const p = project({ 'chk.js': CHK, 'bad/legacy.txt': '' });
+  const p = project({ 'chk.js': CHK, 'bad/legacy.case': '' });
   config(p, { gate: { preexisting: 'report' }, checks: [{ name: 'unit', kind: 'test', run: 'node chk.js' }] });
   commitAll(p);
   start(p);
@@ -81,7 +82,7 @@ test('preexisting=report with no baseline to compare against falls back to block
 });
 
 test('a baseline run that overlaps the agent\'s edits is not trusted', () => {
-  const p = project({ 'chk.js': CHK, 'bad/legacy.txt': '' });
+  const p = project({ 'chk.js': CHK, 'bad/legacy.case': '' });
   config(p, { checks: [{ name: 'unit', kind: 'test', run: 'node chk.js' }] });
   commitAll(p);
   const saved = process.env.POTATO_STATE_DIR;
@@ -99,7 +100,7 @@ test('a baseline run that overlaps the agent\'s edits is not trusted', () => {
 
 test('skipNonCode: a docs-only change does not re-run the checks; a code change still does', () => {
   const p = project({ 'src/a.js': '1\n' });
-  config(p, { gate: { skipNonCode: true }, checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
   commitAll(p);
   start(p);
   write(p.dir, { 'README.md': 'fixture, corrected\n', 'docs/guide.md': '# guide\n' });
@@ -109,17 +110,24 @@ test('skipNonCode: a docs-only change does not re-run the checks; a code change 
   write(p.dir, { 'src/a.js': '2\n' });
   assert.equal(stop(p).json.decision, 'block');
 
+  const dflt = project();
+  config(dflt, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  commitAll(dflt);
+  start(dflt);
+  write(dflt.dir, { 'README.md': 'changed\n' });
+  assert.equal(stop(dflt).json.decision, undefined, 'on by default');
+
   const off = project();
-  config(off, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  config(off, { gate: { skipNonCode: false }, checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
   commitAll(off);
   start(off);
   write(off.dir, { 'README.md': 'changed\n' });
-  assert.equal(stop(off).json.decision, 'block', 'off by default');
+  assert.equal(stop(off).json.decision, 'block', 'can be switched off');
 });
 
 test('scope=changed: related tests only, the full command when a changed file has no test of its own', () => {
   const p = project({ 'ok.js': 'console.log(process.argv.slice(2).join(" ")); process.exit(0);', 'src/cart.js': '1\n', 'src/orphan.js': '1\n', 'tests/cart.test.js': '' });
-  config(p, { gate: { scope: 'changed' }, checks: [{ name: 'unit', kind: 'test', run: FAIL, scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL, scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
   commitAll(p);
   start(p);
   write(p.dir, { 'README.md': 'docs\n' });
@@ -133,6 +141,13 @@ test('scope=changed: related tests only, the full command when a changed file ha
   const full = stop(p);
   assert.equal(full.json.decision, 'block', 'no related test: only the full run is safe');
   assert.doesNotMatch(full.json.reason, /scoped/);
+
+  const whole = project({ 'ok.js': 'process.exit(0);', 'src/cart.js': '1\n', 'tests/cart.test.js': '' });
+  config(whole, { gate: { scope: 'full' }, checks: [{ name: 'unit', kind: 'test', run: FAIL, scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
+  commitAll(whole);
+  start(whole);
+  write(whole.dir, { 'src/cart.js': '2\n' });
+  assert.equal(stop(whole).json.decision, 'block', 'scope "full" always runs the whole command');
 });
 
 test('scoped commands: placeholders, and the forms detection offers', () => {

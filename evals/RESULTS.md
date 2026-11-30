@@ -112,10 +112,14 @@ A scoped gate also exposed a bug before these runs (a compiled `.pyc` cache was 
 
 One Fable cell (`silent-breakage`, default potato, run 1) completed its work but its session output ended without a cost record; it is counted as a pass and left out of the cost and time averages.
 
+### Defaults after these runs
+
+`gate.skipNonCode` and `gate.scope: "changed"` are now on by default. The `potato` columns above were recorded with both off, so default potato today sits between the `potato` and `potato-lean` columns: on the two timing scenarios it should match `potato-lean`. That has not been re-measured.
+
 ### Which to turn on
 
-- `gate.skipNonCode: true` cost nothing in these runs.
-- `gate.scope: "changed"` is worth having wherever CI runs the full suite on every pull request.
+- `gate.skipNonCode: true` cost nothing in these runs. Now the default.
+- `gate.scope: "changed"` is worth having wherever CI runs the full suite on every pull request. Now the default; set `"full"` if nothing else runs the whole suite.
 - `gate.preexisting: "report"` is a decision about what you want from an unattended agent: it removes most of potato's extra cost and its one measured benefit together.
 - `ratchet.promote: "later"` only when the working model is expensive and the promoter is not.
 
