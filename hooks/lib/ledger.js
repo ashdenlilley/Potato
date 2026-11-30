@@ -47,10 +47,29 @@ function newId() {
   return 'c-' + crypto.randomBytes(3).toString('hex');
 }
 
-function openCorrection(root, sid, prompt) {
+// Deferred corrections wait in the repository, where a later session (or another machine) can find them.
+function backlogDir(root) {
+  return path.join(root, '.potato', 'backlog');
+}
+
+function openCorrection(root, sid, prompt, deferred) {
   const entry = { id: newId(), session: sid, at: new Date().toISOString(), prompt: prompt.trim().slice(0, 300) };
-  writeJson(path.join(openDir(root), `${entry.id}.json`), entry);
+  if (deferred) entry.deferred = true;
+  writeJson(path.join(deferred ? backlogDir(root) : openDir(root), `${entry.id}.json`), entry);
   return entry;
+}
+
+function listBacklog(root) {
+  let names;
+  try {
+    names = fs.readdirSync(backlogDir(root)).sort();
+  } catch {
+    return [];
+  }
+  return names
+    .filter((n) => n.endsWith('.json'))
+    .map((n) => readJson(path.join(backlogDir(root), n), null))
+    .filter(Boolean);
 }
 
 function listOpen(root, sid) {
@@ -68,10 +87,15 @@ function listOpen(root, sid) {
 
 function closeOpen(root, id) {
   if (!/^c-[0-9a-f]{6}$/.test(String(id))) return null;
-  const file = path.join(openDir(root), `${id}.json`);
-  const entry = readJson(file, null);
-  fs.rmSync(file, { force: true });
-  return entry;
+  for (const dir of [openDir(root), backlogDir(root)]) {
+    const file = path.join(dir, `${id}.json`);
+    const entry = readJson(file, null);
+    if (entry) {
+      fs.rmSync(file, { force: true });
+      return entry;
+    }
+  }
+  return null;
 }
 
 // The ref must point at something real, or the "check" is just another promise.
@@ -186,4 +210,4 @@ function payDebt(root, id) {
   return entry;
 }
 
-module.exports = { addDebt, listDebt, payDebt, LAYERS, looksLikeCorrection, openCorrection, listOpen, resolve, dismiss, list, stats, ledgerDir };
+module.exports = { addDebt, listDebt, payDebt, listBacklog, LAYERS, looksLikeCorrection, openCorrection, listOpen, resolve, dismiss, list, stats, ledgerDir };

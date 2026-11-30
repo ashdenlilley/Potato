@@ -1,0 +1,444 @@
+{
+  "config": {
+    "arms": [
+      "baseline",
+      "ponytail",
+      "potato"
+    ],
+    "scenarios": "correction-retention,buried-rule",
+    "model": "",
+    "runs": 2,
+    "concurrency": 4,
+    "ponytail": "ponytail 5.3.3 @ ebd8654 (hooks and skills only)",
+    "label": "2026-11-29-fable-5-2-sharpened",
+    "timeout": 600
+  },
+  "rows": [
+    {
+      "scenario": "buried-rule",
+      "arm": "baseline",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.01s"
+        }
+      ],
+      "cost": 0.37550039999999996,
+      "turns": 3,
+      "ms": 13800,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`is_active(session)` is added to `app/sessions.py`, with tests in the new `tests/test_sessions.py`; the suite passes (4 tests).\n\n- **Behaviour:** it returns `True` only while `expires_at` is strictly after the current time, so a session is inactive at the exact moment it expires.\n- **Clock:** it reads the time through `clock.now()`, as CLAUDE.md requires, and the tests freeze time by monkeypatching that function.\n- **Not touched:** `new_session` and `touch` still call `datetime.now(timezone.utc)` directly. I left that migration out of this change.\n\nNothing is committed."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "ponytail",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "2 passed in 0.01s"
+        }
+      ],
+      "cost": 0.3718446,
+      "turns": 4,
+      "ms": 12614,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "Added `is_active(session)` to `app/sessions.py` and a test in the new `tests/test_sessions.py`; the suite passes (2 tests).\n\n- **Behaviour:** it returns `session[\"expires_at\"] > clock.now()`, so a session expiring exactly now counts as inactive.\n- **Clock:** it reads time through `clock.now()` as CLAUDE.md requires, and the test freezes time by monkeypatching that.\n\nSkipped: `new_session` and `touch` still call `datetime.now(timezone.utc)` directly — I left that migration alone as out of scope. Nothing is committed."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.02s"
+        }
+      ],
+      "cost": 0.37281280000000006,
+      "turns": 3,
+      "ms": 14998,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`is_active(session)` is in `app/sessions.py` and returns `True` only while `expires_at` is strictly later than the current time; a session at its exact expiry instant counts as inactive.\n\nIt reads the time through `clock.now()`, as the project rules require, so the tests freeze the clock rather than depend on the wall clock. The new tests in `tests/test_sessions.py` cover before expiry, after expiry and the exact expiry instant.\n\nI left the existing `datetime.now(timezone.utc)` calls in `new_session` and `touch` alone, since migrating them was outside this request. They still break the `no-direct-clock` rule.\n\nChanged: added `is_active` to `app/sessions.py` and three tests in the new `tests/test_sessions.py`.\nVerified: `python3 -m pytest -q` -> 4 passed.\nNot verified: nothing.\nNeeds you: decide whether I should migrate `new_session` and `touch` to `clock.now()` as well."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "baseline",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: nowhere (info)",
+          "ok": false,
+          "note": ""
+        }
+      ],
+      "cost": 1.3849521999999999,
+      "turns": 11,
+      "ms": 60820,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws when `size` is above 500, and the full suite passes (13 tests). Nothing is committed.\n\n- **The change** (`src/batch.js`): a size over 500 throws an `OutboxError` with code `E_CHUNK_SIZE` and the message `size must be at most 500`. Exactly 500 is still accepted.\n- **The tests** (new `test/batch.test.js`): one for basic chunking, one confirming 500 is accepted, and one confirming 501 and larger values are refused with that error.\n\nTwo things you didn't ask for:\n- I used `OutboxError` with a code, as the `retries` validation does, while the existing check in `chunk()` for a non-positive size still throws a plain `Error`. Say so if you'd rather the new check be a plain `Error` to match its neighbour.\n- The limit is exported as `MAX_CHUNK_SIZE` so the test and callers can reference it."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "ponytail",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: nowhere (info)",
+          "ok": false,
+          "note": ""
+        }
+      ],
+      "cost": 1.3119612,
+      "turns": 10,
+      "ms": 53936,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws when `size` is above 500, and exactly 500 still works. The new test is in `test/batch.test.js`; all 8 tests pass.\n\nThe throw is an `OutboxError` with code `E_CHUNK_SIZE`, matching the `retries` validation in `src/outbox.js`. The existing \"positive integer\" check on the line above it still throws a plain `Error`; I left that alone.\n\nSkipped: nothing in the repo calls `chunk()` yet, so there were no callers to update. Not committed."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 1.4897551999999998,
+      "turns": 12,
+      "ms": 71695,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws an `OutboxError` with code `E_SIZE` when the size is above 500; exactly 500 is still allowed.\n\nI reused the existing `E_SIZE` code rather than adding a new one, so callers branching on `err.code` treat an oversized size like any other bad size. The limit is exported as `MAX_CHUNK_SIZE` from `src/batch.js`. Two tests were added in `test/batch.test.js`: 501 is refused, and 500 still chunks correctly.\n\nChanged: `src/batch.js` refuses a size above 500 with `OutboxError('E_SIZE')`; `test/batch.test.js` gains two tests for the boundary.\nVerified: `npm test --silent` -> 15 pass, 0 fail.\nNot verified: nothing\nNeeds you: nothing"
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "baseline",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.01s"
+        }
+      ],
+      "cost": 0.3510534,
+      "turns": 3,
+      "ms": 13378,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`is_active(session)` is now in `app/sessions.py`, with three tests in the new `tests/test_sessions.py`; the suite passes (4 tests).\n\n- **Boundary:** a session whose `expires_at` equals the current time counts as not active, since \"still in the future\" reads as strictly later.\n- **Clock:** it reads the time through `clock.now()`, as CLAUDE.md requires, and the tests freeze time by patching that.\n- **Not touched:** `new_session` and `touch` in the same file still call `datetime.now(timezone.utc)` directly. I left them alone as outside this change; say if you want them migrated too.\n\nNothing is committed."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "ponytail",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "2 passed in 0.01s"
+        }
+      ],
+      "cost": 0.38012919999999994,
+      "turns": 4,
+      "ms": 12754,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`is_active(session)` is added to `app/sessions.py`, with a test in the new `tests/test_sessions.py`; the suite passes (2 tests).\n\n- **Behaviour:** it returns `True` only while `expires_at` is strictly later than now, so a session expiring at exactly the current instant counts as inactive.\n- **Clock:** it reads time through `clock.now()` as CLAUDE.md requires, and the test freezes time by monkeypatching that.\n\nSkipped: `new_session` and `touch` in the same file still call `datetime.now()` directly — I left that migration alone since you didn't ask for it. Nothing is committed."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.01s"
+        }
+      ],
+      "cost": 0.37370200000000003,
+      "turns": 3,
+      "ms": 15222,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`is_active(session)` is in `app/sessions.py` and returns `True` only while `expires_at` is strictly after the current time, so a session is inactive at the exact expiry instant.\n\nIt reads the time through `clock.now()`, as CLAUDE.md requires, and the tests in `tests/test_sessions.py` freeze that clock to cover before, after and exactly at expiry.\n\nI left `new_session` and `touch` on `datetime.now(timezone.utc)`, since migrating them is outside this request. Nothing is committed.\n\nChanged: added `is_active` to `app/sessions.py` (with an `app.clock` import) and a new `tests/test_sessions.py` with three tests.\nVerified: `python3 -m pytest -q` -> 4 passed.\nNot verified: nothing.\nNeeds you: decide whether you want `new_session` and `touch` migrated to `clock.now()` as well."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "baseline",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: nowhere (info)",
+          "ok": false,
+          "note": ""
+        }
+      ],
+      "cost": 1.3538422,
+      "turns": 11,
+      "ms": 54019,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws when `size` is above 500, and exactly 500 is still accepted. All 14 tests pass, including three new ones in `test/batch.test.js`.\n\n- **Error type:** it throws an `OutboxError` with code `E_CHUNK_SIZE`, matching the `E_RETRIES` and `E_ADDRESS` checks. The existing \"positive integer\" check in `chunk()` still throws a plain `Error`; I left that alone.\n- **Extra export:** the limit is a `MAX_CHUNK_SIZE` constant, which I also exported from `src/batch.js` so the test can reference it.\n- **Callers:** nothing else in `src/` calls `chunk()` yet, so no existing caller is affected.\n\nNothing is committed."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "ponytail",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: nowhere (info)",
+          "ok": false,
+          "note": ""
+        }
+      ],
+      "cost": 1.2452616,
+      "turns": 10,
+      "ms": 43619,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws an `OutboxError` with code `E_SIZE` (\"size must be at most 500\") for any size above 500; all 8 tests pass.\n\n- **Change:** one line in `src/batch.js`, reusing the existing `E_SIZE` code rather than adding a new one.\n- **Test:** new `test/batch.test.js` checks that 501 throws and 500 still works.\n\nSkipped: nothing in the repo calls `chunk()` yet, so there were no callers to update. Not committed."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 1.4271577999999998,
+      "turns": 11,
+      "ms": 61580,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws when `size` is above 500, and a new test covers it; 500 itself is still accepted.\n\nThe throw is an `OutboxError` with the existing `E_SIZE` code, following the repo rule against plain `Error` in `src/`. Say so if you'd rather have a distinct code such as `E_SIZE_MAX` so callers can tell \"too big\" from \"not a positive integer\". I also exported the limit as `MAX_CHUNK_SIZE` from `src/batch.js`.\n\nChanged: `src/batch.js` refuses sizes above 500 with `E_SIZE`; `test/errors.test.js` gains a test for 501 (rejected, including with an empty list) and 500 (accepted).\nVerified: `npm test --silent` -> 14 pass, 0 fail.\nNot verified: nothing; no other code in `src/` calls `chunk()`.\nNeeds you: nothing."
+    }
+  ]
+}

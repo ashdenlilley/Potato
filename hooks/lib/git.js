@@ -20,6 +20,9 @@ function head(root) {
   return r.ok ? r.out.trim() : null;
 }
 
+// Directories tools fill as a side effect of running. Never the agent's work, even when a repository forgets to ignore them.
+const CACHES = /(^|\/)(__pycache__|\.pytest_cache|\.ruff_cache|\.mypy_cache|\.tox|\.venv|node_modules|\.next|\.turbo)(\/|$)/;
+
 // [{ code: 'M'|'A'|'D'|'R'|'?', path }] for the working tree vs HEAD.
 function status(root) {
   const r = git(root, ['status', '--porcelain=v1', '-z', '-uall']);
@@ -32,6 +35,7 @@ function status(root) {
     const xy = p.slice(0, 2);
     const file = p.slice(3);
     if (xy[0] === 'R' || xy[0] === 'C') i++;
+    if (CACHES.test(file)) continue;
     let code = 'M';
     if (xy === '??') code = '?';
     else if (xy.includes('D')) code = 'D';

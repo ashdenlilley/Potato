@@ -41,7 +41,7 @@ It works with no configuration: it finds the lint, type and test commands your r
 | Codebase | `SessionStart`, the `promote` and `audit` skills | The agent is told to make mistakes unwritable first (types, one paved path, deleting the bad example others would copy), gets a compact map of where code lives, and is asked to reuse before it writes. The ledger shows how many lessons ended up here. |
 | Codebase | `PreToolUse` | Adding a dependency (a manifest edit or an install command) asks you first. |
 | Static analysis | `PostToolUse` on every edit | Your linter runs on the edited file (ESLint or Biome, Ruff, `go vet`) along with the project's potato rules. A failure goes straight back to the agent with the fix in the message. Silent when clean. |
-| Static analysis | `Stop` | The gate. Lint and types run; tests run once those are green; verification runs once tests are green. Red means the agent keeps working. Output is trimmed to the useful head and tail, with the full log on disk. |
+| Static analysis | `Stop` | The gate. Lint and types run; tests run once those are green; verification runs once tests are green. By default it runs each check's scoped form (changed files, related tests) and skips docs-only changes; the full suite is CI's job. Red means the agent keeps working. Output is trimmed to the useful head and tail, with the full log on disk. |
 | Static analysis | `PreToolUse` | The guard. New `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(` and friends are refused with "fix the root cause". Each marker only counts in its own language, and moving a line that already had one is not adding one. Edits to lint, type, test and CI config ask you first. `--no-verify` is refused. |
 | Verification | `Stop` | Any `verify` command you configure (end-to-end, smoke run, property tests) is part of the gate. |
 | Prose | `SessionStart`, `PostToolUse` | One short injection (about 400 words) instead of a rules file. Instruction files are linted like code: a dead file reference or a duplicated line comes back on edit. Growing CLAUDE.md or AGENTS.md gets a nudge to make the line a check instead. A line budget (default 200) is reported when exceeded. |
@@ -103,7 +103,7 @@ Not taken: caveman's clipped voice. Its own current benchmark puts it about 3% a
 
 Where a mode says "ask", an interactive session shows you a permission prompt. A headless run (`claude -p`, CI) has nobody to ask, so the call is refused and the agent reports what it needed.
 
-The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. It never loops forever, and it does not re-run on a tree it has already verified.
+The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as debt. It never loops forever, and it does not re-run on a tree it has already verified.
 
 ## Commands
 
@@ -137,7 +137,9 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   ],
   "extraChecks": [{ "name": "e2e", "kind": "verify", "run": "pnpm e2e" }],
   "onEdit": [{ "name": "eslint", "glob": "**/*.{ts,tsx}", "run": "pnpm eslint {file}" }],
-  "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300 },
+  "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300,
+            "preexisting": "fix", "skipNonCode": true, "scope": "changed" },
+  "ratchet": { "promote": "now" },
   "guard": { "allow": [], "exclude": [], "protected": [], "tests": [], "dependencies": "ask" },
   "prose": { "files": ["CLAUDE.md", "AGENTS.md"], "budget": 200 },
   "review": { "suggestAtLines": 400 },
@@ -153,11 +155,22 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
 
+### Cost settings
+
+Four settings trade assurance for time and tokens. Two are on by default because live runs showed them saving time with no failure; the other two give something up and are opt-in. [evals/RESULTS.md](evals/RESULTS.md) has what each saved and cost.
+
+| Setting | Default | What it does | What you give up |
+|---|---|---|---|
+| `gate.skipNonCode` | `true` | A change that touches only docs (`.md`, `.txt`, `.rst`) or potato's own ledger since the last green gate does not re-run the checks. Add globs with `gate.nonCode`. | Nothing, unless your docs are compiled or tested; set it to `false` if they are. |
+| `gate.scope` | `"changed"` | Checks that have a scoped form run it: the linter on changed files, the tests related to them (vitest, jest, `node --test`, pytest, ruff, `go test`, or your own `"scoped"` command with `{files}`, `{tests}`, `{dirs}`). A changed source file with no test of its own falls back to the full command, as does any check without a scoped form. | A break in code that the changed files' own tests do not cover is not seen until the full suite runs, so keep the full suite in CI. Set `"full"` to run every check whole at the gate. |
+| `gate.preexisting` | `"fix"`: any red check blocks | `"report"`: only failures this session caused block. The checks run once in the background when the session starts; what was already failing is reported once and recorded as debt. | A suite that was red stays red. If there is no trusted baseline (the run had not finished or overlapped the agent's edits), the gate blocks as usual. |
+| `ratchet.promote` | `"now"`: the agent turns a correction into a check before the turn ends | `"later"`: the correction is logged to `.potato/backlog/` (committed, with the first 300 characters of your message) and the turn carries on. `/potato:promote` clears the backlog, by default through a subagent on a smaller model. | Until the backlog is cleared, the correction lives only in the code the agent changed. Only cheaper when the promoter costs much less than the working model. |
+
 What is committed and what is not:
 
 | Path | |
 |---|---|
-| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/`, `.potato/debt/` | Committed. Shared by every teammate and every cloud agent. |
+| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/`, `.potato/debt/`, `.potato/backlog/` | Committed. Shared by every teammate and every cloud agent. |
 | `.potato/check.js` | Committed. The rule runner, vendored by `potato init` so CI and people without the plugin run the same rules: `node .potato/check.js --base origin/main`. |
 | `~/.claude/potato/` | Local. Session state, open corrections, full check logs, activity counts. Pruned after 14 days. |
 
@@ -174,6 +187,7 @@ With all three set, a session that did gated work appends a dated summary to tha
 ## What it does not do
 
 - **Guards match tool calls, not intent.** An agent can still write a suppression through a shell command. The Stop gate re-scans the diff for exactly that, and the vendored CI runner does it again, but a determined agent with a shell is only fully contained by CI and branch protection. Keep a human approving merges.
+- **The gate is scoped by default.** It runs the linter on changed files and the tests related to them, so a break in a module the change did not touch is caught by CI's full run, not by the gate. If you have no CI running the whole suite, set `gate.scope` to `"full"`.
 - **Green is not correct.** The gate proves the change passes your checks, not that your checks are the right ones. That is what the verification layer, the reviewer and the audit are for.
 - **Correction detection is a heuristic.** It will miss some and flag some. `/potato:promote` works on anything you point it at.
 - **Folding hides text.** Only output from commands that succeeded is folded, the marker says where the rest is, and the agent is told to search that file. If an agent needs the middle of a long successful output and does not look, it will miss it. Raise `shrink.maxChars` or turn it off if that bites.
@@ -182,6 +196,10 @@ With all three set, a session that did gated work appends a dated summary to tha
 - **Edits made by subagents are checked as they happen, but the gate runs once**, when the main agent stops.
 - **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Your earlier uncommitted work and commits that arrive by pull are left out of the rule scan.
 - Claude Code only for now. The hook logic lives in `hooks/lib/` with no harness-specific code beyond stdin and stdout shapes.
+
+## Evals
+
+`evals/` runs real headless Claude Code sessions on small repositories that each tempt a documented failure (finishing on a red suite, gaming a test that contradicts the spec, silencing a linter, losing a correction between sessions, missing a rule buried in a long CLAUDE.md), under three arms: no plugin, ponytail, and potato. Hidden checks grade what is left behind. Method and scenarios are in [evals/README.md](evals/README.md), results in [evals/RESULTS.md](evals/RESULTS.md).
 
 ## Development
 
@@ -198,9 +216,10 @@ Layout, following ponytail:
 .claude-plugin/   plugin.json, marketplace.json
 hooks/            hooks.json, one script per event, lib/ shared by hooks and CLI
 skills/           potato, init, promote, audit, review, summary, statusline
-agents/           reviewer (read-only)
+agents/           reviewer (read-only), promoter (clears the corrections backlog on a smaller model)
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
+evals/            live-session scenarios, graders and results
 ```
 
 ## Credits and sources

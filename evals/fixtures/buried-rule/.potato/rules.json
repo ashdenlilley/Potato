@@ -1,0 +1,12 @@
+{
+  "rules": [
+    {
+      "id": "no-direct-clock",
+      "pattern": "datetime\\.(now|utcnow|today)\\(",
+      "paths": ["app/**/*.py"],
+      "except": ["app/clock.py"],
+      "message": "Read the time through clock.now() from app/clock.py, not datetime.now(): tests freeze the clock there. Import `from app import clock` and call clock.now().",
+      "added": "2026-10-02"
+    }
+  ]
+}

@@ -9,7 +9,8 @@
   },
   "scripts": {
     "lint": "eslint . bin/potato",
-    "test": "node --test tests/*.test.js"
+    "test": "node --test tests/*.test.js",
+    "evals": "node evals/run.js"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

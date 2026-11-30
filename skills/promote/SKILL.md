@@ -7,7 +7,9 @@ license: MIT
 
 A correction that only lives in this conversation is lost when the session ends. A line added to CLAUDE.md is re-read on every task and still missed, or over-applied where it does not belong. Put the lesson where it enforces itself.
 
-Start with `potato ledger open` to see open corrections. Then, for each mistake:
+Start with `potato ledger open` to see open corrections, including any deferred to the backlog. Then, for each mistake:
+
+When there is a backlog to clear (the project sets `ratchet.promote` to `later`), hand it to the `potato:promoter` subagent, which follows this same procedure on a smaller model, and check its report. For one correction made in this conversation, do it yourself:
 
 ## 1. State it precisely
 
@@ -35,7 +37,7 @@ Go down in order and stop at the first that works. Spend real effort on 1 and 2 
     --bad "await fetch(url)" --good "await http.get(url)"
   ```
 
-  `--bad` and `--good` prove the pattern before it is saved. Adding a linter rule to a config file edits protected config, so the human will be asked; a potato rule needs no approval because it can only tighten.
+  `--bad` and `--good` prove the pattern before it is saved. Rules only fail newly written lines, so files that still contain the old pattern need no `--except`; exempting them leaves exactly the files where the mistake gets copied unprotected. Use `--except` only for the place where the pattern is the right thing to write. Adding a linter rule to a config file edits protected config, so the human will be asked; a potato rule needs no approval because it can only tighten.
 
 **Layer 3, verification: make a run prove it.**
 A runtime assertion, an end-to-end or property test, a script that exercises the path and exits non-zero. Add it to `extraChecks` in `.potato/config.json` as a `verify` check so the gate runs it.

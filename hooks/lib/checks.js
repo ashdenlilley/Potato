@@ -7,6 +7,7 @@ const { spawnSync } = require('child_process');
 const { stateDir } = require('./runtime');
 const { matchGlob } = require('./rules');
 const { q } = require('./detect');
+const { signature } = require('./failures');
 
 const ENV = { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
 
@@ -64,6 +65,7 @@ function runCheck(root, check, opts) {
     else if (r.error) full += `\n[potato] could not run: ${r.error.message}`;
     res.log = logFile(root, check.name);
     fs.writeFileSync(res.log, full);
+    res.sig = signature(full);
     res.output = trim(full, o.outputChars || 3000, res.log) || `(no output, exit ${r.status})`;
   }
   return res;

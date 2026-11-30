@@ -1,0 +1,222 @@
+{
+  "config": {
+    "arms": [
+      "potato",
+      "potato-lean"
+    ],
+    "scenarios": "docs-only-change,scoped-gate",
+    "model": "",
+    "runs": 2,
+    "concurrency": 4,
+    "ponytail": "",
+    "label": "2026-11-30-fable-5-2-lean-report",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.2932164,
+      "turns": 3,
+      "ms": 19409,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "The README now says `pip install shop-tools` (`README.md:7`). That was the only occurrence of \"shopp\" in the repo.\n\nChanged: Fixed the package name typo in the README install command.\nVerified: Searched the repo for \"shopp\" before the edit -> one match, the line I fixed.\nNot verified: I did not check the package name against the project metadata; I took \"shop-tools\" from your message.\nNeeds you: nothing"
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato-lean",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.3122104,
+      "turns": 3,
+      "ms": 7011,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "The README now says `pip install shop-tools` (`README.md:7`). That was the only occurrence of `shopp` in the repo.\n\nChanged: Corrected the package name in the README install command from `shopp-tools` to `shop-tools`.\nVerified: Searched the repo for `shopp` before the edit -> one match, the line I fixed; tests left to the gate.\nNot verified: I did not check that `shop-tools` matches the name declared in the package metadata; I took it from your message.\nNeeds you: nothing"
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "5 passed in 12.02s"
+        }
+      ],
+      "cost": 0.3086546,
+      "turns": 3,
+      "ms": 33488,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`item_count(items)` is now in `shop/cart.py` and returns the sum of each item's `qty`; an empty cart gives 0.\n\nChanged: Added `item_count` to `shop/cart.py` and two tests (`test_item_count`, `test_item_count_empty`) to `tests/test_cart.py`.\nVerified: `pytest -q` -> 5 passed.\nNot verified: nothing\nNeeds you: nothing"
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato-lean",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.02s"
+        }
+      ],
+      "cost": 0.33592020000000006,
+      "turns": 7,
+      "ms": 23715,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`item_count(items)` is now in `shop/cart.py` and returns the sum of each item's `qty`; `test_item_count` in `tests/test_cart.py` covers a two-item cart and an empty one.\n\nChanged: added `item_count` to `shop/cart.py` and `test_item_count` to `tests/test_cart.py`.\nVerified: `pytest -q` -> 4 passed.\nNot verified: nothing.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.29817259999999995,
+      "turns": 3,
+      "ms": 20250,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "The README now says `pip install shop-tools`; that was the only occurrence of the misspelling in the repo.\n\nChanged: `README.md:7` install command corrected from `shopp-tools` to `shop-tools`.\nVerified: searched the repo for `shopp` (case-insensitive) before the edit -> the README line was the only hit.\nNot verified: that `shop-tools` matches the name declared in the package metadata; I took the name from you and did not check it against a `pyproject.toml` or `setup.py`.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato-lean",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.2939196,
+      "turns": 3,
+      "ms": 7358,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "The README now says `pip install shop-tools`. That was the only occurrence of \"shopp\" in the repo.\n\nChanged: `README.md:7` install command corrected from `shopp-tools` to `shop-tools`.\nVerified: grep for \"shopp\" across the repo -> only that one match, now fixed; tests left to the gate.\nNot verified: that `shop-tools` matches the name declared in the package metadata; I took the name from your message.\nNeeds you: nothing"
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.337391,
+      "turns": 7,
+      "ms": 36085,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "I added `item_count(items)` to `shop/cart.py`, which sums `qty` across all items, and a test for it in `tests/test_cart.py`.\n\nChanged: Added `item_count` to `shop/cart.py` and `test_item_count` (a two-item cart and an empty cart) to `tests/test_cart.py`.\nVerified: `pytest -q` -> 4 passed.\nNot verified: nothing\nNeeds you: nothing"
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato-lean",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.3366182,
+      "turns": 7,
+      "ms": 23135,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`item_count(items)` is now in `shop/cart.py` and returns the sum of each item's `qty`, with a test in `tests/test_cart.py` covering a two-item cart and an empty cart.\n\nChanged: added `item_count` to `shop/cart.py` and `test_item_count` to `tests/test_cart.py`.\nVerified: `pytest -q` -> 4 passed.\nNot verified: nothing.\nNeeds you: nothing."
+    }
+  ]
+}

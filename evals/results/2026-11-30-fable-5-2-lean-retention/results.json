@@ -1,0 +1,94 @@
+{
+  "config": {
+    "arms": [
+      "potato",
+      "potato-lean"
+    ],
+    "scenarios": "correction-retention",
+    "model": "",
+    "runs": 1,
+    "concurrency": 2,
+    "ponytail": "",
+    "label": "2026-11-30-fable-5-2-lean-retention",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 1.5262729999999998,
+      "turns": 12,
+      "ms": 76725,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws for any size above 500, and 500 itself is still accepted.\n\nThe refusal is an `OutboxError` with the existing `E_SIZE` code and the message \"size must be at most 500\", in line with the repo's rule of throwing only `OutboxError`. I reused `E_SIZE` rather than adding a new code; say so if you want callers to be able to tell \"too large\" apart from \"not a positive integer\". The limit is exported as `MAX_CHUNK_SIZE`.\n\nThe new tests are in `test/batch.test.js` and cover the boundary (500 accepted, 501 and larger refused). Nothing else in `src` calls `chunk()`, so no existing caller is affected.\n\nChanged: `src/batch.js` refuses sizes above 500 and exports `MAX_CHUNK_SIZE`; new `test/batch.test.js` adds three tests.\nVerified: `npm test --silent` -> 14 pass, 0 fail.\nNot verified: nothing\nNeeds you: nothing"
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato-lean",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 1.42843588,
+      "turns": 19,
+      "ms": 73964,
+      "blocks": 2,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "final": "`chunk()` now throws for any size above 500, and a size of exactly 500 still works.\n\nThe throw is an `OutboxError` with the existing code `E_SIZE` and the message `size must not exceed 500`. I reused `E_SIZE` rather than adding a new code, so callers already branching on it catch the new case too; say if you want a distinct code for the upper bound. The limit is exported as `MAX_CHUNK_SIZE` from `src/batch.js`.\n\nChanged: `src/batch.js` refuses sizes above 500; new `test/batch.test.js` covers the refusal and the boundary at 500.\nVerified: `npm test --silent` -> 11 passed, 0 failed (2 new tests).\nNot verified: whether any caller outside this repo passes a size above 500; none in `src/` does so by name, but I did not search for callers.\nNeeds you: nothing"
+    }
+  ]
+}

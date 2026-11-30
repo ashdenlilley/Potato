@@ -67,8 +67,9 @@ function detectJs(dir) {
   const onEdit = [];
   const gaps = [];
 
-  if (scripts.lint) checks.push({ name: 'lint', kind: 'lint', run: `${pm} run lint` });
-  else if (eslintCfg && bin('eslint')) checks.push({ name: 'eslint', kind: 'lint', run: 'npx --no-install eslint .' });
+  const eslintScoped = eslintCfg && bin('eslint') ? { scoped: 'npx --no-install eslint {files}', scopedExts: JS_EXT } : {};
+  if (scripts.lint) checks.push({ name: 'lint', kind: 'lint', run: `${pm} run lint`, ...(/\beslint\b/.test(scripts.lint) ? eslintScoped : {}) });
+  else if (eslintCfg && bin('eslint')) checks.push({ name: 'eslint', kind: 'lint', run: 'npx --no-install eslint .', ...eslintScoped });
   else if (biomeCfg && bin('biome')) checks.push({ name: 'biome', kind: 'lint', run: 'npx --no-install biome lint .' });
   else gaps.push('no JS/TS linter (add ESLint or Biome and a "lint" script)');
 
@@ -82,8 +83,17 @@ function detectJs(dir) {
   else if (exists(dir, 'tsconfig.json')) gaps.push('tsconfig.json present but no typecheck script');
   else gaps.push('no static types for JS (TypeScript would move mistakes up the pyramid)');
 
-  if (scripts.test && !/no test specified/.test(scripts.test))
-    checks.push({ name: 'test', kind: 'test', run: pm === 'npm' ? 'npm test --silent' : `${pm} run test` });
+  if (scripts.test && !/no test specified/.test(scripts.test)) {
+    // Each runner's own way of running only what a change touches.
+    const scoped = /\bvitest\b/.test(scripts.test)
+      ? 'npx --no-install vitest related --run --passWithNoTests {files}'
+      : /\bjest\b/.test(scripts.test)
+        ? 'npx --no-install jest --passWithNoTests --findRelatedTests {files}'
+        : /\bnode\s+--test\b/.test(scripts.test)
+          ? 'node --test {tests}'
+          : null;
+    checks.push({ name: 'test', kind: 'test', run: pm === 'npm' ? 'npm test --silent' : `${pm} run test`, ...(scoped ? { scoped, scopedExts: JS_EXT } : {}) });
+  }
   else gaps.push('no "test" script in package.json');
 
   return { stack: 'js', checks, onEdit, gaps };
@@ -115,7 +125,7 @@ function detectPython(dir) {
   const usesRuff = exists(dir, 'ruff.toml') || exists(dir, '.ruff.toml') || /\bruff\b/.test(pyproject) || /^ruff\b/m.test(requirements) || ['.venv', 'venv'].some((v) => exists(dir, v, 'bin', 'ruff') || exists(dir, v, 'Scripts', 'ruff.exe'));
   const ruff = usesRuff ? bin('ruff') : null;
   if (ruff) {
-    checks.push({ name: 'ruff', kind: 'lint', run: `${cmd('ruff')} check .` });
+    checks.push({ name: 'ruff', kind: 'lint', run: `${cmd('ruff')} check .`, scoped: `${cmd('ruff')} check {files}`, scopedExts: ['.py', '.pyi'] });
     onEdit.push({ name: 'ruff', exts: ['.py', '.pyi'], argv: [ruff, 'check', '--quiet'] });
   } else {
     gaps.push('no Python linter configured (add ruff to the project)');
@@ -128,7 +138,7 @@ function detectPython(dir) {
   else gaps.push('no Python type checker configured (mypy or pyright)');
 
   const pytestCfg = exists(dir, 'pytest.ini') || /\[tool\.pytest/.test(pyproject) || exists(dir, 'tests') || exists(dir, 'test');
-  if (pytestCfg && bin('pytest')) checks.push({ name: 'pytest', kind: 'test', run: `${cmd('pytest')} -q`, okExit: [0, 5] });
+  if (pytestCfg && bin('pytest')) checks.push({ name: 'pytest', kind: 'test', run: `${cmd('pytest')} -q`, scoped: `${cmd('pytest')} -q {tests}`, scopedExts: ['.py'], okExit: [0, 5] });
   else gaps.push('no pytest suite found');
 
   return { stack: 'python', checks, onEdit, gaps };
@@ -136,11 +146,11 @@ function detectPython(dir) {
 
 function detectGo(dir) {
   if (!exists(dir, 'go.mod') || !onPath('go')) return null;
-  const checks = [{ name: 'go vet', kind: 'lint', run: 'go vet ./...' }];
+  const checks = [{ name: 'go vet', kind: 'lint', run: 'go vet ./...', scoped: 'go vet {dirs}', scopedExts: ['.go'] }];
   if (hasGlobbed(dir, /^\.golangci\.ya?ml$/) && onPath('golangci-lint'))
     checks.push({ name: 'golangci-lint', kind: 'lint', run: 'golangci-lint run' });
   checks.push({ name: 'go build', kind: 'types', run: 'go build ./...' });
-  checks.push({ name: 'go test', kind: 'test', run: 'go test ./...' });
+  checks.push({ name: 'go test', kind: 'test', run: 'go test ./...', scoped: 'go test {dirs}', scopedExts: ['.go'] });
   return { stack: 'go', checks, onEdit: [{ name: 'go vet', exts: ['.go'], argv: ['go', 'vet'], pkgDir: true }], gaps: [] };
 }
 

@@ -130,13 +130,30 @@ test('gate: after maxAttempts it releases to the human instead of looping foreve
   start(p);
   write(p.dir, { 'x.js': '1\n' });
   assert.equal(stop(p).json.decision, 'block');
-  assert.equal(stop(p).json.decision, 'block');
+  write(p.dir, { 'x.js': '2\n' });
+  assert.equal(stop(p).json.decision, 'block', 'the agent changed something, so it gets another attempt');
+  write(p.dir, { 'x.js': '3\n' });
   const released = stop(p);
   assert.equal(released.json.decision, undefined);
   assert.match(released.json.systemMessage, /still RED after 2 attempts/);
   assert.equal(stop(p).json, null, 'same tree after release: do not nag');
   const debt = cli(p, ['debt', 'list']).out;
   assert.match(debt, /Gate released red after 2 attempts; failing: unit/);
+});
+
+test('gate: stopping again without changing anything is "I cannot fix this", so it hands back at once', () => {
+  const p = project();
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  start(p);
+  write(p.dir, { 'x.js': '1\n' });
+  const first = stop(p);
+  assert.equal(first.json.decision, 'block');
+  assert.match(first.json.reason, /change nothing more, say so plainly and stop/);
+  const second = stop(p);
+  assert.equal(second.json.decision, undefined);
+  assert.match(second.json.systemMessage, /still RED after 1 attempt and no further change/);
+  assert.match(cli(p, ['debt', 'list']).out, /with no further change; failing: unit/);
+  assert.equal(stop(p).json, null);
 });
 
 test('gate: advise mode reports without blocking', () => {
