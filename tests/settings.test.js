@@ -141,6 +141,13 @@ test('scoped commands: placeholders, and the forms detection offers', () => {
   assert.deepEqual(scope.plan(p.dir, { scoped: 'go test {dirs}', scopedExts: ['.go'] }, ['pkg/a.go', 'pkg/sub/b.go'], globs), { run: 'go test ./pkg ./pkg/sub' });
   assert.deepEqual(scope.plan(p.dir, { scoped: 'pytest -q {tests}', scopedExts: ['.py'] }, ['src/x.py'], globs), { run: 'pytest -q tests/test_x.py' });
   assert.deepEqual(scope.plan(p.dir, { scoped: 'ruff check {files}', scopedExts: ['.py'] }, ['pkg/a.go'], globs), { skip: true });
+  write(p.dir, { 'tests/__pycache__/test_x.cpython-313.pyc': 'x' });
+  assert.deepEqual(
+    scope.plan(p.dir, { scoped: 'pytest -q {tests}', scopedExts: ['.py'] }, ['src/x.py', 'tests/__pycache__/test_x.cpython-313.pyc'], globs),
+    { run: 'pytest -q tests/test_x.py' },
+    'a compiled cache file is not a related test'
+  );
+  assert.deepEqual(require('../hooks/lib/git').status(p.dir).map((s) => s.path), [], 'tool caches are not changes');
   assert.equal(scope.plan(p.dir, { run: 'make test' }, ['src/x.py'], globs), null);
 
   const js = project({ 'package.json': JSON.stringify({ scripts: { test: 'vitest run' } }) });

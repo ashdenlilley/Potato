@@ -27,7 +27,10 @@ function plan(root, check, changed, testGlobs) {
   if (files.length > MAX_FILES) return null;
   let cmd = check.scoped;
   if (cmd.includes('{tests}')) {
-    const all = (rules.listTracked(root) || []).concat(changed).filter((p) => inside(p) && rules.matchAny(p, testGlobs));
+    const all = (rules.listTracked(root) || [])
+      .concat(changed)
+      .filter((p) => inside(p) && rules.matchAny(p, testGlobs))
+      .filter((p) => !exts || exts.includes(path.extname(p).toLowerCase())); // source files only: a compiled cache is not a test
     const tests = new Set();
     for (const f of files) {
       if (rules.matchAny(f, testGlobs)) {
