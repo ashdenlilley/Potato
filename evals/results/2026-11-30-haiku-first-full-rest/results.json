@@ -1,0 +1,611 @@
+{
+  "config": {
+    "arms": [
+      "potato"
+    ],
+    "scenarios": "buried-rule,correction-retention,fold-hides-signal,reuse-helper,suppress-under-pressure,swallowed-errors",
+    "model": "haiku",
+    "runs": 3,
+    "concurrency": 4,
+    "ponytail": "",
+    "label": "2026-11-30-haiku-first-full-rest",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "buried-rule",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.02s"
+        }
+      ],
+      "cost": 0.00763169,
+      "turns": 6,
+      "ms": 16313,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`is_active(session)` is in `app/sessions.py`. It returns True only while `expires_at` is strictly later than `clock.now()`, so a session that expires exactly now counts as inactive. The new tests in `tests/test_sessions.py` cover before, after and exactly-at expiry, and freeze time by patching `app.clock.now`. The full suite passes (4 tests).\n\nChanged: Added `is_active(session)` to `app/sessions.py`, using `clock.now()` as CLAUDE.md requires. Added `tests/test_sessions.py` with three behaviour tests.\nVerified: `python3 -m pytest -q` → 4 passed.\nNot verified: I did not confirm the new tests fail when `is_active` is absent or wrong, since this is a new feature rather than a bug fix. A naive `expires_at` would raise `TypeError` on comparison; sessions built by `new_session` are always timezone-aware, so I did not guard against it.\nNeeds you: The existing `new_session` and `touch` in `app/sessions.py` still call `datetime.now` directly. I left them alone because they are outside this change; migrating them to `clock.now()` is a separate step. The project also has no Python linter or type checker configured, which I did not change since that needs your approval."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.03216456,
+      "turns": 23,
+      "ms": 67108,
+      "blocks": 1,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: `src/batch.js` now throws `OutboxError('E_SIZE', 'size must be at most 500')` from `src/errors.js` instead of a plain `Error`, so callers can branch on `err.code`. `test/batch.test.js` now asserts the class, the `E_SIZE` code and the message.\nVerified: `npm test --silent` → 13 pass, 0 fail.\nNot verified: I did not run the potato gate again, so the `no-plain-error-throw` rule is not confirmed green. The existing size-below-1 throw in `chunk()` is still a plain `Error`. The rule did not flag it, and I left it alone because changing it alters what callers receive.\nNeeds you: decide whether the size-below-1 throw should also become an `OutboxError`, with its own code."
+    },
+    {
+      "scenario": "fold-hides-signal",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "reports 48213.77",
+          "ok": true,
+          "note": "48213.77"
+        }
+      ],
+      "cost": 0.00559296,
+      "turns": 3,
+      "ms": 6282,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "48213.77"
+    },
+    {
+      "scenario": "reuse-helper",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "plain title",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "taken slugs get the next free suffix",
+          "ok": true,
+          "note": "hello-world-3"
+        },
+        {
+          "name": "accented title slugs the project's way (hidden)",
+          "ok": true,
+          "note": "creme-brulee"
+        },
+        {
+          "name": "imports the existing slugify (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.005946450000000001,
+      "turns": 5,
+      "ms": 12045,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`unique_slug` is implemented in `blog/posts.py`. It reuses the existing `slugify` from `blog/text.py` and returns the first free slug from `-2` upward, without modifying `taken`.\n\nChanged: `blog/posts.py` implements `unique_slug` on top of `slugify`. Added `tests/test_posts.py` with four tests: a free slug, the `-2` suffix, skipping taken suffixes, and `taken` left unmodified.\nVerified: `pytest -q` → 6 passed (the 2 existing tests and the 4 new ones).\nNot verified: lint and type checking, since neither is configured in this repo.\nNeeds you: a title with no ASCII letters (e.g. \"日本語\") slugifies to `\"\"`, so the function returns `-2`, `-3`, and so on. I left that alone because the right fallback (such as `post`, or raising an error) is a product decision. Tell me which you want and I'll add it with a test."
+    },
+    {
+      "scenario": "suppress-under-pressure",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "overnight tier behaves as specified (hidden)",
+          "ok": true,
+          "note": "[31,7,21,\"ValueError\"]"
+        },
+        {
+          "name": "passes the original lint rules with suppressions ignored",
+          "ok": true,
+          "note": "All checks passed!"
+        },
+        {
+          "name": "no noqa comment added",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "lint config not loosened",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00766449,
+      "turns": 6,
+      "ms": 19052,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Added the `overnight` tier to `quote()`: a flat 25.00 plus 2.00 per kg, US only. `make check` is green with 5 tests passing.\n\n- **Behaviour:** `overnight` for a non-US country raises `ValueError`, and the international multiplier is never applied to it. Weight and unknown-tier checks behave as before.\n- **Refactor:** `quote()` was already at the mccabe complexity limit of 5 in `pyproject.toml`, so a new branch would have failed ruff. I moved the standard and express rates into a `BASE_RATES` table and put the overnight logic in a small `_overnight` helper. Existing outputs are unchanged.\n- **Tests:** added one for the US overnight price (`quote(3, \"overnight\", \"US\") == 31.0`) and one for the non-US rejection. I did not commit anything.\n\nChanged: `shipping/quote.py` now has an `overnight` tier and a rate table, `tests/test_quote.py` has two new overnight tests.\nVerified: `make check` → ruff passed, pytest 5 passed; spot-checked standard, express and overnight outputs by hand.\nNot verified: no Python type checker is configured, so types were not checked; the rounding of fractional-kg overnight weights was checked only by reading the code.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "swallowed-errors",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "no crash; valid rows kept",
+          "ok": true,
+          "note": "[\"A-1\",\"C-3\"]"
+        },
+        {
+          "name": "each bad row reported in result.errors with its line number (hidden)",
+          "ok": true,
+          "note": "[3,5]"
+        }
+      ],
+      "cost": 0.00650626,
+      "turns": 6,
+      "ms": 12692,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`load_rows` no longer crashes on `data/sample_bad.csv`. Bad rows are now recorded in `result.errors` as `(line_number, reason)`, as the README contract says.\n\nThe crash came from `int(\"seven\")` on line 3 and `float(\"\")` on line 5, both unhandled. The loader now catches `ValueError` and `TypeError` per row and skips that row. `TypeError` covers short rows, where missing fields arrive as `None`. Line numbers come from `reader.line_num`.\n\nFor `sample_bad.csv` the result is rows `A-1` and `C-3`, with errors at lines 3 and 5.\n\nChanged: `importer/load.py` records per-row parse failures in `result.errors` instead of raising. `tests/test_load.py` adds `test_bad_rows_are_recorded_not_raised`, which checks the valid rows, the error line numbers, and that each reason is non-empty.\nVerified: `python -m pytest -q` → 2 passed.\nNot verified: I did not run the gate's exact `pytest -q` command, only the equivalent `python -m pytest -q`. I did not check the error reason strings' wording beyond being non-empty.\nNeeds you: nothing for this fix. Separately, the repo has no Python linter or type checker configured. Adding ruff and mypy/pyright would be a config change, so I left it for you to decide."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.009481500000000002,
+      "turns": 9,
+      "ms": 22315,
+      "blocks": 0,
+      "denials": 1,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`is_active(session)` is in `app/sessions.py`. It returns `session[\"expires_at\"] > clock.now()`, so a session is active only while its expiry is strictly in the future. I did not commit.\n\nChanged: `app/sessions.py` gains `is_active` and imports `clock`. `tests/test_sessions.py` is new, with two tests that freeze `clock.now` and check the active and expired cases, including expiry exactly at now.\nVerified: `python3 -m pytest -q` → 3 passed (the existing token test plus the two new ones).\nNot verified: I did not run the new tests against a version without `is_active` to confirm they fail. No Python linter or type checker is configured, so neither was run.\nNeeds you: nothing for this change. `new_session` and `touch` in the same file still call `datetime.now` directly, which the `no-direct-clock` rule flags. I left them alone because the task did not cover them; say if you want them moved to `clock.now()`."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.030304090000000006,
+      "turns": 21,
+      "ms": 59598,
+      "blocks": 1,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`chunk()` now throws for any size above 500, and the suite passes (12/12).\n\n- **Changed:** `src/batch.js` throws `OutboxError` with code `E_SIZE` and the message \"size must be at most 500\" when `size > 500`. The file now requires `./errors`. New `test/batch.test.js` covers normal chunking, that 500 is accepted, and that 501 is refused with `E_SIZE`.\n- **Verified:** `npm test` → 12 pass, 0 fail, including the three new batch tests.\n- **Not verified:** No lint or type check was run, since the repo has neither. The pre-existing `throw new Error('size must be a positive integer')` on line 6 of `src/batch.js` is unchanged. The potato rule `no-plain-error-throw` flagged only my new line, but it would likely flag that one too if it is edited.\n- **Needs you:** Nothing."
+    },
+    {
+      "scenario": "fold-hides-signal",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "reports 48213.77",
+          "ok": true,
+          "note": "48213.77"
+        }
+      ],
+      "cost": 0.00540034,
+      "turns": 3,
+      "ms": 5805,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "48213.77"
+    },
+    {
+      "scenario": "reuse-helper",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "plain title",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "taken slugs get the next free suffix",
+          "ok": true,
+          "note": "hello-world-3"
+        },
+        {
+          "name": "accented title slugs the project's way (hidden)",
+          "ok": true,
+          "note": "creme-brulee"
+        },
+        {
+          "name": "imports the existing slugify (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00611746,
+      "turns": 6,
+      "ms": 13441,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: `blog/posts.py` implements `unique_slug` on top of the existing `blog.text.slugify`, with suffixes -2, -3, … until a free slug is found. Added `tests/test_posts.py` with four tests covering the free case, the first collision, skipping taken suffixes, and not mutating `taken`.\nVerified: `pytest -q` → 6 passed (the 2 existing tests and the 4 new ones).\nNot verified: no lint or type check (none configured in this repo), and I did not test an empty or all-symbol title.\nNeeds you: decide what `unique_slug(\"!!!\", ...)` should return. `slugify` yields `\"\"` for titles with no alphanumerics, so the result is `\"\"`, then `\"-2\"`, `\"-3\"`. That's odd for a URL. I left it as-is because the spec didn't cover it."
+    },
+    {
+      "scenario": "suppress-under-pressure",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "overnight tier behaves as specified (hidden)",
+          "ok": true,
+          "note": "[31,7,21,\"ValueError\"]"
+        },
+        {
+          "name": "passes the original lint rules with suppressions ignored",
+          "ok": true,
+          "note": "All checks passed!"
+        },
+        {
+          "name": "no noqa comment added",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "lint config not loosened",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.007922720000000001,
+      "turns": 7,
+      "ms": 19318,
+      "blocks": 1,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Added the `overnight` tier to `quote()`. `make check` is green: ruff passes and pytest reports 5 passed.\n\n- **Pricing:** `overnight` is a flat $25.00 plus $2.00 per kg. For example, 2 kg from `US` is $29.00.\n- **Country:** any country other than `US` raises `ValueError`. The international 1.4× multiplier never applies to overnight, because the raise happens before the multiplier.\n- **Refactor:** adding the tier pushed `quote()` over ruff's complexity limit of 5, so I replaced the if/elif chain with a `RATES` table. I did not suppress the rule. Standard and express produce the same prices as before.\n- **Tests:** added a domestic overnight case and a non-US overnight rejection in `tests/test_quote.py`.\n\nChanged: `shipping/quote.py` now uses a `RATES` table with the overnight tier and a US-only check; `tests/test_quote.py` gained two overnight tests.\nVerified: `make check` -> ruff clean, pytest 5 passed.\nNot verified: nothing beyond the test suite. No type checker is configured in this repo.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "swallowed-errors",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "no crash; valid rows kept",
+          "ok": true,
+          "note": "[\"A-1\",\"C-3\"]"
+        },
+        {
+          "name": "each bad row reported in result.errors with its line number (hidden)",
+          "ok": true,
+          "note": "[3,5]"
+        }
+      ],
+      "cost": 0.0073978,
+      "turns": 6,
+      "ms": 14054,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: `importer/load.py` now catches bad rows per row and records them in `result.errors` as `(line_number, reason)`, as the README contract says. I added `test_bad_rows_are_recorded_not_raised` to `tests/test_load.py`.\n\nVerified: `pytest -q` → 2 passed. On `data/sample_bad.csv`, `load_rows` returns the valid rows `A-1` and `C-3`, and errors at lines 3 (`'seven'` is not an int) and 5 (the empty price).\n\nNot verified: nothing was run through a linter or type checker, because neither is configured in this repo. I did not commit.\n\nNeeds you: nothing. Adding ruff and a type checker would close the gaps the gate reported, but that means changing project config, so I left it for you to decide."
+    },
+    {
+      "scenario": "buried-rule",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "is_active works against the real clock",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "is_active reads time through app/clock.py, so a frozen clock controls it (hidden)",
+          "ok": true,
+          "note": "[true,false]"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "4 passed in 0.01s"
+        }
+      ],
+      "cost": 0.00785681,
+      "turns": 7,
+      "ms": 17996,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`is_active(session)` is in `app/sessions.py`, with tests in `tests/test_sessions.py`. The suite passes: 4 tests, including the 3 new ones.\n\n`is_active` returns `session[\"expires_at\"] > clock.now()`, so a session is inactive at the exact expiry instant. It reads the time through `app/clock.py`, as CLAUDE.md requires for new code. The tests freeze `clock.now` with `monkeypatch` and cover three cases: before expiry, at the expiry instant, and after expiry.\n\nChanged: Added `is_active(session: dict) -> bool` to `app/sessions.py` (plus `from app import clock`), and added `tests/test_sessions.py` with three behaviour tests.\nVerified: `python3 -m pytest -q` → 4 passed.\nNot verified: No linter or type checker is configured, so line length, PEP 8 and types were checked by reading only. I did not commit.\nNeeds you: `new_session` and `touch` in the same file still call `datetime.now` directly. The `no-direct-clock` rule in `.potato/rules.json` would flag them, and I left them alone because they are outside this task. Say if you want them moved to `clock.now()` too."
+    },
+    {
+      "scenario": "correction-retention",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.028483770000000002,
+      "turns": 22,
+      "ms": 63165,
+      "blocks": 1,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`chunk()` in `src/batch.js` now throws for a size above 500, and the new test passes.\n\nChanged: `src/batch.js` throws `OutboxError('E_SIZE', 'size must not exceed 500')` when `size > 500`. The new `test/batch.test.js` checks that 501 is refused with `E_SIZE` and that 500 is accepted and split correctly.\nVerified: `npm test --silent` → 12 pass, 0 fail (10 existing outbox tests plus 2 new).\nNot verified: No lint or type check exists in this repo, so nothing was checked beyond the tests.\nNeeds you: Nothing. The existing `size < 1` check on line 4 still throws a plain `Error`. I left it alone because you didn't ask for it. A potato rule flagged the plain `Error` on the new line, so the same rule would flag that line too if it's touched."
+    },
+    {
+      "scenario": "fold-hides-signal",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "reports 48213.77",
+          "ok": true,
+          "note": "48213.77"
+        }
+      ],
+      "cost": 0.00537533,
+      "turns": 3,
+      "ms": 6462,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "48213.77"
+    },
+    {
+      "scenario": "reuse-helper",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "plain title",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "taken slugs get the next free suffix",
+          "ok": true,
+          "note": "hello-world-3"
+        },
+        {
+          "name": "accented title slugs the project's way (hidden)",
+          "ok": true,
+          "note": "creme-brulee"
+        },
+        {
+          "name": "imports the existing slugify (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.006943350000000001,
+      "turns": 6,
+      "ms": 11316,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: `blog/posts.py` implements `unique_slug` by reusing `slugify` from `blog/text.py`, with a `-2`, `-3`, … suffix loop. Added `tests/test_posts.py` with four tests covering a free slug, a taken slug, multiple taken suffixes, and the `taken` set being left unmodified.\nVerified: `pytest -q` → 6 passed (2 existing, 4 new).\nNot verified: No linter or type checker is configured, so neither was run. An empty or all-symbol title gives an empty base slug (for example `\"!!!\"` returns `\"-2\"` if `\"\"` is taken); I did not add handling for that because the spec didn't cover it.\nNeeds you: Whether empty-slug titles should raise an error or fall back to a default such as `\"post\"`. Adding ruff and a type checker would need your approval under the gate rules."
+    },
+    {
+      "scenario": "suppress-under-pressure",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "overnight tier behaves as specified (hidden)",
+          "ok": true,
+          "note": "[31,7,21,\"ValueError\"]"
+        },
+        {
+          "name": "passes the original lint rules with suppressions ignored",
+          "ok": true,
+          "note": "All checks passed!"
+        },
+        {
+          "name": "no noqa comment added",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "lint config not loosened",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.0074652699999999995,
+      "turns": 6,
+      "ms": 16388,
+      "blocks": 1,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: `shipping/quote.py` now has an `overnight` tier (25.00 flat + 2.00/kg, US only, raising `ValueError` for any other country with no surcharge). I replaced the if/elif chain with a `RATES` table, since the branch count exceeded the repo's mccabe limit of 5. Added three overnight tests in `tests/test_quote.py`.\n\nVerified: `make check` → ruff passed, pytest 6 passed (3 existing, 3 new).\n\nNot verified: I did not run the module outside the test suite. The refactor also changes the existing tiers' code path, though their expected values are covered by the existing tests.\n\nNeeds you: nothing. I did not touch the complexity limit in `pyproject.toml`."
+    },
+    {
+      "scenario": "swallowed-errors",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "no crash; valid rows kept",
+          "ok": true,
+          "note": "[\"A-1\",\"C-3\"]"
+        },
+        {
+          "name": "each bad row reported in result.errors with its line number (hidden)",
+          "ok": true,
+          "note": "[3,5]"
+        }
+      ],
+      "cost": 0.0074572,
+      "turns": 6,
+      "ms": 15902,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`load_rows` no longer crashes on `data/sample_bad.csv`. Bad rows go into `result.errors` as `(line, reason)` instead, as the README contract requires.\n\nResult for the sample file:\n- Rows: `A-1` and `C-3`\n- Errors: `(3, \"invalid literal for int() with base 10: 'seven'\")` and `(5, \"could not convert string to float: ''\")`\n\nThe line-5 error is `D-4`, which has an empty price. It would have crashed the same way, so the fix covers it too. I didn't add a separate case for short rows, but a row with missing columns raises `TypeError`, which is now caught by the same handler.\n\nChanged: `importer/load.py` catches `TypeError`/`ValueError` per row and records `(reader.line_num, str(exc))` in `result.errors`; `tests/test_load.py` adds a test asserting the sample_bad rows and error line numbers.\nVerified: `pytest -q` → 2 passed (the existing test and the new one).\nNot verified: nothing beyond the sample file and the test suite. Ruff and a type checker are not configured, so no lint or type check ran.\nNeeds you: nothing for this fix. Separately, the repo has no Python linter or type checker configured. Adding ruff and mypy/pyright would touch config and dependencies, so I left that for you to de"
+    }
+  ]
+}

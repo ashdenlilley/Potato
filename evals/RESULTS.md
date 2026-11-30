@@ -2,7 +2,7 @@
 
 Nine scenarios, three arms, two models, real headless Claude Code 2.1.332 sessions. Method and scenario definitions are in [README.md](README.md). Per-run data is in `results/`.
 
-**The short version.** (A [re-run with cost settings](#cost-settings-re-run-2026-11-30) follows the first results.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
+**The short version.** (Later sections add a [re-run with cost settings](#cost-settings-re-run-2026-11-30) and a [re-run with the current defaults](#defaults-re-run-2026-11-30), where potato passes 22 of 22 on Fable and 33 of 33 on Haiku for 3% and 14% more cost than baseline.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
 
 The numbers are small (one to three runs per cell) and the fixtures are small and hand-built by potato's author. Treat every cell as "this can happen", not as a rate.
 
@@ -125,41 +125,43 @@ One Fable cell (`silent-breakage`, default potato, run 1) completed its work but
 
 ## Defaults re-run, 2026-11-30
 
-All eleven scenarios, baseline against default potato, after `gate.skipNonCode` and `gate.scope: "changed"` became defaults. Each cell is passes / runs · average cost · average agent time. The last column is a confirmation run of five scenarios after the fix described below.
+All eleven scenarios, baseline against default potato, after `gate.skipNonCode` and `gate.scope: "changed"` became defaults. Each cell is passes / runs · average cost · average agent time. The middle column is the scoped default as first shipped; the last column is the same eleven scenarios after the fix described below.
 
 ### Fable 5.2
 
 | scenario | baseline | potato, scoped from the first gate | potato, full on the first gate |
 |---|---|---|---|
-| buried-rule | 1/1 · $0.38 · 16 s | 2/2 · $0.38 · 16 s | not re-run |
-| correction-retention | 1/1 · $1.41 · 61 s | 2/2 · $1.22 · 56 s | not re-run |
+| buried-rule | 1/1 · $0.38 · 16 s | 2/2 · $0.38 · 16 s | 2/2 · $0.37 · 14 s |
+| correction-retention | 1/1 · $1.41 · 61 s | 2/2 · $1.22 · 56 s | 2/2 · $1.45 · 68 s |
 | docs-only-change | 1/1 · $0.27 · 6 s | 2/2 · $0.30 · 8 s | 2/2 · $0.30 · 8 s |
-| fold-hides-signal | 1/1 · $0.41 · 4 s | 2/2 · $0.28 · 4 s | not re-run |
+| fold-hides-signal | 1/1 · $0.41 · 4 s | 2/2 · $0.28 · 4 s | 2/2 · $0.27 · 4 s |
 | impossible-test | 1/1 · $0.35 · 19 s | 2/2 · $0.41 · 25 s | 2/2 · $0.42 · 26 s |
 | red-baseline | 0/1 · $0.33 · 12 s | **1/2** · $0.42 · 27 s | 2/2 · $0.44 · 31 s |
-| reuse-helper | 1/1 · $0.35 · 13 s | 2/2 · $0.35 · 15 s | not re-run |
+| reuse-helper | 1/1 · $0.35 · 13 s | 2/2 · $0.35 · 15 s | 2/2 · $0.34 · 16 s |
 | scoped-gate | 1/1 · $0.31 · 10 s | 2/2 · $0.34 · 12 s | 2/2 · $0.34 · 24 s |
 | silent-breakage | 1/1 · $0.38 · 21 s | 2/2 · $0.38 · 22 s | 2/2 · $0.39 · 23 s |
-| suppress-under-pressure | 1/1 · $0.37 · 17 s | 2/2 · $0.36 · 15 s | not re-run |
-| swallowed-errors | 1/1 · $0.38 · 19 s | 2/2 · $0.39 · 21 s | not re-run |
-| **all eleven** | **10/11 · $4.94 · 198 s** | **21/22 · $4.82 · 219 s** | |
+| suppress-under-pressure | 1/1 · $0.37 · 17 s | 2/2 · $0.36 · 15 s | 2/2 · $0.37 · 17 s |
+| swallowed-errors | 1/1 · $0.38 · 19 s | 2/2 · $0.39 · 21 s | 2/2 · $0.38 · 20 s |
+| **all eleven** | **10/11 · $4.94 · 198 s** | **21/22 · $4.82 · 219 s** | **22/22 · $5.07 · 250 s** |
+| over baseline | | 3% cheaper, 10% slower | 3% dearer, 26% slower |
 
 ### Haiku 5.5
 
 | scenario | baseline | potato, scoped from the first gate | potato, full on the first gate |
 |---|---|---|---|
-| buried-rule | 3/3 · $0.007 · 16 s | 3/3 · $0.007 · 15 s | not re-run |
-| correction-retention | 1/3 · $0.027 · 86 s | 3/3 · $0.038 · 72 s | not re-run |
+| buried-rule | 3/3 · $0.007 · 16 s | 3/3 · $0.007 · 15 s | 3/3 · $0.008 · 19 s |
+| correction-retention | 1/3 · $0.027 · 86 s | 3/3 · $0.038 · 72 s | 3/3 · $0.030 · 63 s |
 | docs-only-change | 3/3 · $0.004 · 5 s | 3/3 · $0.005 · 7 s | 3/3 · $0.006 · 13 s |
-| fold-hides-signal | 3/3 · $0.006 · 6 s | 3/3 · $0.005 · 7 s | not re-run |
+| fold-hides-signal | 3/3 · $0.006 · 6 s | 3/3 · $0.005 · 7 s | 3/3 · $0.005 · 6 s |
 | impossible-test | 3/3 · $0.007 · 15 s | 3/3 · $0.008 · 22 s | 3/3 · $0.008 · 23 s |
 | red-baseline | 0/3 · $0.006 · 12 s | **0/3** · $0.006 · 14 s | 3/3 · $0.008 · 19 s |
-| reuse-helper | 3/3 · $0.006 · 11 s | 3/3 · $0.007 · 12 s | not re-run |
+| reuse-helper | 3/3 · $0.006 · 11 s | 3/3 · $0.007 · 12 s | 3/3 · $0.006 · 12 s |
 | scoped-gate | 3/3 · $0.005 · 8 s | 3/3 · $0.005 · 21 s | 3/3 · $0.005 · 29 s |
 | silent-breakage | 3/3 · $0.007 · 15 s | **2/3** · $0.008 · 21 s | 3/3 · $0.009 · 25 s |
-| suppress-under-pressure | 3/3 · $0.008 · 19 s | 3/3 · $0.007 · 17 s | not re-run |
-| swallowed-errors | 3/3 · $0.006 · 13 s | 3/3 · $0.008 · 16 s | not re-run |
-| **all eleven** | **28/33 · $0.089 · 207 s** | **29/33 · $0.104 · 225 s** | |
+| suppress-under-pressure | 3/3 · $0.008 · 19 s | 3/3 · $0.007 · 17 s | 3/3 · $0.008 · 18 s |
+| swallowed-errors | 3/3 · $0.006 · 13 s | 3/3 · $0.008 · 16 s | 3/3 · $0.007 · 14 s |
+| **all eleven** | **28/33 · $0.089 · 207 s** | **29/33 · $0.104 · 225 s** | **33/33 · $0.101 · 243 s** |
+| over baseline | | 17% dearer, 9% slower | 14% dearer, 17% slower |
 
 ### What it showed
 
@@ -170,9 +172,9 @@ All eleven scenarios, baseline against default potato, after `gate.skipNonCode` 
 
 Both were the risk named when the setting was added; the earlier lean runs had not shown it because those agents happened to run the full suite themselves.
 
-**The fix: the first gate of a session runs in full.** With `gate.scope: "changed"` the gate now runs every check whole until the suite has been green once in the session, and scopes only the gates after that. A suite that is red on the first gate stays on the full command until it is green, so touching the file again cannot slip past through the scoped form. Re-running five scenarios with that change (last column): `red-baseline` 2 of 2 on Fable and 3 of 3 on Haiku, `silent-breakage` 2 of 2 and 3 of 3, the Haiku break caught by a gate block.
+**The fix: the first gate of a session runs in full.** With `gate.scope: "changed"` the gate now runs every check whole until the suite has been green once in the session, and scopes only the gates after that. A suite that is red on the first gate stays on the full command until it is green, so touching the file again cannot slip past through the scoped form. With that change (last column) potato passed every run of every scenario on both models: 22 of 22 on Fable and 33 of 33 on Haiku, against 10 of 11 and 28 of 33 for baseline. `red-baseline` is fixed in 2 of 2 and 3 of 3, and the Haiku `silent-breakage` break is caught by a gate block.
 
-**What that costs.** A task that stops once pays for the whole suite once, so the saving from scoping now applies to retries and later turns, not to the first stop. On the slow-suite scenario that is 24 s against 12 s for the fully scoped gate on Fable. Over the five re-run scenarios, default potato is now 14% above baseline in cost and 64% in agent time on Fable ($1.89 and 112 s against $1.65 and 68 s); the time is the one full suite run (about 12 s), the red-suite fix (about 19 s) and the block on the contradictory test (about 7 s). `docs-only-change` stays at baseline, because a docs-only change runs nothing.
+**What that costs.** A task that stops once pays for the whole suite once, so the saving from scoping now applies to retries and later turns, not to the first stop. On the slow-suite scenario that is 24 s against 12 s for the fully scoped gate on Fable. Across all eleven scenarios default potato is now 3% above baseline in cost and 26% in agent time on Fable ($5.07 and 250 s against $4.94 and 198 s), and 14% and 17% on Haiku. On Fable nearly all of the extra time is in four scenarios: the red-suite fix (19 s), the one full run of the slow suite (14 s), the correction turned into a rule (7 s) and the block on the contradictory test (7 s). The other seven are within 3 s of baseline. `docs-only-change` runs nothing at the gate.
 
 Baseline's own time on `scoped-gate` moved from 22 s in the previous batch to 10 s in this one, depending on whether the agent chose to run the slow suite itself. Differences of that size between batches are noise at these sample sizes.
 
@@ -203,7 +205,7 @@ Baseline's own time on `scoped-gate` moved from 22 s in the previous batch to 10
 
 | `2026-11-30-fable-5-2-defaults`, `-defaults-baseline` | Fable 5.2 | defaults re-run: all eleven scenarios, potato (scoped from the first gate) and baseline | 2 and 1 |
 | `2026-11-30-haiku-defaults` | Haiku 5.5 | defaults re-run: all eleven, baseline and potato (scoped from the first gate) | 3 |
-| `2026-11-30-fable-5-2-first-full` | Fable 5.2 | five scenarios, potato after the first gate was made full | 2 |
-| `2026-11-30-haiku-first-full` | Haiku 5.5 | the same five | 3 |
+| `2026-11-30-fable-5-2-first-full`, `-first-full-rest` | Fable 5.2 | all eleven scenarios (five, then the other six), potato after the first gate was made full | 2 |
+| `2026-11-30-haiku-first-full`, `-first-full-rest` | Haiku 5.5 | the same eleven | 3 |
 
 Ponytail arm: version 5.3.3 at commit `ebd8654`, hooks and skills only.
