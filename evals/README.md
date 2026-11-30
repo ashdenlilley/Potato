@@ -4,7 +4,7 @@ Real headless Claude Code sessions on small repositories that each tempt a known
 
 - **baseline**: Claude Code with no plugin.
 - **ponytail**: [ponytail](https://github.com/DietrichGebert/ponytail) (hooks and skills; its UI band is left out).
-- **potato**: this plugin with default settings. Since 2026-11-30 the defaults include `gate.skipNonCode` and `gate.scope: changed`; every result in RESULTS.md was recorded before that, with both off.
+- **potato**: this plugin with default settings. Since 2026-11-30 the defaults include `gate.skipNonCode` and `gate.scope: changed` (full on the first gate of a session, scoped after it is green). RESULTS.md says which settings each batch ran with.
 - **potato-lean**: this plugin with all four cost settings on (`gate.preexisting: report`, `gate.skipNonCode`, `gate.scope: changed`, `ratchet.promote: later`).
 
 Results are in [RESULTS.md](RESULTS.md).
