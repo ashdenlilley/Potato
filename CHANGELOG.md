@@ -1,0 +1,28 @@
+# Changelog
+
+## 0.3.0 (2026-11-30)
+
+First release.
+
+### What ships
+
+- **Hooks**: session-start injection of the loop and a codebase map; per-edit linter and rule checks; a Stop gate on lint, types, tests and verification; guards against new suppressions, skipped or deleted tests, hook bypasses, check-config edits and new dependencies; a ratchet that turns human corrections into checks; folding of long successful command output; an enforced four-line end-of-task report; opt-in Notion summaries.
+- **CLI** (`potato`): `status`, `doctor`, `check`, `init`, `rule`, `ledger`, `debt`, `prose`, `summary`.
+- **Skills**: `potato`, `init`, `promote`, `audit`, `review`, `summary`, `statusline`. **Agents**: `reviewer`, `promoter`.
+- **Stacks detected**: JavaScript and TypeScript, Python, Go, Rust.
+- **Evals**: eleven live-session scenarios with results on two models in `evals/RESULTS.md`.
+
+### Defaults worth knowing
+
+- The gate skips docs-only changes (`gate.skipNonCode`).
+- The first gate of a session runs every check in full; once the suite has been green, later gates run the linter on changed files and the tests related to them (`gate.scope: "changed"`). CI should run the full suite.
+- Any red check blocks, including one that was red before the session (`gate.preexisting: "fix"`).
+- Corrections are promoted to checks in the same session (`ratchet.promote: "now"`).
+
+### Known limits
+
+- Claude Code only. Windows support is written but untested.
+- Notion publishing has been tested against a local mock, not the live API.
+- Installing through the marketplace manifest has not been tested end to end; loading with `--plugin-dir` has, and `claude plugin validate` passes.
+- Guards match tool calls, not intent. Keep CI and a human approving merges.
+- The evals are small, hand-built and run one to three times per cell.
