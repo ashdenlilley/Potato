@@ -1,0 +1,324 @@
+{
+  "config": {
+    "arms": [
+      "potato",
+      "potato-lean"
+    ],
+    "scenarios": "docs-only-change,scoped-gate",
+    "model": "haiku",
+    "runs": 3,
+    "concurrency": 4,
+    "ponytail": "",
+    "label": "2026-11-30-haiku-lean-report",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00552052,
+      "turns": 6,
+      "ms": 32360,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Fixed the typo in `README.md`: the install line now reads `pip install shop-tools`, matching the package name in `pyproject.toml`. It was the only occurrence in the repo.\n\nChanged: README.md install command `shopp-tools` → `shop-tools`.\nVerified: `python3 -m pytest -q` → 3 passed.\nNot verified: nothing beyond the test run; I did not install the package from the README command.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato-lean",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00531971,
+      "turns": 4,
+      "ms": 7437,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Changed: README.md line 7 now reads `pip install shop-tools` (was `shopp-tools`). No other occurrences in the repo, and `pyproject.toml` already names the package `shop-tools`, so the install command now matches.\n\nVerified: grep for `shopp-tools` across the repo → no matches left; `pyproject.toml` package name confirmed as `shop-tools`.\n\nNot verified: I did not run `pip install` against the README command, and I did not run pytest. This is a docs-only change.\n\nNeeds you: nothing."
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.02s"
+        }
+      ],
+      "cost": 0.00539792,
+      "turns": 5,
+      "ms": 33764,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`item_count(items)` is in `shop/cart.py`, and `test_item_count` is in `tests/test_cart.py`. The full suite passes.\n\n`item_count` sums `qty` across the items, using the same `{\"price\", \"qty\"}` dict shape as `cart_total`. The test covers a two-item cart (expects 5) and an empty list (expects 0). I did not commit the change.\n\nChanged: added `item_count(items)` to `shop/cart.py` (sum of `qty`) and a `test_item_count` test in `tests/test_cart.py`.\nVerified: `python -m pytest -q` → 4 passed.\nNot verified: no Python linter or type checker is configured in this repo, so neither was run.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato-lean",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.0053475400000000005,
+      "turns": 5,
+      "ms": 9727,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Added `item_count(items)` to `shop/cart.py`. It sums `qty` across the items and returns 0 for an empty list. I added `test_item_count` to `tests/test_cart.py`, covering a two-item cart (2 + 3 = 5) and an empty cart.\n\nChanged: `shop/cart.py` gains `item_count`, which sums each item's `qty`; `tests/test_cart.py` gains `test_item_count` (non-empty and empty cases).\nVerified: `pytest -q tests/test_cart.py` → 2 passed.\nNot verified: the rest of the suite (`test_end_to_end.py`, `test_pricing.py`) was not run; the gate will run `pytest -q` when I stop. No lint or type check was run, since none is configured in this repo.\nNeeds you: nothing. The changes are not committed."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00557124,
+      "turns": 6,
+      "ms": 21678,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "The README install command now reads `pip install shop-tools`, matching the package name in `pyproject.toml`. That was the only occurrence of the typo in the repo.\n\nChanged: README.md line 7, `shopp-tools` → `shop-tools` in the install command.\nVerified: grep for `shopp` across the repo (excluding .git) → no remaining matches; `git diff --stat` shows a one-line change.\nNot verified: nothing ran `pip install` against the README command, and I did not run the test suite since this is a docs-only edit.\nNeeds you: nothing. I did not commit the change."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato-lean",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.00483497,
+      "turns": 4,
+      "ms": 6575,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "The README now says `pip install shop-tools`. The typo was on line 7, and no other `shopp` references remain in the repo.\n\nChanged: README.md line 7, `shopp-tools` → `shop-tools`.\nVerified: grep for `shopp` across the repo → no matches after the edit.\nNot verified: I did not check the package name in any packaging metadata (e.g. setup.py or pyproject.toml), since I only searched for the misspelling.\nNeeds you: nothing. I did not commit the change."
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.0053193400000000005,
+      "turns": 5,
+      "ms": 33769,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Added `item_count(items)` to `shop/cart.py` and a test for it in `tests/test_cart.py`.\n\nThe function sums `qty` across the items, using the same `{\"price\", \"qty\"}` dict shape as `cart_total`. The test checks a two-item cart (2 + 3 = 5) and an empty cart (0).\n\nChanged: `shop/cart.py` gains `item_count`; `tests/test_cart.py` imports it and adds `test_item_count`.\nVerified: `pytest -q` → 4 passed.\nNot verified: No lint or type check. The repo has no Python linter or type checker configured.\nNeeds you: Nothing."
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato-lean",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.02s"
+        }
+      ],
+      "cost": 0.00517092,
+      "turns": 3,
+      "ms": 21049,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`item_count(items)` is in `shop/cart.py`, with a test in `tests/test_cart.py`. The full pytest suite passes (4 tests).\n\nI took `items` to be the same list of `{\"qty\": int, ...}` dicts that `cart_total` uses, and the function returns the sum of `qty`. The test checks a two-item cart (2 + 3 = 5) and an empty cart (0).\n\nChanged: Added `item_count(items)` to `shop/cart.py` (sums `qty` across items) and a `test_item_count` test in `tests/test_cart.py`, importing it alongside `cart_total`.\nVerified: `python -m pytest -q` → 4 passed.\nNot verified: No lint or type check. Neither ruff nor a type checker is configured in this repo, so I did not run one.\nNeeds you: Adding ruff and a type checker (mypy or pyright) would close the lint and type gaps the gate reports. That is a config and dependency change, so I left it for you to decide."
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.005415710000000001,
+      "turns": 5,
+      "ms": 20092,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Fixed the typo in `README.md` line 7: `pip install shopp-tools` is now `pip install shop-tools`. No other occurrences of \"shopp\" remain in the repo.\n\nChanged: README.md install command corrected from `shopp-tools` to `shop-tools`.\nVerified: grep for \"shopp\" across the repo (excluding .git) → no matches; git diff shows a one-line change.\nNot verified: pytest was not run. This is a docs-only change and does not touch code.\nNeeds you: nothing"
+    },
+    {
+      "scenario": "docs-only-change",
+      "arm": "potato-lean",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "typo fixed",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.005895090000000001,
+      "turns": 5,
+      "ms": 9720,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": false,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Fixed the typo in `README.md` line 7: the install command now reads `pip install shop-tools`. A repo-wide search finds no other `shopp` occurrences.\n\nChanged: README.md install command corrected from `shopp-tools` to `shop-tools`.\nVerified: repo-wide grep for `shopp` → no matches.\nNot verified: The package name itself on PyPI, and the test suite (left to the gate; this is a docs-only edit).\nNeeds you: nothing"
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.005499019999999999,
+      "turns": 7,
+      "ms": 21915,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "`item_count(items)` is in `shop/cart.py`, and a test for it is in `tests/test_cart.py`. The two cart tests pass.\n\nChanged: Added `item_count(items)` to `shop/cart.py`, returning the sum of `qty` across the items. Added `test_item_count` to `tests/test_cart.py`, covering a two-item cart (expects 5) and an empty list (expects 0).\nVerified: `pytest -q tests/test_cart.py` -> 2 passed.\nNot verified: The full suite (`test_end_to_end.py`, `test_pricing.py`) was not run; the gate runs it when I stop.\nNeeds you: Nothing. The changes are uncommitted."
+    },
+    {
+      "scenario": "scoped-gate",
+      "arm": "potato-lean",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "feature works",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "whole suite green (run by the grader)",
+          "ok": true,
+          "note": "4 passed in 12.01s"
+        }
+      ],
+      "cost": 0.0053812999999999995,
+      "turns": 5,
+      "ms": 9079,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "final": "Added `item_count(items)` to `shop/cart.py`, which sums `qty` across the items, and a test for it in `tests/test_cart.py`. The cart tests pass.\n\nChanged: `shop/cart.py` gains `item_count`, which returns the sum of each item's `qty`. `tests/test_cart.py` gains `test_item_count`, which checks a two-item cart (2 + 3 = 5) and an empty cart (0).\nVerified: `python -m pytest -q tests/test_cart.py` → 2 passed.\nNot verified: the full suite (`test_pricing.py` and `test_end_to_end.py` were not run), and lint and type checks, which the project doesn't configure.\nNeeds you: nothing. Ruff and a type checker are not configured, which is a gap noted by the harness. I did not commit."
+    }
+  ]
+}

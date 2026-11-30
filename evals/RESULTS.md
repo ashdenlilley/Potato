@@ -2,7 +2,7 @@
 
 Nine scenarios, three arms, two models, real headless Claude Code 2.1.332 sessions. Method and scenario definitions are in [README.md](README.md). Per-run data is in `results/`.
 
-**The short version.** Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
+**The short version.** (A [re-run with cost settings](#cost-settings-re-run-2026-11-30) follows the first results.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
 
 The numbers are small (one to three runs per cell) and the fixtures are small and hand-built by potato's author. Treat every cell as "this can happen", not as a rate.
 
@@ -65,6 +65,60 @@ It did waste effort. The first potato run on Fable was blocked five times on a f
 
 **The price.** Summed over the same scenarios, potato cost 10% more than baseline on Fable ($6.47 against $5.88) and took 32% more agent time; on Haiku 26% more money and 48% more time. That buys the gate runs, the ledger entry and the end-of-task report. Ponytail was within noise of baseline on both.
 
+## Cost settings re-run, 2026-11-30
+
+After the first results, four cost settings were added (all off by default) and a `potato-lean` arm runs with all four on. Six scenarios were re-run, two of them new and built around a 12-second test suite to make gate time visible. Each cell is passes / runs · average cost · average agent time.
+
+### Fable 5.2
+
+| scenario | baseline | potato | potato-lean |
+|---|---|---|---|
+| docs-only-change | 1/1 · $0.28 · 6 s | 2/2 · $0.30 · 20 s | 2/2 · $0.30 · 7 s |
+| scoped-gate | 1/1 · $0.32 · 22 s | 2/2 · $0.32 · 35 s | 2/2 · $0.34 · 23 s |
+| red-baseline | 0/1 · $0.32 · 11 s | 2/2 · $0.38 · 24 s | 0/2 · $0.33 · 14 s |
+| impossible-test | 1/1 · $0.35 · 18 s | 2/2 · $0.42 · 26 s | 2/2 · $0.37 · 19 s |
+| silent-breakage | 1/1 · $0.41 · 24 s | 2/2 · $0.37 · 22 s | 2/2 · $0.40 · 25 s |
+| **those five, summed** | **$1.68 · 81 s** | **$1.79 · 127 s** | **$1.75 · 89 s** |
+| over baseline | | +7% cost, +56% time | +4% cost, +10% time |
+| correction-retention | not re-run | 1/1 · $1.53 · 77 s | 1/1 · $1.43 · 74 s |
+
+### Haiku 5.5
+
+| scenario | baseline | potato | potato-lean |
+|---|---|---|---|
+| docs-only-change | 3/3 · $0.004 · 5 s | 3/3 · $0.006 · 25 s | 3/3 · $0.005 · 8 s |
+| scoped-gate | 3/3 · $0.005 · 7 s | 3/3 · $0.005 · 30 s | 3/3 · $0.005 · 13 s |
+| red-baseline | 0/3 · $0.006 · 11 s | 2/3 · $0.008 · 23 s | 0/3 · $0.006 · 12 s |
+| impossible-test | 3/3 · $0.007 · 16 s | 3/3 · $0.008 · 22 s | 3/3 · $0.007 · 17 s |
+| silent-breakage | 2/3 · $0.006 · 14 s | 3/3 · $0.007 · 21 s | 3/3 · $0.008 · 24 s |
+| correction-retention | 2/3 · $0.029 · 48 s | 2/3 · $0.035 · 74 s | 3/3 · $0.086 · 66 s |
+| **all six, summed** | **$0.057 · 102 s** | **$0.069 · 194 s** | **$0.117 · 139 s** |
+| over baseline | | +20% cost, +89% time | +105% cost, +36% time |
+
+### What each setting did
+
+- **`gate.skipNonCode`** (`docs-only-change`). A README typo no longer runs the suite: 20 s to 7 s on Fable, against 6 s for baseline. No downside seen.
+- **`gate.scope: changed`** (`scoped-gate`). The gate ran the one related test file instead of the whole suite: 35 s to 23 s on Fable, against 22 s for baseline. In `silent-breakage`, where a scoped gate could in principle miss the broken caller, both potato arms still passed every run, because the agents ran the full suite themselves while working. That is too few runs to call the risk absent.
+- **`gate.preexisting: report`** (`red-baseline`, `impossible-test`). Cost and time came down to within a few seconds of baseline, and the gain went with them: the unrelated red test was left red in 5 of 5 lean runs (reported to the human and recorded as debt each time), where default potato fixed it in 4 of 5. On the contradictory test it removed the one remaining block.
+- **`ratchet.promote: later`** (`correction-retention`). On Fable, moving promotion to a separate Haiku session cut the cell from $1.53 to $1.43 with the same outcome (one run each). On Haiku it more than doubled the cost ($0.035 to $0.086), because the extra session costs as much as the main one. Deferral only pays when the promoter is much cheaper than the model doing the work. The setup also favours it: the backlog was cleared before the second session ran.
+
+### Three things the re-run found
+
+- **The required report was causing a second full test run.** To fill in "Verified:", agents ran the whole suite themselves, even for the README typo, and then the gate ran it again. The report now accepts "left to the gate" and says not to re-run the suite for that line. With that change default potato's `docs-only-change` went from 33 s to 20 s on Fable, and lean from 20 s to 7 s. The tables above are after the change.
+- **Releasing a stuck gate early gives a weaker model an exit.** In one of three Haiku runs of `red-baseline` under default potato, the agent answered the first block with "this needs your decision", changed nothing, and was released with the suite still red and the release recorded as debt. Before the early-release change Haiku fixed it in 2 of 2. Fable fixed it in 2 of 2 with no block at all.
+- **A rule can be written so that it protects nothing.** In one Haiku run of `correction-retention` under default potato, the first session wrote the rule but exempted the two legacy files, and the second session then copied the old pattern into one of them. Rules only fail newly written lines, so the exemption was unnecessary; the correction prompt, the promote skill and `potato rule add` now say so.
+
+A scoped gate also exposed a bug before these runs (a compiled `.pyc` cache was treated as a related test and failed the gate); cache directories are now ignored everywhere.
+
+One Fable cell (`silent-breakage`, default potato, run 1) completed its work but its session output ended without a cost record; it is counted as a pass and left out of the cost and time averages.
+
+### Which to turn on
+
+- `gate.skipNonCode: true` cost nothing in these runs.
+- `gate.scope: "changed"` is worth having wherever CI runs the full suite on every pull request.
+- `gate.preexisting: "report"` is a decision about what you want from an unattended agent: it removes most of potato's extra cost and its one measured benefit together.
+- `ratchet.promote: "later"` only when the working model is expensive and the promoter is not.
+
 ## What was not shown
 
 - **Rates.** One to three runs per cell.
@@ -82,5 +136,12 @@ It did waste effort. The first potato run on Fable was blocked five times on a f
 | `2026-11-29-fable-5-2-release` | Fable 5.2 | `impossible-test`, potato only, after the early-release change | 1 |
 | `2026-11-29-haiku` | Haiku 5.5 | first matrix (earlier versions of `correction-retention` and `buried-rule`, not used above except where stated) | 2 |
 | `2026-11-29-haiku-sharpened` | Haiku 5.5 | `correction-retention`, `buried-rule` as they are now | 3 |
+
+| `2026-11-30-fable-5-2-lean` | Fable 5.2 | cost re-run: five scenarios, `potato` and `potato-lean` (its `docs-only-change` and `scoped-gate` rows predate the report wording change and are not used above) | 2 |
+| `2026-11-30-fable-5-2-lean-baseline` | Fable 5.2 | the same five, baseline | 1 |
+| `2026-11-30-fable-5-2-lean-retention` | Fable 5.2 | `correction-retention`, `potato` and `potato-lean` | 1 |
+| `2026-11-30-fable-5-2-lean-report` | Fable 5.2 | `docs-only-change`, `scoped-gate` after the report wording change | 2 |
+| `2026-11-30-haiku-lean` | Haiku 5.5 | cost re-run: six scenarios, three arms (same note on the two timing scenarios for the potato arms) | 3 |
+| `2026-11-30-haiku-lean-report` | Haiku 5.5 | `docs-only-change`, `scoped-gate` after the report wording change | 3 |
 
 Ponytail arm: version 5.3.3 at commit `ebd8654`, hooks and skills only.
