@@ -102,6 +102,7 @@ rt.run(async () => {
   const old = [];
   let mine = [];
   let sums = null;
+  let ranFull = false;
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
@@ -159,11 +160,17 @@ rt.run(async () => {
     const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));
     if (nonCodeOnly) notes.push('only non-code files changed since the last green gate, so lint, types and tests were not re-run.');
 
+    // Scoping is for the retries. Until the whole suite has been green once in this session, the gate runs
+    // every check in full: that is what catches a suite that was already red, and a break outside the
+    // changed files' own tests. (In report mode the background run at session start was that full run.)
+    const scoped = cfg.gate.scope === 'changed' && (state.fullGreen || (reportOnly && known && known.done && known.clean));
+    ranFull = !scoped && !nonCodeOnly && plan.checks.length > 0;
+
     let staticRed = scan.hits.length > 0;
     let testRed = false;
     for (const original of nonCodeOnly ? [] : plan.checks) {
       let check = original;
-      if (cfg.gate.scope === 'changed') {
+      if (scoped) {
         const narrow = scope.plan(root, original, delta.length ? delta : Object.keys(sums), cfg.guard.tests);
         if (narrow && narrow.skip) continue; // nothing this check covers has changed
         if (narrow) check = { ...original, run: narrow.run, name: `${original.name} (scoped)` };
@@ -284,6 +291,7 @@ rt.run(async () => {
   delete state.advisedAt;
   delete state.lastRed;
   if (sums) state.verified = sums;
+  if (ranFull) state.fullGreen = true;
   if (ran.length) {
     state.gate = { result: 'green', at: Date.now(), checks: ran.length };
     rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });

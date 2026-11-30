@@ -125,29 +125,53 @@ test('skipNonCode: a docs-only change does not re-run the checks; a code change 
   assert.equal(stop(off).json.decision, 'block', 'can be switched off');
 });
 
-test('scope=changed: related tests only, the full command when a changed file has no test of its own', () => {
-  const p = project({ 'ok.js': 'console.log(process.argv.slice(2).join(" ")); process.exit(0);', 'src/cart.js': '1\n', 'src/orphan.js': '1\n', 'tests/cart.test.js': '' });
-  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL, scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
+// full.js fails while fail.flag exists; ok.js (the scoped form) always passes.
+const FULL = "process.exit(require('fs').existsSync('fail.flag') ? 1 : 0);";
+
+test('scope=changed: the first gate runs in full; once the suite has been green, retries are scoped', () => {
+  const p = project({ 'full.js': FULL, 'ok.js': 'process.exit(0);', 'src/cart.js': '1\n', 'src/orphan.js': '1\n', 'tests/cart.test.js': '' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: 'node full.js', scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
   commitAll(p);
   start(p);
-  write(p.dir, { 'README.md': 'docs\n' });
-  const none = stop(p);
-  assert.ok(!none.json || !none.json.decision, 'nothing the check covers changed');
   write(p.dir, { 'src/cart.js': '2\n' });
+  const first = stop(p);
+  assert.equal(first.json.decision, undefined, JSON.stringify(first.json));
+  assert.match(first.json.systemMessage, /✓ unit \(/, 'the first gate is the full command');
+  assert.doesNotMatch(first.json.systemMessage, /scoped/);
+
+  write(p.dir, { 'fail.flag': '', 'src/cart.js': '3\n' });
   const scoped = stop(p);
-  assert.equal(scoped.json.decision, undefined, JSON.stringify(scoped.json));
+  assert.equal(scoped.json.decision, undefined, 'the full command would fail now; the scoped one runs instead');
   assert.match(scoped.json.systemMessage, /✓ unit \(scoped\)/);
+
   write(p.dir, { 'src/orphan.js': '2\n' });
   const full = stop(p);
-  assert.equal(full.json.decision, 'block', 'no related test: only the full run is safe');
+  assert.equal(full.json.decision, 'block', 'a changed file with no test of its own: only the full run is safe');
   assert.doesNotMatch(full.json.reason, /scoped/);
+});
 
-  const whole = project({ 'ok.js': 'process.exit(0);', 'src/cart.js': '1\n', 'tests/cart.test.js': '' });
-  config(whole, { gate: { scope: 'full' }, checks: [{ name: 'unit', kind: 'test', run: FAIL, scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
+test('scope=changed: a suite that is red on the first gate stays on the full command until it is green', () => {
+  const p = project({ 'full.js': FULL, 'ok.js': 'process.exit(0);', 'fail.flag': '', 'src/cart.js': '1\n', 'tests/cart.test.js': '' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: 'node full.js', scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
+  commitAll(p);
+  start(p);
+  write(p.dir, { 'src/cart.js': '2\n' });
+  assert.equal(stop(p).json.decision, 'block', 'the already-red suite is caught');
+  write(p.dir, { 'src/cart.js': '3\n' });
+  const again = stop(p);
+  assert.equal(again.json.decision, 'block', 'touching the file again does not slip past through the scoped form');
+  assert.doesNotMatch(again.json.reason, /scoped/);
+  fs.rmSync(path.join(p.dir, 'fail.flag'));
+  assert.equal(stop(p).json.decision, undefined);
+
+  const whole = project({ 'full.js': FULL, 'ok.js': 'process.exit(0);', 'src/cart.js': '1\n', 'tests/cart.test.js': '' });
+  config(whole, { gate: { scope: 'full' }, checks: [{ name: 'unit', kind: 'test', run: 'node full.js', scoped: 'node ok.js {tests}', scopedExts: ['.js'] }] });
   commitAll(whole);
   start(whole);
   write(whole.dir, { 'src/cart.js': '2\n' });
-  assert.equal(stop(whole).json.decision, 'block', 'scope "full" always runs the whole command');
+  stop(whole);
+  write(whole.dir, { 'fail.flag': '', 'src/cart.js': '3\n' });
+  assert.equal(stop(whole).json.decision, 'block', 'scope "full" never scopes');
 });
 
 test('scoped commands: placeholders, and the forms detection offers', () => {

@@ -37,7 +37,7 @@ Set this project up so an agent can be held to its checks. Do each step and show
 
    The checkout needs history for the base (`fetch-depth: 0`).
 
-   Confirm CI also runs the **whole** test suite. By default the gate runs only the tests related to what changed, so CI is where a break in an unrelated module gets caught. If nothing runs the full suite, either add it to CI or set `"gate": { "scope": "full" }`, and say which you did.
+   Confirm CI also runs the **whole** test suite. By default the gate runs the whole suite once per session and after that only the tests related to what changed, so CI is where a later break in an unrelated module gets caught. If nothing runs the full suite, either add it to CI or set `"gate": { "scope": "full" }`, and say which you did.
 
 6. Run `potato prose`. Fix dead references and duplicates in the instruction files now; list the lines it flags as checkable for a later `potato:promote` pass.
 

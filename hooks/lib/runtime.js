@@ -15,7 +15,8 @@ const DEFAULTS = {
   onEdit: null, // null = auto-detect. Otherwise [{ name, glob, run }] with {file} placeholder
   // preexisting: 'fix' blocks on any red check; 'report' blocks only on failures this session caused.
   // skipNonCode: a docs-only change since the last green gate does not re-run the checks.
-  // scope: 'changed' runs a check's scoped form where it has one; 'full' always runs the whole command.
+  // scope: 'changed' runs every check in full until the suite has been green once in the session, then each
+  // check's scoped form where it has one; 'full' always runs the whole command.
   gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: true, nonCode: [], scope: 'changed' },
   // promote: 'now' has the agent turn a correction into a check in the same session; 'later' logs it to .potato/backlog/.
   ratchet: { promote: 'now' },
