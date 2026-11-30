@@ -66,7 +66,7 @@ rt.run(async () => {
       `potato: this reads as a correction (${entry.id}). Apply it, then make it impossible to repeat.`,
       'Try each layer in order and stop at the first that holds it:',
       '1 codebase: can a type, API change or refactor make the wrong version unwritable?',
-      '2 static: can a lint rule or test fail on it? Quick ban: `potato rule add --id <id> --pattern "<regex>" --paths "<glob>" --message "<what to do instead>"`.',
+      '2 static: can a lint rule or test fail on it? Quick ban: `potato rule add --id <id> --pattern "<regex>" --paths "<glob>" --message "<what to do instead>"`. Rules only fail newly written lines, so do not exempt files that still have the old pattern.',
       '3 verification: can a runtime check or script prove it each time?',
       '4 prose: only if it is judgment no check can express.',
       `Then record it: \`potato ledger resolve ${entry.id} --layer <layer> --ref <file|rule:id> --lesson "<one line>"\`.`,

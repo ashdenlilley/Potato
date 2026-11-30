@@ -37,7 +37,7 @@ Go down in order and stop at the first that works. Spend real effort on 1 and 2 
     --bad "await fetch(url)" --good "await http.get(url)"
   ```
 
-  `--bad` and `--good` prove the pattern before it is saved. Adding a linter rule to a config file edits protected config, so the human will be asked; a potato rule needs no approval because it can only tighten.
+  `--bad` and `--good` prove the pattern before it is saved. Rules only fail newly written lines, so files that still contain the old pattern need no `--except`; exempting them leaves exactly the files where the mistake gets copied unprotected. Use `--except` only for the place where the pattern is the right thing to write. Adding a linter rule to a config file edits protected config, so the human will be asked; a potato rule needs no approval because it can only tighten.
 
 **Layer 3, verification: make a run prove it.**
 A runtime assertion, an end-to-end or property test, a script that exercises the path and exits non-zero. Add it to `extraChecks` in `.potato/config.json` as a `verify` check so the gate runs it.

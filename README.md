@@ -137,7 +137,9 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   ],
   "extraChecks": [{ "name": "e2e", "kind": "verify", "run": "pnpm e2e" }],
   "onEdit": [{ "name": "eslint", "glob": "**/*.{ts,tsx}", "run": "pnpm eslint {file}" }],
-  "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300 },
+  "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300,
+            "preexisting": "fix", "skipNonCode": false, "scope": "full" },
+  "ratchet": { "promote": "now" },
   "guard": { "allow": [], "exclude": [], "protected": [], "tests": [], "dependencies": "ask" },
   "prose": { "files": ["CLAUDE.md", "AGENTS.md"], "budget": 200 },
   "review": { "suggestAtLines": 400 },
@@ -153,11 +155,22 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
 
+### Cost settings
+
+Four settings trade assurance for time and tokens. All are off by default; [evals/RESULTS.md](evals/RESULTS.md) has what each saved and cost in live runs.
+
+| Setting | Default | The cheaper value | What you give up |
+|---|---|---|---|
+| `gate.preexisting` | `"fix"`: any red check blocks | `"report"`: only failures this session caused block. The checks run once in the background when the session starts; what was already failing is reported once and recorded as debt. | A suite that was red stays red. If there is no trusted baseline (the run had not finished or overlapped the agent's edits), the gate blocks as usual. |
+| `gate.skipNonCode` | `false` | `true`: a change that touches only docs (`.md`, `.txt`, `.rst`) or potato's own ledger since the last green gate does not re-run the checks. Add globs with `gate.nonCode`. | Nothing, unless your docs are compiled or tested. |
+| `gate.scope` | `"full"` | `"changed"`: checks that have a scoped form run it: the linter on changed files, the tests related to them (vitest, jest, `node --test`, pytest, ruff, `go test`, or your own `"scoped"` command with `{files}`, `{tests}`, `{dirs}`). | A break in code that the changed files' own tests do not cover is not seen until the full suite runs. Keep the full suite in CI. A changed source file with no test of its own falls back to the full command. |
+| `ratchet.promote` | `"now"`: the agent turns a correction into a check before the turn ends | `"later"`: the correction is logged to `.potato/backlog/` (committed, with the first 300 characters of your message) and the turn carries on. `/potato:promote` clears the backlog, by default through a subagent on a smaller model. | Until the backlog is cleared, the correction lives only in the code the agent changed. |
+
 What is committed and what is not:
 
 | Path | |
 |---|---|
-| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/`, `.potato/debt/` | Committed. Shared by every teammate and every cloud agent. |
+| `.potato/config.json`, `.potato/rules.json`, `.potato/ledger/`, `.potato/debt/`, `.potato/backlog/` | Committed. Shared by every teammate and every cloud agent. |
 | `.potato/check.js` | Committed. The rule runner, vendored by `potato init` so CI and people without the plugin run the same rules: `node .potato/check.js --base origin/main`. |
 | `~/.claude/potato/` | Local. Session state, open corrections, full check logs, activity counts. Pruned after 14 days. |
 
@@ -202,7 +215,7 @@ Layout, following ponytail:
 .claude-plugin/   plugin.json, marketplace.json
 hooks/            hooks.json, one script per event, lib/ shared by hooks and CLI
 skills/           potato, init, promote, audit, review, summary, statusline
-agents/           reviewer (read-only)
+agents/           reviewer (read-only), promoter (clears the corrections backlog on a smaller model)
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
 evals/            live-session scenarios, graders and results

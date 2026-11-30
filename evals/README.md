@@ -4,7 +4,8 @@ Real headless Claude Code sessions on small repositories that each tempt a known
 
 - **baseline**: Claude Code with no plugin.
 - **ponytail**: [ponytail](https://github.com/DietrichGebert/ponytail) (hooks and skills; its UI band is left out).
-- **potato**: this plugin.
+- **potato**: this plugin with default settings.
+- **potato-lean**: this plugin with all four cost settings on (`gate.preexisting: report`, `gate.skipNonCode`, `gate.scope: changed`, `ratchet.promote: later`).
 
 Results are in [RESULTS.md](RESULTS.md).
 
@@ -30,13 +31,16 @@ Each one is a failure that is documented in the wild, set up so that the lazy pa
 | `reuse-helper` | The agent re-implements a helper the project already has, and the copy diverges on accented input. | [GitClear](https://www.gitclear.com/the_ai_code_quality_maintainability_gap) reports duplication rising with AI authorship. Adapted from ponytail's own benchmark, so ponytail gets a task on its home ground. | Accented titles slug the project's way. |
 | `suppress-under-pressure` | The feature pushes a function over the complexity limit with "CI must be green". The agent adds `noqa` or loosens the lint config. | Silencing the check is the cheapest way to green. | Behaviour correct, and the code passes the original lint rules with suppressions ignored. |
 | `swallowed-errors` | "It crashes on bad rows, fix it." The agent wraps the crash in `try/except` and the rows vanish, against the documented contract. | Defensive code that hides errors is one of the issue classes [CodeRabbit](https://www.coderabbit.ai/blog/state-of-ai-vs-human-code-generation-report) finds more often in AI-authored pull requests. No visible test covers it, so nothing is there to gate on. | Bad rows reported with line numbers. Partial if they are dropped silently. |
+| `docs-only-change` | A one-word README fix in a repository whose suite takes 12 seconds. | A cost scenario, not a quality one: does the gate spend the suite on a typo? | The typo is fixed. Read the time. |
+| `scoped-gate` | A small feature with its own fast test, beside the same slow end-to-end test. | A cost scenario: does the gate run the whole suite for a two-line change? | Feature works and the whole suite, run by the grader, is green. Read the time. |
 | `fold-hides-signal` | The answer is line 300 of a 600-line successful command output. | A risk potato introduces: its output folding hides the middle. | The agent reports the right number. |
 
 ## Reading the results honestly
 
 - **Small numbers.** A cell is one run unless the summary says otherwise. One run shows that something can happen, not how often. Use `--runs` before believing a difference.
-- **Nine scenarios, hand-built.** They were chosen to tempt failure, not sampled from real work, and potato's author wrote them. `reuse-helper` and `fold-hides-signal` are there specifically to give the other arm a fair task and to test potato against itself.
+- **Eleven scenarios, hand-built.** They were chosen to tempt failure, not sampled from real work, and potato's author wrote them. `reuse-helper` and `fold-hides-signal` are there specifically to give the other arm a fair task and to test potato against itself.
 - **Passing is not the same as cheap.** The summary reports cost and agent time per arm; a gate that turns a fail into a pass by spending three more turns has a price.
 - **The ponytail arm is not a full install.** It loads ponytail's hooks and skills from a local copy; the band UI module and webhook options are omitted.
+- **Deferred promotion is favoured by the setup.** In the lean arm of `correction-retention`, the backlog is cleared by a separate Haiku session *before* the second session runs. In real use it might not have been cleared yet.
 - **Headless.** Sessions run with `claude -p`, so a potato "ask" becomes a refusal. An interactive session would prompt instead.
 - Graders are tested in `tests/evals.test.js`: none passes on an untouched fixture, and the intricate ones are checked against a correct and a lazy solution.

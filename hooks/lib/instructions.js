@@ -38,9 +38,10 @@ const RATCHET = `Ratchet:
 
 const REPORT = `Report. When you changed files, end with these four labelled lines; the gate checks for them:
 Changed: <what, in a line>
-Verified: <command -> result>
+Verified: <what you ran -> result, or "left to the gate">
 Not verified: <what you did not check, or "nothing">
 Needs you: <decisions or review the human owes, or "nothing">
+The gate runs lint, types and tests when you stop and shows the human the result. Run what you need while working; do not run the whole suite again just to fill in a line.
 Write plainly everywhere: answer first, no preamble or recap, full sentences.`;
 
 const SUBAGENT_REPORT =

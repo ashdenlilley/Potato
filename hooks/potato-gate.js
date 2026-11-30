@@ -313,7 +313,7 @@ rt.run(async () => {
         decision: 'block',
         reason:
           `potato: the gate is green. Close with the report so the human reviews evidence instead of the diff (missing: ${missing.join(', ')}). ` +
-          'Four labelled lines, plain and short:\nChanged: <what, in a line>\nVerified: <command -> result>\nNot verified: <what you did not check, or "nothing">\nNeeds you: <decisions or review the human owes, or "nothing">',
+          'Four labelled lines, plain and short:\nChanged: <what, in a line>\nVerified: <what you ran -> result, or "left to the gate">\nNot verified: <what you did not check, or "nothing">\nNeeds you: <decisions or review the human owes, or "nothing">',
       });
       return;
     }
