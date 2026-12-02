@@ -366,3 +366,50 @@ test('notes: a test moved with git mv or a plain mv and stripped of an assertion
   write(p.dir, { 'tests/b.test.js': without(4) });
   assert.match(say(stop(p)), NOTE);
 });
+
+test('notes: assertions removed from tests edited in place are named whatever the count, length or spelling of their paths', () => {
+  const before = "test('f', () => {\n  assert.equal(f(1), 2);\n  assert.ok(ready);\n});\n";
+  const lost = "test('f', () => {\n  assert.ok(ready);\n});\n";
+  const CFG = JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+
+  // Past 200 files, under paths that together pass Windows' 32,767-character command line (the old git
+  // diff took them all as arguments and, past it, said nothing at all).
+  const deep = `tests/${'a'.repeat(60)}/${'b'.repeat(60)}/`;
+  const many = Array.from({ length: 201 }, (_, i) => `${deep}case_${String(i).padStart(3, '0')}_${'c'.repeat(40)}.test.js`);
+  const big = project(Object.fromEntries(many.map((f) => [f, before])));
+  write(big.dir, Object.fromEntries(many.map((f) => [f, lost])));
+  const base = sh(big.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  const note = notes.collect(big.dir, base, many.map((f) => ({ path: f, code: 'M' })), [], rt.loadConfig(big.dir)).join('\n');
+  assert.match(note, /assertions changed or removed in existing tests: .*case_000_.* and 196 more\./);
+
+  // Through the gate: names git quotes or ends with a tab in a diff header come out as they are; an
+  // assertion rewritten, one moved to another place, a test emptied and one too large to read now are
+  // all named, as git's diff shows each; an unrelated edit and a name with pathspec magic in it are not.
+  const huge = `${before}// ${'x'.repeat(2200000)}\n`;
+  const p = project({
+    'tests/tést.test.js': before,
+    'tests/a b.test.js': before,
+    'tests/edit.test.js': before,
+    'tests/order.test.js': before,
+    'tests/empty.test.js': before,
+    'tests/huge.test.js': huge,
+    'tests/[e]dit.test.js': before,
+    '.potato/config.json': CFG,
+  });
+  start(p);
+  write(p.dir, {
+    'tests/tést.test.js': lost,
+    'tests/a b.test.js': lost,
+    'tests/edit.test.js': before.replace('f(1), 2', 'f(1), 3'),
+    'tests/order.test.js': "test('f', () => {\n  assert.ok(ready);\n  assert.equal(f(1), 2);\n});\n",
+    'tests/empty.test.js': '',
+    'tests/huge.test.js': huge.replace('  assert.ok(ready);\n', ''),
+    'tests/[e]dit.test.js': `${before}// more\n`,
+  });
+  const msg = say(stop(p));
+  assert.match(msg, /^potato ✓ unit/m);
+  assert.match(msg, /assertions changed or removed in existing tests: tests\/a b\.test\.js, tests\/edit\.test\.js, tests\/empty\.test\.js, tests\/huge\.test\.js, tests\/order\.test\.js and 1 more\. Worth/);
+  // The sixth, past what the note shows, is tést; [e]dit is not one.
+  const rest = notes.collect(p.dir, sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim(), ['tést', '[e]dit'].map((n) => ({ path: `tests/${n}.test.js`, code: 'M' })), [], rt.loadConfig(p.dir));
+  assert.deepEqual(rest, ['assertions changed or removed in existing tests: tests/tést.test.js. Worth your eye.']);
+});

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.11 (2026-12-03)
+
+- **Windows: the "assertions changed or removed in existing tests" note no longer disappears when many tests are edited.** About 200 edited test files under long paths overflowed the git command line, and the note said nothing.
+  - The paths now go to git in batches that each fit on the command line, and the 200-file cap is gone.
+  - Test files with a space or a non-ASCII character in the name are now named correctly in the note, instead of as git quoted them.
+  - Moved tests had a cap of 200 files too; it is gone.
+
 ## 0.6.10 (2026-12-03)
 
 - Moving a file (with `git mv` or a plain `mv`) no longer counts every line in it as new.

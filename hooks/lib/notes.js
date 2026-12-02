@@ -24,14 +24,27 @@ function few(list) {
   return list.length > 5 ? `${shown} and ${list.length - 5} more` : shown;
 }
 
-// Existing test files in which a line that asserts or states an expected value was removed or rewritten.
+// Existing test files edited in place in which a line that asserts or states an expected value was removed
+// or rewritten, as git's diff shows it: at any size, an emptied file included. The paths go to git in
+// batches that each fit on a Windows command line (32,767 characters), and the names in the diff headers
+// are decoded, so a name git quotes or ends with a tab is still the file's own.
+const ARGV_BUDGET = 24000;
 function changedExpectations(root, base, files) {
   if (!base || !files.length) return [];
+  const want = new Set(files);
   const out = new Set();
-  let file = '';
-  for (const row of git.git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '--no-renames', '--relative', base, '--', ...files.slice(0, 200)]).out.split('\n')) {
-    if (row.startsWith('+++ ')) file = row.slice(4).replace(/^b\//, '');
-    else if (row.startsWith('-') && !row.startsWith('---') && EXPECTED.test(row)) out.add(file);
+  for (let i = 0; i < files.length; ) {
+    const batch = [];
+    for (let size = 0; i < files.length && (!batch.length || size + files[i].length < ARGV_BUDGET); i++) {
+      batch.push(files[i]);
+      size += files[i].length + 1;
+    }
+    let file = '';
+    const args = ['--literal-pathspecs', 'diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '--no-renames', '--relative', base, '--', ...batch];
+    for (const row of git.git(root, args).out.split('\n')) {
+      if (row.startsWith('+++ ')) file = rules.unquote(row.slice(4)).replace(/^b\//, '');
+      else if (row.startsWith('-') && !row.startsWith('---') && want.has(file) && EXPECTED.test(row)) out.add(file);
+    }
   }
   return [...out];
 }
@@ -40,11 +53,11 @@ function changedExpectations(root, base, files) {
 // removed or rewritten: an old such line with no identical line in the new file, as an edit in place would
 // show it. Counted, so removing one of two identical lines counts; only trailing whitespace is ignored.
 // The two texts are compared directly, as a plainly moved file has no diff against base. The base texts
-// come from one git call, so moving a directory of tests costs one call, not one per file.
-function movedExpectations(root, base, moves) {
+// come from one git call with the paths on stdin, so moving a directory of tests costs one call.
+function movedExpectations(root, base, pairs) {
   if (!base) return [];
   // Unreadable now (binary, over the size limit): no claim either way, and nothing to fetch.
-  const readable = moves.slice(0, 200).map((m) => ({ rel: m.path, from: m.from, after: rules.readText(root, m.path) })).filter((m) => m.after);
+  const readable = pairs.map((m) => ({ rel: m.path, from: m.from, after: rules.readText(root, m.path) })).filter((m) => m.after);
   const before = git.showAll(root, base, readable.map((m) => m.from));
   const out = [];
   for (const { rel, from, after } of readable) {
@@ -93,4 +106,4 @@ function collect(root, base, mine, noted, cfg) {
   return notes;
 }
 
-module.exports = { DEBUG, collect, changedExpectations };
+module.exports = { DEBUG, collect };

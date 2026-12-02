@@ -387,6 +387,7 @@ function main(argv) {
 module.exports = {
   VERSION,
   SUPPRESSIONS,
+  unquote,
   isCode,
   toPosix,
   globToRegExp,
