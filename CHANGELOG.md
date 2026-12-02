@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.1 (2026-12-02)
+
+Fixes from a second independent review of the loop. Each comes with a test that fails without it.
+
+- The "in a row" brakes count one kind of cycle. Before, a red cycle did not reset the count of cycles where nothing survived the challenge, a green empty cycle did not reset the red count, and the "make the gate green first" note outlived the red it was about. An empty or nothing-worth-doing cycle that ends with the gate still red (advise mode) now counts and is marked as red.
+- Cache directories (`node_modules`, `__pycache__`, `.venv` and the rest that `git status` is already read without) are no longer committed by a cycle. Before, the clean-tree check ignored them but the cycle commit staged them.
+- A human stop (`/potato loop off`, `potato loop stop`) is written to its own file, which the hook and the driver never write. Before, a hook or driver that had read the state just before the stop could write it back as running. The "stopped in cycle N" message names the cycle the stop landed in.
+- One driver per loop is held by a lock file the driver keeps fresh, not by a pid. A driver that died leaves a lock that goes stale and is taken over; before, a reused Windows pid could refuse a resume for good.
+- On Windows the driver passes `claude` one command string, not an argument list with `shell: true`, which Node deprecates and warned about on every session.
+- The stand-in `claude` in the tests now fails unless the loop prompt arrives on stdin, so that test checks what its name says.
+- A research title that starts with "Cycle N:" no longer repeats it in the commit message.
+
 ## 0.6.0 (2026-12-02)
 
 The loop: research, challenge, build, audit, commit, and round again, with nobody in between.

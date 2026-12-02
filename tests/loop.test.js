@@ -187,9 +187,68 @@ test('loop: a fragile loop ends with its session, an indestructible one does not
   assert.equal(state(p).active, false);
 });
 
+test('loop: the in-a-row counts are of one kind of cycle; a green, red or empty cycle resets the other two', () => {
+  const red = `node -e "process.exit(require('fs').existsSync('red.flag') ? 1 : 0)"`;
+  const p = setup({ mode: 'advise', checks: [{ name: 'test', kind: 'test', run: red }] });
+  say(p, '/potato loop-fragile');
+  cycle(p, 1, 'NOTHING SURVIVES\n');
+  cycle(p, 2, 'NOTHING SURVIVES\n');
+  edit(p, 'red.flag');
+  assert.match(cycle(p, 3).json.reason, /cycle 4[\s\S]*red \(advise mode\)/);
+  assert.equal(state(p).emptyCycles, 0, 'a red cycle ends the run of empty ones');
+
+  fs.rmSync(path.join(p.dir, 'red.flag'));
+  assert.match(cycle(p, 4, 'NOTHING SURVIVES\n').json.reason, /cycle 5, phase 1/, 'two empty cycles, not three in a row');
+  let s = state(p);
+  assert.deepEqual([s.emptyCycles, s.redCycles, s.carry], [1, 0, undefined], 'a green empty cycle ends the run of red ones and drops the red carry');
+
+  edit(p, 'red.flag');
+  assert.equal(cycle(p, 5).json.decision, 'block', 'one red cycle, not two in a row');
+  s = state(p);
+  assert.deepEqual([s.active, s.redCycles, s.emptyCycles], [true, 1, 0]);
+});
+
+test('loop: cache directories are neither a dirty tree nor committed', () => {
+  const p = setup({ loop: { maxCycles: 1 } });
+  write(p.dir, { '__pycache__/m.pyc': 'x', 'node_modules/left-pad/index.js': 'x' });
+  say(p, '/potato loop-fragile');
+  assert.match(cycle(p, 1).json.systemMessage, /reached loop\.maxCycles/);
+  const files = sh(p.dir, 'git', ['show', '--name-only', '--format=', 'HEAD']);
+  assert.match(files, /\.potato\/loop\/001\/4-audit\.md/);
+  assert.doesNotMatch(files, /__pycache__|node_modules/);
+});
+
+test('loop: a human stop holds even if a hook or driver writes the state it read just before', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  cli(p, ['loop', 'stop']);
+  const stale = { ...state(p), active: true };
+  delete stale.ended;
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify(stale));
+  assert.match(say(p, '/potato loop').json.reason, /not running.*stopped by the human/);
+  assert.notEqual((stop(p).json || {}).decision, 'block');
+});
+
+test('loop: a stop that lands while the cycle is being committed ends the loop, and says which cycle', () => {
+  const p = setup();
+  const node = process.execPath.replace(/\\/g, '/');
+  write(p.dir, { '.git/hooks/pre-commit': `#!/bin/sh\n"${node}" "${ROOT.replace(/\\/g, '/')}/bin/potato" loop stop >/dev/null\n` });
+  fs.chmodSync(path.join(p.dir, '.git/hooks/pre-commit'), 0o755);
+  say(p, '/potato loop-fragile');
+  const r = cycle(p, 1);
+  assert.notEqual(r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /stopped by the human in cycle 1\./);
+  assert.equal(state(p).active, false);
+  assert.match(log(p), /^potato loop cycle 1: Idea 1\n/);
+});
+
 // Stands in for `claude -p`: does whatever phase the loop is in and stops, through the real Stop hook, until let go.
 const FAKE = `
 const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
+if (!/^potato loop \\(indestructible\\), cycle \\d+/.test(fs.readFileSync(0, 'utf8'))) {
+  console.error('no loop prompt on stdin');
+  process.exit(3);
+}
 const sid = 'fake-' + process.pid + '-' + Date.now();
 const t = path.join(process.env.POTATO_STATE_DIR, sid + '.jsonl');
 fs.writeFileSync(t, '');
@@ -234,12 +293,21 @@ test('loop indestructible: maxCost is checked after every session', () => {
   assert.doesNotMatch(log(p), /cycle 2/, 'no session is started once the cap is spent');
 });
 
-test('loop indestructible: a second driver on the same loop is refused', () => {
-  const p = setup();
-  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: 'b', driverPid: process.pid }));
+test('loop indestructible: a second driver is refused while the first keeps its lock fresh; a dead one\'s lock is taken over', () => {
+  const p = setup({ loop: { maxCycles: 1 } });
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: 'b', nudges: 0 }));
+  const lock = path.join(p.state, 'loop.lock');
+  fs.writeFileSync(lock, '4242');
+  const refused = cli(p, ['loop', 'run'], driverEnv(p));
+  assert.equal(refused.code, 1);
+  assert.match(refused.err, /a driver is already running this loop \(pid 4242\)/);
+
+  const old = new Date(Date.now() - 5 * 60000);
+  fs.utimesSync(lock, old, old);
   const r = cli(p, ['loop', 'run'], driverEnv(p));
-  assert.equal(r.code, 1);
-  assert.match(r.err, /a driver is already running this loop \(pid \d+\)/);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /loop ended: reached loop\.maxCycles \(1\)/);
+  assert.equal(fs.existsSync(lock), false, 'the lock goes with the driver');
 });
 
 test('loop indestructible: claude is started through the shell on Windows (npm installs it as a .cmd) with the prompt on stdin', () => {
@@ -249,6 +317,7 @@ test('loop indestructible: claude is started through the shell on Windows (npm i
   fs.writeFileSync(shim, process.platform === 'win32' ? `@"${process.execPath}" "${e.POTATO_CLAUDE}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${e.POTATO_CLAUDE}" "$@"\n`, { mode: 0o755 });
   const r = cli(p, ['loop', 'run'], { ...e, POTATO_CLAUDE: shim });
   assert.match(r.out, /loop ended: reached loop\.maxCycles \(1\)/, r.out + r.err);
+  assert.doesNotMatch(r.err, /DeprecationWarning/);
 });
 
 test('loop indestructible: sessions that make no progress end the loop instead of retrying forever', () => {

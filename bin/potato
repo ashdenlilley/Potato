@@ -391,7 +391,7 @@ async function cmdLoop(root, sub, flags) {
   if (sub === 'stop') {
     const cur = loop.active(root);
     if (!cur) return console.log('potato loop: none is running.');
-    loop.end(root, cur, 'stopped by the human');
+    loop.stop(root, cur);
     return console.log(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). The work is on branch ${cur.branch}.`);
   }
   if (sub === 'run') {
