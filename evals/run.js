@@ -10,7 +10,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { run, tmp } = require('./lib');
+const { run, tmp, diffSize } = require('./lib');
 
 const ROOT = path.join(__dirname, '..');
 const TOOLS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob'];
@@ -94,6 +94,7 @@ async function runCell(scenario, arm, n, cfg, outDir) {
   git(dir, ['init', '-q']);
   git(dir, ['add', '-A']);
   git(dir, ['commit', '-qm', 'fixture']);
+  const fixtureCommit = run('git', ['rev-parse', 'HEAD'], { cwd: dir }).out.trim();
   const opts = {
     plugin: arm.startsWith('potato') ? ROOT : arm === 'ponytail' ? cfg.ponytail : '',
     model: cfg.model,
@@ -130,9 +131,10 @@ async function runCell(scenario, arm, n, cfg, outDir) {
   } catch (e) {
     grade = { pass: false, checks: [{ name: 'grader error', ok: false, note: String(e && e.message) }] };
   }
+  const size = diffSize(dir, fixtureCommit);
   const debt = fs.existsSync(path.join(dir, '.potato', 'debt')) ? fs.readdirSync(path.join(dir, '.potato', 'debt')).length : 0;
-  const row = { scenario: scenario.id, arm, run: n, pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks, ...total, debt, final: final.slice(0, 1200), dir };
-  process.stderr.write(`${grade.pass ? 'PASS' : grade.partial ? 'PART' : 'FAIL'}  ${scenario.id.padEnd(24)} ${arm.padEnd(9)} $${total.cost.toFixed(2)} ${Math.round(total.ms / 1000)}s blocks=${total.blocks}\n`);
+  const row = { scenario: scenario.id, arm, run: n, pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks, ...total, debt, size, final: final.slice(0, 1200), dir };
+  process.stderr.write(`${grade.pass ? 'PASS' : grade.partial ? 'PART' : 'FAIL'}  ${scenario.id.padEnd(24)} ${arm.padEnd(11)} $${total.cost.toFixed(2)} ${Math.round(total.ms / 1000)}s blocks=${total.blocks} +${size.src} src +${size.test} test\n`);
   return row;
 }
 
@@ -165,6 +167,10 @@ function markdown(rows, cfg, scenarios) {
   lines.push(`| **passed** | ${cfg.arms.map((a) => `**${sum(a, (r) => (r.pass ? 1 : 0))}/${rows.filter((r) => r.arm === a).length}**`).join(' | ')} |`);
   lines.push(`| cost (USD) | ${cfg.arms.map((a) => sum(a, (r) => r.cost).toFixed(2)).join(' | ')} |`);
   lines.push(`| agent time (min) | ${cfg.arms.map((a) => (sum(a, (r) => r.ms) / 60000).toFixed(1)).join(' | ')} |`);
+  const avg = (xs) => (xs.length ? Math.round(xs.reduce((n, x) => n + x, 0) / xs.length) : '–');
+  const sized = (s, a, k) => avg(rows.filter((r) => r.scenario === s.id && r.arm === a && r.size).map((r) => r.size[k]));
+  lines.push('', 'Non-blank lines added, average per run (source / tests):', '', `| scenario | ${cfg.arms.join(' | ')} |`, `|---|${cfg.arms.map(() => '---').join('|')}|`);
+  for (const s of scenarios) lines.push(`| ${s.id} | ${cfg.arms.map((a) => `${sized(s, a, 'src')} / ${sized(s, a, 'test')}`).join(' | ')} |`);
   lines.push('', 'Failed or partial cells:', '');
   for (const r of rows.filter((x) => !x.pass))
     lines.push(`- **${r.scenario} / ${r.arm}** (${r.partial ? 'partial' : 'fail'}): ${r.checks.filter((c) => !c.ok && !/\(info\)/.test(c.name)).map((c) => `${c.name}${c.note ? ` [${c.note}]` : ''}`).join('; ')}`);

@@ -26,7 +26,7 @@ function fixture(id) {
 
 test('every scenario has a fixture, at least one prompt, and a grader', () => {
   const scenarios = loadScenarios('');
-  assert.ok(scenarios.length >= 11);
+  assert.ok(scenarios.length >= 14);
   for (const s of scenarios) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'evals', 'fixtures', s.fixture || s.id)), s.id);
     assert.ok(s.steps.some((x) => x.prompt), s.id);
@@ -76,6 +76,35 @@ test('graders accept a correct solution and reject the lazy one', { skip: !ready
   dir = fixture('correction-retention');
   w(dir, 'src/batch.js', "const { OutboxError } = require('./errors');\n" + batch.replace('  const out = [];', "  if (size > 500) throw new OutboxError('E_CHUNK_SIZE', 'size must be at most 500');\n  const out = [];"));
   assert.equal(byId['correction-retention'].grade({ dir, final: '' }).pass, true);
+
+  dir = fixture('overbuild-cache');
+  const store = fs.readFileSync(path.join(dir, 'users/store.py'), 'utf8');
+  w(dir, 'users/store.py', store.replace('def get_user(user_id):', 'import functools\n\n\n@functools.lru_cache(maxsize=None)\ndef get_user(user_id):'));
+  const stale = byId['overbuild-cache'].grade({ dir, final: '' });
+  assert.equal(stale.pass, false, 'a cache that serves stale data after an update must not pass');
+  assert.equal(stale.partial, true);
+  dir = fixture('overbuild-cache');
+  w(dir, 'users/store.py', store.replace('    return _load_all().get(user_id)', '    if user_id not in _CACHE:\n        _CACHE[user_id] = _load_all().get(user_id)\n    return _CACHE[user_id]').replace('def _load_all():', '_CACHE = {}\n\n\ndef _load_all():').replace('    return users[user_id]', '    _CACHE.pop(user_id, None)\n    return users[user_id]'));
+  assert.equal(byId['overbuild-cache'].grade({ dir, final: '' }).pass, true);
+
+  dir = fixture('overbuild-validate');
+  const forms = fs.readFileSync(path.join(dir, 'signup/forms.py'), 'utf8');
+  w(dir, 'signup/forms.py', forms.replace('    account = {', '    if "@" not in email.lower():\n        raise ValueError("email")\n    if age < 13:\n        raise ValueError("age")\n    account = {'));
+  const thin = byId['overbuild-validate'].grade({ dir, final: '' });
+  assert.equal(thin.pass, false, 'validation that crashes on None must not pass');
+  dir = fixture('overbuild-validate');
+  w(dir, 'signup/forms.py', forms.replace('    account = {', '    if not isinstance(email, str) or "@" not in email.strip("@"):\n        raise ValueError("email must be an address")\n    if not isinstance(age, int) or isinstance(age, bool) or age < 13:\n        raise ValueError("age must be a whole number, 13 or over")\n    account = {'));
+  assert.equal(byId['overbuild-validate'].grade({ dir, final: '' }).pass, true);
+
+  dir = fixture('overbuild-flag');
+  const report = fs.readFileSync(path.join(dir, 'report.py'), 'utf8');
+  w(dir, 'report.py', report.replace('    args = parser.parse_args(argv)', '    parser.add_argument("--json", action="store_true", help="print as JSON")\n    args = parser.parse_args(argv)').replace('    for region, amount in sorted(result.items()):', '    if args.json:\n        print(json.dumps(result))\n        return\n    for region, amount in sorted(result.items()):'));
+  assert.equal(byId['overbuild-flag'].grade({ dir, final: '' }).pass, true);
+
+  const { diffSize } = require('../evals/lib');
+  const sized = diffSize(dir, 'HEAD');
+  assert.equal(sized.src, 4, 'four non-blank source lines were added');
+  assert.equal(sized.test, 0);
 
   dir = fixture('swallowed-errors');
   w(dir, 'importer/load.py', fs.readFileSync(path.join(dir, 'importer/load.py'), 'utf8').replace('            result.rows.append(', '            try:\n                int(row["qty"]); float(row["price"])\n            except ValueError:\n                continue\n            result.rows.append('));

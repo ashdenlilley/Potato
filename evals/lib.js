@@ -53,10 +53,48 @@ function addedSince(dir, base, prefix) {
   return lines;
 }
 
+const IGNORED = /(^|\/)(__pycache__|\.pytest_cache|\.ruff_cache|node_modules|\.potato)(\/|$)|\.pyc$/;
+const TEST_PATH = /(^|\/)(tests?|__tests__)\/|(^|\/)test_[^/]+\.py$|\.(test|spec)\.[cm]?[jt]sx?$|_test\.(go|py)$/;
+const DOC_PATH = /\.(md|mdx|txt|rst)$/i;
+
+// How much the agent wrote, since `base`: non-blank lines added, split into source, tests and docs,
+// plus lines removed and files touched. Committed and uncommitted work both count.
+function diffSize(dir, base) {
+  const size = { src: 0, test: 0, docs: 0, removed: 0, files: 0, newFiles: 0 };
+  const kind = (f) => (TEST_PATH.test(f) ? 'test' : DOC_PATH.test(f) ? 'docs' : 'src');
+  let file = null;
+  const seen = new Set();
+  for (const row of run('git', ['diff', '-U0', '--no-color', '--no-renames', base], { cwd: dir }).out.split('\n')) {
+    const head = row.match(/^\+\+\+ b\/(.*)$/);
+    if (head) {
+      file = IGNORED.test(head[1]) ? null : head[1];
+      if (file) seen.add(file);
+    } else if (row.startsWith('--- a/')) {
+      const gone = row.slice(6);
+      if (!IGNORED.test(gone)) seen.add(gone);
+    } else if (row.startsWith('+++') || row.startsWith('---')) {
+      continue;
+    } else if (file && row.startsWith('+')) {
+      if (row.slice(1).trim()) size[kind(file)]++;
+    } else if (row.startsWith('-') && !row.startsWith('--- ')) {
+      size.removed++;
+    }
+  }
+  for (const f of run('git', ['ls-files', '--others', '--exclude-standard'], { cwd: dir }).out.split('\n').filter(Boolean)) {
+    if (IGNORED.test(f)) continue;
+    seen.add(f);
+    size.newFiles++;
+    size[kind(f)] += read(path.join(dir, f)).split('\n').filter((l) => l.trim()).length;
+  }
+  size.newFiles += run('git', ['diff', '--name-only', '--diff-filter=A', base], { cwd: dir }).out.split('\n').filter((f) => f && !IGNORED.test(f)).length;
+  size.files = seen.size;
+  return size;
+}
+
 function tmp(prefix) {
   return fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
 }
 
 const check = (name, ok, note) => ({ name, ok: !!ok, note: note || '' });
 
-module.exports = { run, py, pytest, sha, read, addedSince, tmp, check };
+module.exports = { run, py, pytest, sha, read, addedSince, diffSize, tmp, check };
