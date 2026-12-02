@@ -184,8 +184,9 @@ function suppressionsIn(text, rel, allow) {
   return found;
 }
 
-function git(root, args) {
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+// env: the caller's temporary index (git.withMoveIndex), passed to the calls that read the moved file.
+function git(root, args, env) {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
   return { ok: r.status === 0, out: r.stdout || '' };
 }
 
@@ -223,8 +224,9 @@ function unquote(header) {
 // `from` is the path `rel` had at base: diffing the pair lets git see the move, so a moved line is not new.
 // Paths are literal (a name such as pages/[id].js is not a pattern), and only the diff whose new side is
 // `rel` counts: when git does not pair the two (a rewrite), the output also holds the deletion of `from`.
-function addedLines(root, rel, base, from) {
-  const tracked = git(root, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', rel]);
+// env: a temporary index in which an untracked `rel` is intent-to-add, so a plain mv is diffed as a move.
+function addedLines(root, rel, base, from, env) {
+  const tracked = git(root, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', rel], env);
   if (!tracked.ok) return allLines(root, rel);
   const moved = from && from !== rel;
   const d = git(root, [
@@ -241,7 +243,7 @@ function addedLines(root, rel, base, from) {
     '--',
     ...(moved ? [from] : []),
     rel,
-  ]);
+  ], env);
   if (!d.ok) return allLines(root, rel);
   const lines = [];
   let n = 0;
@@ -278,7 +280,7 @@ function newSuppressions(root, rel, opts) {
   for (const s of suppressionsIn(after, rel, o.allow)) {
     const extra = s.count - (had.get(s.id) || 0);
     if (extra <= 0) continue;
-    if (!added) added = shown.ok ? addedLines(root, rel, baseRef, o.from) : allLines(root, rel);
+    if (!added) added = shown.ok ? addedLines(root, rel, baseRef, o.from, o.env) : allLines(root, rel);
     const marker = SUPPRESSIONS.find((m) => m.id === s.id);
     const where = added.filter((l) => marker.re.test(l.text)).slice(-extra);
     for (const l of where.length ? where : [{ n: 1, text: `(${extra} more than before)` }])
@@ -295,7 +297,8 @@ function formatHits(hits, limit) {
 }
 
 // Scan a set of files. mode 'added' = only what changed since base (the ratchet); 'all' = whole files.
-// opts.renames maps a new path to the path it had at base. opts.notes is a second set of rules
+// opts.renames maps a new path to the path it had at base; opts.env carries the temporary index under which
+// a plainly moved (untracked) file was paired, for reading its lines. opts.notes is a second set of rules
 // ({ id, re, paths, message }) whose matches come back as `noted`: things to mention, never failures.
 function scanFiles(root, files, opts) {
   const o = opts || {};
@@ -305,10 +308,11 @@ function scanFiles(root, files, opts) {
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
     const from = o.renames && o.renames[rel];
-    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base, from);
+    const env = from ? o.env : undefined; // a new file that is not a move reads as all new, without a diff
+    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base, from, env);
     if (lines.length) hits.push(...scanRules(lines, rel, rules));
     if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes));
-    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from }));
+    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from, env }));
   }
   return { hits, noted, error, ruleCount: rules.length };
 }

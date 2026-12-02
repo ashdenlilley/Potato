@@ -109,22 +109,30 @@ async function gate(input, root, sid, cfg, looping) {
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
-    mine = git.sessionChanges(root, state, touched);
-
-    const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
-    const scan = rules.scanFiles(
-      root,
-      mine.filter((c) => c.code !== 'D').map((c) => c.path),
-      { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG }
-    );
+    // Files moved with a plain mv are paired as moves, so their old lines are not new and a moved test is not deleted.
+    const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
+      mine = git.sessionChanges(root, state, touched, env);
+      const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
+      return rules.scanFiles(
+        root,
+        mine.filter((c) => c.code !== 'D').map((c) => c.path),
+        { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG, env }
+      );
+    });
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
     glance = humanNotes.collect(root, base, mine, scan.noted, cfg);
 
-    const configChanged = mine
-      .filter((c) => c.code !== 'A' && rules.matchAny(c.path, cfg.guard.protected))
-      .filter((c) => !(c.path === '.potato/rules.json' && rulesOnlyAdded(root, base)))
-      .map((c) => c.path);
-    const testsDeleted = mine.filter((c) => c.code === 'D' && rules.matchAny(c.path, cfg.guard.tests)).map((c) => c.path);
+    // A move takes the file away from its old path: a protected file or a test moved elsewhere is changed or deleted there.
+    const isTest = (p) => rules.matchAny(p, cfg.guard.tests);
+    const configChanged = [
+      ...new Set(
+        mine
+          .flatMap((c) => [c.code !== 'A' && c.path, c.code === 'R' && c.from])
+          .filter((p) => p && rules.matchAny(p, cfg.guard.protected))
+          .filter((p) => !(p === '.potato/rules.json' && rulesOnlyAdded(root, base)))
+      ),
+    ];
+    const testsDeleted = mine.filter((c) => (c.code === 'D' && isTest(c.path)) || (c.code === 'R' && isTest(c.from) && !isTest(c.path))).map((c) => (c.code === 'R' ? c.from : c.path));
     // In strict mode these block, unless the human's prompt asked for that change by name.
     const prompt = state.prompt || '';
     const unasked = (list, isAsked) => mode === 'strict' && list.some((x) => !isAsked(x));

@@ -2,12 +2,14 @@
 // Working-tree facts the gate needs: what changed, since when, and a cheap fingerprint of it.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawnSync } = require('child_process');
 
-function git(root, args) {
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+// env: only for the temporary index of withMoveIndex; every other call runs in potato's own environment.
+function git(root, args, env, input) {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}), ...(input ? { input } : {}) });
   return { ok: r.status === 0, out: r.stdout || '' };
 }
 
@@ -74,11 +76,12 @@ function validBase(root, base) {
 // Everything that differs from `base` (a commit), committed or not, plus untracked files.
 // --relative here and below: paths relative to root, leaving out what lies outside it.
 // Renames are followed, so a moved file is { code: 'R', path: new, from: old }, not a delete plus an add.
-function changedSince(root, base) {
+// env: a withMoveIndex environment, under which a file moved with a plain mv is paired too.
+function changedSince(root, base, env) {
   const rows = new Map();
   const b = validBase(root, base);
   if (b) {
-    const parts = git(root, ['diff', '--name-status', '-z', '-M', '--relative', b]).out.split('\0');
+    const parts = git(root, ['diff', '--name-status', '-z', '-M', '--relative', b], env).out.split('\0');
     for (let i = 0; i + 1 < parts.length; ) {
       const code = parts[i][0];
       if (code === 'R' || code === 'C') {
@@ -90,17 +93,58 @@ function changedSince(root, base) {
       }
     }
   }
-  for (const s of status(root)) if (s.code === '?' || !b) rows.set(s.path, { code: s.code === '?' ? 'A' : s.code });
+  // An untracked file the diff already paired as a move keeps its pairing.
+  for (const s of status(root)) if ((s.code === '?' && !rows.has(s.path)) || !b) rows.set(s.path, { code: s.code === '?' ? 'A' : s.code });
   return [...rows].filter(([p]) => p).map(([p, v]) => ({ path: p, ...v }));
 }
 
 // The path `rel` had at `base` when git pairs it as a rename (committed, staged or both), else null.
-// One whole-tree diff, so ask only when the answer matters. An untracked path is never paired.
-function renamedFrom(root, base, rel) {
+// One whole-tree diff, so ask only when the answer matters. An untracked path is paired only under the
+// env of withMoveIndex.
+function renamedFrom(root, base, rel, env) {
   if (!base) return null;
-  const parts = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=R', '--relative', base]).out.split('\0');
+  const parts = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=R', '--relative', base], env).out.split('\0');
   for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === rel) return parts[i + 1];
   return null;
+}
+
+// Untracked files the session created: those that were not already in the working tree when it started.
+// A leftover such as a.test.js.orig is never one, so it cannot be paired with a test the session deleted.
+// only: ask about that one path, without a status of the whole tree.
+function createdFiles(root, state, only) {
+  const before = new Set((state && state.baseline && state.baseline.dirty) || []);
+  if (only) return before.has(only) || git(root, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', only]).ok ? [] : [only];
+  return status(root).filter((s) => s.code === '?' && !before.has(s.path)).map((s) => s.path);
+}
+
+// git pairs a moved file only once both sides are in the index, so a plain mv reads as a delete plus a new
+// file. Runs fn(env) with env pointing git at a throwaway copy of the index in which `created` (paths under
+// root) are added intent-to-add, so diff -M pairs them as git would after `git add`. Nothing in the user's
+// .git is written, the index included. fn(null) when nothing was deleted since base, nothing was created, or anything fails:
+// the move then reads as a delete plus a new file, as it always did.
+function withMoveIndex(root, base, created, fn) {
+  if (!base || !created.length || !git(root, ['diff', '--name-only', '-z', '--diff-filter=D', '--relative', base]).out) return fn(null);
+  let dir = null;
+  let env = null;
+  try {
+    const [index, objects] = git(root, ['rev-parse', '--git-path', 'index', '--git-path', 'objects']).out.trim().split('\n').map((p) => path.resolve(root, p));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'potato-index-'));
+    const copy = path.join(dir, 'index');
+    fs.copyFileSync(index, copy);
+    // New objects (intent-to-add stores the empty blob) go to the temporary directory; the repository's are read as an alternate.
+    fs.mkdirSync(path.join(dir, 'objects'));
+    const e = { ...process.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: path.join(dir, 'objects'), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
+    // splitIndex=false: a split index would write a shared index file into the user's .git.
+    const add = ['-c', 'core.splitIndex=false', '--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'];
+    if (git(root, add, e, created.join('\0')).ok) env = e;
+  } catch {
+    env = null;
+  }
+  try {
+    return fn(env);
+  } finally {
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 // Paths touched by commits made since `sinceIso` on top of `base`. Commits that arrived by pull or
@@ -116,10 +160,11 @@ function committedSince(root, base, sinceIso) {
 
 // What this session could have produced: files it edited, files changed in the working tree, and files in
 // commits made since it started. Not the user's earlier edits, not a teammate's pull.
-function sessionChanges(root, state, touched) {
+// env: as for changedSince.
+function sessionChanges(root, state, touched, env) {
   const baseline = (state && state.baseline) || {};
   const repo = isRepo(root);
-  const changed = repo ? changedSince(root, baseline.head) : touched.map((p) => ({ path: p, code: 'M' }));
+  const changed = repo ? changedSince(root, baseline.head, env) : touched.map((p) => ({ path: p, code: 'M' }));
   const preexisting = new Set((baseline.dirty || []).filter((p) => !touched.includes(p)));
   const working = new Set(status(root).map((s) => s.path));
   const committed = repo ? committedSince(root, baseline.head, state && state.startedAt) : new Set();
@@ -222,4 +267,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };

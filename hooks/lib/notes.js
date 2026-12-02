@@ -51,10 +51,13 @@ function collect(root, base, mine, noted, cfg) {
   });
   if (hollow.length) notes.push(`new tests with no assertion: ${few(hollow)}. Worth your eye.`);
 
-  const gone = code.filter((c) => c.code === 'D' && !isTest(c.path)).map((c) => c.path);
+  // A source file moved to a name that is not source (a.js -> a.js.bak) is gone as source.
+  const gone = mine
+    .filter((c) => (c.code === 'D' && rules.isCode(c.path) && !isTest(c.path)) || (c.code === 'R' && rules.isCode(c.from) && !isTest(c.from) && !rules.isCode(c.path)))
+    .map((c) => (c.code === 'R' ? c.from : c.path));
   if (gone.length) notes.push(`source files deleted: ${few(gone)}. Worth your eye.`);
 
-  const left = mine.filter((c) => c.code === 'A' && rules.matchAny(path.posix.basename(c.path), LEFTOVER)).map((c) => c.path);
+  const left = mine.filter((c) => (c.code === 'A' || c.code === 'R') && rules.matchAny(path.posix.basename(c.path), LEFTOVER)).map((c) => c.path);
   const debug = [...new Set((noted || []).map((h) => `${h.file}:${h.line}`))];
   if (left.length || debug.length) notes.push(`left behind: ${few(left.concat(debug.map((d) => `debugger at ${d}`)))}.`);
   return notes;

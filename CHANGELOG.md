@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.6.8 (2026-12-03)
+
+A file moved with a plain `mv` (or `Move-Item`) is now a move to potato, as one moved with `git mv` already is, not a deleted file plus a new one.
+
+- **Before:** until the next `git add`, git does not pair such a move, so potato read every line of the moved file as written this session.
+  - The Stop gate went red, and the check after each edit blocked, on rule violations and suppression comments the file already had.
+  - In strict mode, a test file moved this way was reported as "tests deleted".
+- **Now:** potato pairs new files with deleted ones as git would after `git add`, on a throwaway copy of the index. Your index and `.git` are never written.
+  - It pairs only when the session both deleted a tracked file and created a new one, and only files the session created. A file that was already untracked when the session started, such as a merge tool's `.orig` copy, is never paired with a test the session deletes.
+  - If the copy cannot be made, a move reads as a delete plus a new file, as before.
+- **A move still counts at the path it leaves.** This also fixes a gap that `git mv` always had.
+  - Moving protected check config elsewhere is a change to it. Moving `.potato/rules.json` to `.potato/rules.off.json` turns every rule off, and until now it went unreported.
+  - Moving a test to a path that is not a test deletes it.
+  - Renaming a source file to a backup name such as `a.js.bak` is reported as a deleted source file and a leftover.
+- **Still open:**
+  - A moved test that also lost assertions is not flagged. That was already true for `git mv`. Until now a plainly moved test at least blocked as "tests deleted" in strict mode.
+  - `potato check` still reads a plainly moved, uncommitted file as new. In CI every file is committed, so git pairs the move there.
+
 ## 0.6.7 (2026-12-02)
 
 Your own git settings no longer change what potato reads from git.

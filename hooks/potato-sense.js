@@ -30,10 +30,13 @@ rt.run(async () => {
   const base = git.validBase(root, state && state.baseline ? state.baseline.head : null);
   let scan = rules.scanFiles(root, [rel], { mode: 'added', base });
   // A moved file's old lines are not new, as the Stop gate already knows. Asked only when something hit,
-  // so a clean edit pays nothing for it.
+  // so a clean edit pays nothing for it. A file moved with a plain mv is untracked; it is paired on a
+  // temporary index if the session created it.
   if (scan.hits.length) {
-    const from = git.renamedFrom(root, base, rel);
-    if (from) scan = rules.scanFiles(root, [rel], { mode: 'added', base, renames: { [rel]: from } });
+    scan = git.withMoveIndex(root, base, git.createdFiles(root, state, rel), (env) => {
+      const from = git.renamedFrom(root, base, rel, env);
+      return from ? rules.scanFiles(root, [rel], { mode: 'added', base, renames: { [rel]: from }, env }) : scan;
+    });
   }
   if (scan.hits.length) sections.push(`potato rules:\n${rules.formatHits(scan.hits, 15)}`);
 
