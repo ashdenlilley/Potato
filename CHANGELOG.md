@@ -8,11 +8,11 @@
 - Evals record diff size and add three over-building scenarios. Results in `evals/RESULTS.md`.
 - Evals grow to 37 scenarios in five groups, with adversarial and vague-prompt sets, arms for older releases (`--plugin name=dir`) and `evals/report.js`. Run on Haiku, Fable and Opus against baseline, ponytail and 0.3.0.
 
-Known defects, found by that run and not yet fixed:
+Fixed, after that run found them:
 
-- A requested deletion of a test file is refused in headless sessions, because the guard's "ask" has nobody to answer it.
-- The check-config and dependency guards check Edit and Write before the tool runs, not files written through the shell. The Stop gate still notes such changes, and blocks them in strict mode.
-- On Haiku, a one-off instruction that reads like a correction can be recorded as a permanent rule.
+- A guard that asks now reads the prompt for the turn first. A deletion of tests, a check-config change or a dependency that the prompt asks for by name goes ahead, in `gate` and `strict`; before, a headless session refused all three.
+- Check config and dependency manifests written from the shell (a redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, an inline script) are caught before the command runs. Before, only the edit tools were checked.
+- An instruction scoped to one task ("this time", "for now") is no longer logged as a correction.
 
 ## 0.3.0 (2026-11-30)
 
