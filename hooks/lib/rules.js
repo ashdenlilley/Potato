@@ -179,18 +179,59 @@ function allLines(root, rel) {
   return text ? text.split('\n').map((t, i) => ({ n: i + 1, text: t })) : [];
 }
 
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+// A path as git prints it in a diff header: as is, or in C-style quotes with octal bytes for anything unusual.
+function unquote(header) {
+  const name = header.replace(/\t$/, ''); // git ends a name that has a space with a tab, quoted or not
+  if (!name.startsWith('"')) return name;
+  const bytes = [];
+  for (let i = 1; i < name.length - 1; i++) {
+    if (name[i] !== '\\') bytes.push(...Buffer.from(name[i]));
+    else if (/[0-7]/.test(name[++i])) bytes.push(parseInt(name.slice(i, (i += 2) + 1), 8));
+    else bytes.push(ESCAPES[name[i]] || name.charCodeAt(i));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 // Lines added to `rel` relative to `base`. Untracked files and non-git trees count as fully added.
-function addedLines(root, rel, base) {
-  const tracked = git(root, ['ls-files', '--error-unmatch', '--', rel]);
+// `from` is the path `rel` had at base: diffing the pair lets git see the move, so a moved line is not new.
+// Paths are literal (a name such as pages/[id].js is not a pattern), and only the diff whose new side is
+// `rel` counts: when git does not pair the two (a rewrite), the output also holds the deletion of `from`.
+function addedLines(root, rel, base, from) {
+  const tracked = git(root, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', rel]);
   if (!tracked.ok) return allLines(root, rel);
-  const d = git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', base || 'HEAD', '--', rel]);
+  const moved = from && from !== rel;
+  const d = git(root, [
+    '--literal-pathspecs',
+    'diff',
+    '-U0',
+    '--no-color',
+    '--no-ext-diff',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    ...(moved ? ['-M'] : []),
+    base || 'HEAD',
+    '--',
+    ...(moved ? [from] : []),
+    rel,
+  ]);
   if (!d.ok) return allLines(root, rel);
   const lines = [];
   let n = 0;
+  let mine = false;
   for (const row of d.out.split('\n')) {
+    if (row.startsWith('diff --git ')) {
+      n = 0;
+      mine = false;
+      continue;
+    }
     const h = row.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (h) n = Number(h[1]);
-    else if (n && row.startsWith('+')) lines.push({ n: n++, text: row.slice(1) }); // n is 0 until the first hunk, so the +++ header never lands here
+    if (h) n = mine ? Number(h[1]) : 0;
+    // One literal file path gives one diff. With two, the name decides; a rename's paths come from git, so they
+    // are spelled as git spells them (an edited file's path may differ in case on Windows, so it is not compared).
+    else if (!n && row.startsWith('+++ ')) mine = moved ? unquote(row.slice(4)) === `b/${rel}` : row !== '+++ /dev/null';
+    else if (n && row.startsWith('+')) lines.push({ n: n++, text: row.slice(1) }); // n is 0 outside a hunk, so a +++ header never lands here
   }
   return lines;
 }
@@ -211,7 +252,7 @@ function newSuppressions(root, rel, opts) {
   for (const s of suppressionsIn(after, rel, o.allow)) {
     const extra = s.count - (had.get(s.id) || 0);
     if (extra <= 0) continue;
-    if (!added) added = shown.ok ? addedLines(root, rel, baseRef) : allLines(root, rel);
+    if (!added) added = shown.ok ? addedLines(root, rel, baseRef, o.from) : allLines(root, rel);
     const marker = SUPPRESSIONS.find((m) => m.id === s.id);
     const where = added.filter((l) => marker.re.test(l.text)).slice(-extra);
     for (const l of where.length ? where : [{ n: 1, text: `(${extra} more than before)` }])
@@ -237,11 +278,11 @@ function scanFiles(root, files, opts) {
   const noted = [];
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
-    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base);
+    const from = o.renames && o.renames[rel];
+    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base, from);
     if (lines.length) hits.push(...scanRules(lines, rel, rules));
     if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes));
-    if (o.suppressions && !matchAny(rel, o.exclude))
-      hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from: o.renames && o.renames[rel] }));
+    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from }));
   }
   return { hits, noted, error, ruleCount: rules.length };
 }
@@ -257,6 +298,7 @@ function main(argv) {
   let base = baseAt >= 0 ? argv[baseAt + 1] : null;
   let files;
   let mode = 'all';
+  const renames = {};
   if (base) {
     const mb = git(root, ['merge-base', base, 'HEAD']);
     if (!mb.ok) {
@@ -264,12 +306,26 @@ function main(argv) {
       process.exit(2);
     }
     base = mb.out.trim();
-    const d = git(root, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', base]);
+    // -M so a moved file is compared with where it came from, not scanned as all new.
+    const d = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=AMRC', base]);
     if (!d.ok) {
       console.error(`potato: git diff against ${base} failed.`);
       process.exit(2);
     }
-    files = d.out.split('\0').filter(Boolean);
+    files = [];
+    // Entries are "A\0path\0" and "M\0path\0", or "R<score>\0old\0new\0" (and the same for C).
+    const parts = d.out.split('\0');
+    for (let i = 0; i + 1 < parts.length; ) {
+      const status = parts[i++];
+      if (!/^[RC]/.test(status)) {
+        files.push(parts[i++]);
+        continue;
+      }
+      const from = parts[i++];
+      const to = parts[i++];
+      files.push(to);
+      if (status[0] === 'R') renames[to] = from; // a copy's lines are new where they now are
+    }
     mode = 'added';
   } else {
     files = listTracked(root);
@@ -284,7 +340,7 @@ function main(argv) {
   } catch {
     guard = {};
   }
-  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude });
+  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude, renames });
   if (res.error) console.error(res.error);
   if (res.hits.length) {
     console.error(formatHits(res.hits, 200));

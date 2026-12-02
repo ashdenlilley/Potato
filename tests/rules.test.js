@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const rules = require('../hooks/lib/rules');
 const fs = require('fs');
 const path = require('path');
-const { project, write } = require('./helpers');
+const { spawnSync } = require('child_process');
+const { ROOT, project, write, sh, cli } = require('./helpers');
 
 test('globs: **, *, braces, and bare names match by basename', () => {
   assert.ok(rules.matchGlob('src/a/b.tsx', 'src/**/*.tsx'));
@@ -66,6 +67,79 @@ test('rules fire only on lines added since the base: old violations are backlog,
   const all = rules.scanFiles(p.dir, ['src/old.js', 'src/new.js'], { mode: 'all' });
   assert.equal(all.hits.length, 2);
   assert.match(rules.formatHits(added.hits), /\[no-timer\] Do not paper over/);
+});
+
+const TIMER_RULES = JSON.stringify({ rules: [{ id: 'no-timer', pattern: 'setTimeout\\(', message: 'Do not paper over ordering with timers.' }] });
+const OLD = 'run(); // eslint-disable-line no-console\nsetTimeout(fix, 0);\nconst a = 1;\nconst b = 2;\nconst c = 3;\nconst d = 4;\nconst e = 5;\nconst f = 6;\n';
+const commit = (dir) => sh(dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'change']);
+
+test('CI runner: a moved file is compared with where it came from, so only its new lines count', () => {
+  const p = project({ 'src/a.js': OLD, '.potato/rules.json': TIMER_RULES });
+  const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  sh(p.dir, 'git', ['mv', 'src/a.js', 'src/b.js']);
+  commit(p.dir);
+  // With diff.renames off, as some people configure it, the rename is still found.
+  const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.renames', GIT_CONFIG_VALUE_0: 'false' };
+  const run = () => spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'lib', 'rules.js'), '--base', base], { cwd: p.dir, encoding: 'utf8', env });
+  const clean = run();
+  assert.equal(clean.status, 0, clean.stderr);
+
+  // New lines above the old ones, so a report that picked the last matching line would name the old ones.
+  write(p.dir, { 'src/b.js': `go(); // eslint-disable-line\nsetTimeout(y, 1);\n${OLD}` });
+  commit(p.dir);
+  const red = run();
+  assert.equal(red.status, 1);
+  const reported = [...red.stderr.matchAll(/^(\S+:\d+) {2}\[([\w-]+)\]/gm)].map((m) => `${m[1]} ${m[2]}`).sort();
+  assert.deepEqual(reported, ['src/b.js:1 no-new-suppression', 'src/b.js:2 no-timer']);
+});
+
+test('scanFiles: with the rename it is given, a moved file has no added lines; without it, every line is new', () => {
+  const p = project({ 'src/a.js': OLD, '.potato/rules.json': TIMER_RULES });
+  sh(p.dir, 'git', ['mv', 'src/a.js', 'src/b.js']);
+  const opts = { mode: 'added', suppressions: true };
+  assert.deepEqual(rules.scanFiles(p.dir, ['src/b.js'], { ...opts, renames: { 'src/b.js': 'src/a.js' } }).hits, []);
+  assert.equal(rules.scanFiles(p.dir, ['src/b.js'], opts).hits.length, 2);
+});
+
+test('addedLines: a rename git does not pair (a rewrite) is all new, and the deleted side adds nothing', () => {
+  const p = project({ 'src/z.js': OLD });
+  sh(p.dir, 'git', ['mv', 'src/z.js', 'src/a.js']);
+  write(p.dir, { 'src/a.js': 'alpha();\nbeta();\n' });
+  assert.deepEqual(rules.addedLines(p.dir, 'src/a.js', 'HEAD', 'src/z.js'), [
+    { n: 1, text: 'alpha();' },
+    { n: 2, text: 'beta();' },
+  ]);
+});
+
+test('addedLines: moved paths are literal, and only the lines of the moved file count', () => {
+  const p = project({ 'pages/[id].js': OLD, 'lib/ö old.js': OLD });
+  fs.mkdirSync(path.join(p.dir, 'app/[id]'), { recursive: true });
+  sh(p.dir, 'git', ['mv', 'pages/[id].js', 'app/[id]/page.js']);
+  write(p.dir, { 'pages/i.js': 'setTimeout(x, 1);\n' }); // matched by pages/[id].js as a pattern
+  sh(p.dir, 'git', ['add', '-A']);
+  assert.deepEqual(rules.addedLines(p.dir, 'app/[id]/page.js', 'HEAD', 'pages/[id].js'), []);
+
+  // A literal path still matches a directory of that name: its files are not the moved file.
+  sh(p.dir, 'git', ['mv', 'pages/i.js', 'tool']);
+  commit(p.dir);
+  sh(p.dir, 'git', ['mv', 'tool', 'tool.js']);
+  write(p.dir, { 'tool/x.js': 'setTimeout(z, 3);\n' });
+  sh(p.dir, 'git', ['add', '-A']);
+  assert.deepEqual(rules.addedLines(p.dir, 'tool.js', 'HEAD', 'tool'), []);
+
+  // A name git quotes in diff headers (non-ASCII, a space) still finds its added line.
+  sh(p.dir, 'git', ['mv', 'lib/ö old.js', 'lib/ö new.js']);
+  write(p.dir, { 'lib/ö new.js': `${OLD}setTimeout(y, 2);\n` });
+  assert.deepEqual(rules.addedLines(p.dir, 'lib/ö new.js', 'HEAD', 'lib/ö old.js'), [{ n: 9, text: 'setTimeout(y, 2);' }]);
+});
+
+test('potato check --base: a rule does not fire on the old lines of a moved file', () => {
+  const p = project({ 'src/a.js': OLD, '.potato/rules.json': TIMER_RULES });
+  const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  sh(p.dir, 'git', ['mv', 'src/a.js', 'src/b.js']);
+  commit(p.dir);
+  const r = cli(p, ['check', '--base', base]);
+  assert.equal(r.code, 0, `${r.out}${r.err}`);
 });
 
 test('a broken rules file is reported, not fatal', () => {

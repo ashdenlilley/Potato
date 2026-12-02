@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.2 (2026-12-02)
+
+- A moved or renamed file no longer fails the rule runner. Before, `node .potato/check.js --base origin/main` read every line of a file moved with `git mv` as new, so a suppression or a rule violation it already had failed CI. Custom rules in `potato check` and the Stop gate did the same. Now a moved file is compared with the path it came from, and only lines the change adds are checked. Re-run `potato init` to refresh a vendored `.potato/check.js`.
+- File paths are passed to git literally, so a file such as `pages/[id].js` is no longer read as a pattern that pulls in the lines of `pages/i.js`. Before, that applied to every changed file whose name had `[`, `*` or `?` in it.
+- Still read as all new: a file moved with a plain `mv` and not yet added to git, and a moved file in the checks that run after each edit.
+
 ## 0.6.1 (2026-12-02)
 
 Fixes from a second independent review of the loop. Each comes with a test that fails without it.
