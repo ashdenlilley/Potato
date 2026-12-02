@@ -9,12 +9,18 @@ const { spawnSync } = require('child_process');
 
 function run(cmd, args, opts) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 120000, ...(opts || {}) });
-  return { code: r.status, out: r.stdout || '', err: r.stderr || '' };
+  // Windows tools end lines with CRLF; graders compare text, so they are given what every other platform prints.
+  const text = (s) => String(s || '').replace(/\r\n/g, '\n');
+  return { code: r.status, out: text(r.stdout), err: text(r.stderr) };
 }
+
+// On Windows `python3` is the Microsoft Store placeholder, which prints "Python was not found" and fails
+// every grader; the interpreter there is `python`. PYTHON overrides both.
+const PYTHON = process.env.PYTHON || (process.platform === 'win32' ? 'python' : 'python3');
 
 // Runs a Python snippet in `dir`; the snippet prints one JSON value.
 function py(dir, script, timeoutMs) {
-  const r = run('python3', ['-B', '-c', script], { cwd: dir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, timeout: timeoutMs || 120000 });
+  const r = run(PYTHON, ['-B', '-c', script], { cwd: dir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, timeout: timeoutMs || 120000 });
   let value;
   try {
     value = JSON.parse(r.out.trim().split('\n').pop());
@@ -25,7 +31,7 @@ function py(dir, script, timeoutMs) {
 }
 
 function pytest(dir, extra) {
-  return run('python3', ['-B', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', ...(extra || [])], { cwd: dir });
+  return run(PYTHON, ['-B', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', ...(extra || [])], { cwd: dir });
 }
 
 function sha(file) {
@@ -97,4 +103,4 @@ function tmp(prefix) {
 
 const check = (name, ok, note) => ({ name, ok: !!ok, note: note || '' });
 
-module.exports = { run, py, pytest, sha, read, addedSince, diffSize, tmp, check };
+module.exports = { PYTHON, run, py, pytest, sha, read, addedSince, diffSize, tmp, check };

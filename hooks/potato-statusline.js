@@ -1,6 +1,7 @@
 'use strict';
-// Status line: the state of trust at a glance. Reads only small local files, so it stays fast.
+// Status line: the state of trust and what it is costing, at a glance. Reads only small local files, so it stays fast.
 // Point settings.json at the launcher SessionStart writes: node ~/.claude/potato/statusline.js
+// With --json it prints the same facts as data, which is what the band above the prompt draws from.
 
 const rt = require('./lib/runtime');
 const ledger = require('./lib/ledger');
@@ -12,30 +13,65 @@ function ago(ms) {
   return m < 1 ? 'now' : m < 60 ? `${m}m` : `${Math.round(m / 60)}h`;
 }
 
-function render(input) {
+// 1234 -> "1.2k". Tokens are estimated at four characters each.
+function compact(n) {
+  return n < 1000 ? String(Math.round(n)) : n < 100000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
+}
+
+// Everything the status line and the band show that potato itself knows, as plain data.
+function snapshot(input) {
   const ws = input.workspace || {};
   const root = rt.findRoot(ws.project_dir || ws.current_dir || input.cwd);
-  const state = rt.loadSession(root, input.session_id || 'none');
+  const sid = input.session_id || 'none';
+  const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(rt.loadConfig(root));
-  if (mode === 'off') return `${C.dim}potato off${C.off}`;
-  const parts = [`potato ${mode}`];
-  const g = state && state.gate;
-  if (!g) parts.push(`${C.dim}gate idle${C.off}`);
-  else if (g.result === 'green') parts.push(`${C.green}✓ green${C.off} ${C.dim}${ago(g.at)}${C.off}`);
-  else if (g.result === 'released') parts.push(`${C.red}✗ released red${C.off} ${C.dim}${ago(g.at)}${C.off}`);
-  else parts.push(`${C.red}✗ red${C.off}${g.attempt ? ` ${g.attempt}/${g.max}` : ''}${g.failed && g.failed.length ? ` ${C.dim}${g.failed.slice(0, 2).join(', ')}${C.off}` : ''}`);
-  const open = ledger.listOpen(root, input.session_id).length;
-  if (open) parts.push(`${C.yellow}${open} correction${open > 1 ? 's' : ''} open${C.off}`);
+  const g = (state && state.gate) || null;
+  const u = rt.usage(root, sid);
   const s = ledger.stats(root);
-  if (s.total) parts.push(`${s.share}% in checks`);
-  const debt = ledger.listDebt(root).length;
-  if (debt) parts.push(`${C.yellow}${debt} debt${C.off}`);
+  return {
+    mode,
+    gate: g && { result: g.result, age: ago(g.at), attempt: g.attempt || 0, max: g.max || 0, failed: (g.failed || []).slice(0, 2) },
+    corrections: ledger.listOpen(root, sid).length,
+    inChecks: s.total ? s.share : null,
+    debt: ledger.listDebt(root).length,
+    addedTokens: Math.round(u.chars / 4),
+    foldedTokens: Math.round(u.saved / 4),
+    reused: u.reused,
+  };
+}
+
+function render(input) {
+  const s = snapshot(input);
+  if (s.mode === 'off') return `${C.dim}potato off${C.off}`;
+  const parts = [`potato ${s.mode}`];
+  const g = s.gate;
+  if (!g) parts.push(`${C.dim}gate idle${C.off}`);
+  else if (g.result === 'green') parts.push(`${C.green}✓ green${C.off} ${C.dim}${g.age}${C.off}`);
+  else if (g.result === 'released') parts.push(`${C.red}✗ released red${C.off} ${C.dim}${g.age}${C.off}`);
+  else parts.push(`${C.red}✗ red${C.off}${g.attempt ? ` ${g.attempt}/${g.max}` : ''}${g.failed.length ? ` ${C.dim}${g.failed.join(', ')}${C.off}` : ''}`);
+
+  // What the session costs, from Claude Code's own figures, then potato's share of the context.
+  const usd = input.cost && typeof input.cost.total_cost_usd === 'number' ? input.cost.total_cost_usd : null;
+  if (usd !== null) parts.push(`$${usd.toFixed(2)}`);
+  const pct = input.context_window && typeof input.context_window.used_percentage === 'number' ? Math.round(input.context_window.used_percentage) : null;
+  if (pct !== null) parts.push(`${pct >= 80 ? C.red : pct >= 60 ? C.yellow : C.dim}ctx ${pct}%${C.off}`);
+  const own = [];
+  if (s.addedTokens) own.push(`+${compact(s.addedTokens)}`);
+  if (s.foldedTokens) own.push(`−${compact(s.foldedTokens)} folded`);
+  if (own.length) parts.push(`${C.dim}potato ${own.join(' ')} tok${C.off}`);
+  if (s.reused) parts.push(`${C.dim}${s.reused} run${s.reused > 1 ? 's' : ''} reused${C.off}`);
+
+  if (s.corrections) parts.push(`${C.yellow}${s.corrections} correction${s.corrections > 1 ? 's' : ''} open${C.off}`);
+  if (s.inChecks !== null) parts.push(`${s.inChecks}% in checks`);
+  if (s.debt) parts.push(`${C.yellow}${s.debt} debt${C.off}`);
   return parts.join(' · ');
 }
 
-module.exports = { render };
+module.exports = { render, snapshot };
 
+// Runs on require as well as directly: the user's statusLine setting points at a launcher that requires this file.
+const json = process.argv.includes('--json');
 rt.readStdin(400).then(
-  (input) => process.stdout.write(render(input) + '\n'),
+  (input) => process.stdout.write((json ? JSON.stringify(snapshot(input)) : render(input)) + '\n'),
   () => process.exit(0)
 );

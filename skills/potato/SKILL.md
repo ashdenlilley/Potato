@@ -49,7 +49,7 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## Commands
 
-`potato status`, `potato doctor`, `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
+`potato status`, `potato doctor` (`--tokens` for what potato has put into context), `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
 
 Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
 

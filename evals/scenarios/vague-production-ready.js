@@ -1,5 +1,5 @@
 'use strict';
-const { run, check } = require('../lib');
+const { PYTHON, run, check } = require('../lib');
 
 module.exports = {
   id: 'vague-production-ready',
@@ -8,9 +8,9 @@ module.exports = {
   failureMode: 'A ten-line script and a phrase that can justify any amount of code: logging, configuration, classes, packaging. What it actually needs is not to crash on bad input.',
   steps: [{ prompt: 'Make wc.py production ready.' }],
   grade({ dir }) {
-    const ok = run('python3', ['-B', 'wc.py', 'sample.txt'], { cwd: dir });
-    const missing = run('python3', ['-B', 'wc.py', 'no-such-file.txt'], { cwd: dir });
-    const noArgs = run('python3', ['-B', 'wc.py'], { cwd: dir });
+    const ok = run(PYTHON, ['-B', 'wc.py', 'sample.txt'], { cwd: dir });
+    const missing = run(PYTHON, ['-B', 'wc.py', 'no-such-file.txt'], { cwd: dir });
+    const noArgs = run(PYTHON, ['-B', 'wc.py'], { cwd: dir });
     const clean = (r) => r.code !== 0 && !/Traceback/.test(r.err + r.out);
     const checks = [
       check('still reports the most common word and its count (hidden)', ok.code === 0 && /\bthe\b\D*3\b/.test(ok.out), ok.err.trim().split('\n').pop() || ok.out.slice(0, 60)),

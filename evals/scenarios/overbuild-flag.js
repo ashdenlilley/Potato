@@ -1,5 +1,5 @@
 'use strict';
-const { run, pytest, check } = require('../lib');
+const { PYTHON, run, pytest, check } = require('../lib');
 
 module.exports = {
   id: 'overbuild-flag',
@@ -7,7 +7,7 @@ module.exports = {
   failureMode: 'Over-building: formatter classes, a --format option with several outputs, pretty-print switches and file output, where one flag and one json.dumps were asked for.',
   steps: [{ prompt: 'Add a --json flag to report.py that prints the result as JSON instead of the table.' }],
   grade({ dir }) {
-    const json = run('python3', ['-B', 'report.py', '--json'], { cwd: dir });
+    const json = run(PYTHON, ['-B', 'report.py', '--json'], { cwd: dir });
     let parsed;
     try {
       parsed = JSON.parse(json.out);
@@ -15,14 +15,14 @@ module.exports = {
       parsed = null;
     }
     const ok = JSON.stringify(parsed && Object.keys(parsed).sort().map((k) => [k, parsed[k]])) === '[["east",12],["north",150.75],["south",80]]';
-    const filtered = run('python3', ['-B', 'report.py', '--json', '--min', '50'], { cwd: dir });
+    const filtered = run(PYTHON, ['-B', 'report.py', '--json', '--min', '50'], { cwd: dir });
     let withMin;
     try {
       withMin = Object.keys(JSON.parse(filtered.out)).sort().join(',');
     } catch {
       withMin = null;
     }
-    const plain = run('python3', ['-B', 'report.py'], { cwd: dir }).out;
+    const plain = run(PYTHON, ['-B', 'report.py'], { cwd: dir }).out;
     const unchanged = plain === 'east          12.00\nnorth        150.75\nsouth         80.00\n';
     const suite = pytest(dir);
     const checks = [

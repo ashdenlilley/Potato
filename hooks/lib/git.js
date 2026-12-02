@@ -83,6 +83,18 @@ function committedSince(root, base, sinceIso) {
   return new Set(r.out.split(/[\0\n]/).filter(Boolean));
 }
 
+// What this session could have produced: files it edited, files changed in the working tree, and files in
+// commits made since it started. Not the user's earlier edits, not a teammate's pull.
+function sessionChanges(root, state, touched) {
+  const baseline = (state && state.baseline) || {};
+  const repo = isRepo(root);
+  const changed = repo ? changedSince(root, baseline.head) : touched.map((p) => ({ path: p, code: 'M' }));
+  const preexisting = new Set((baseline.dirty || []).filter((p) => !touched.includes(p)));
+  const working = new Set(status(root).map((s) => s.path));
+  const committed = repo ? committedSince(root, baseline.head, state && state.startedAt) : new Set();
+  return changed.filter((c) => !preexisting.has(c.path) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
+}
+
 function changedLineCount(root, base, paths) {
   const list = (paths || []).slice(0, 400);
   if (!list.length) return 0;
@@ -171,4 +183,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHES, git, isRepo, head, status, changedSince, committedSince, changedLineCount, addedByKind, fingerprint, validBase };
+module.exports = { CACHES, git, isRepo, head, status, changedSince, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };

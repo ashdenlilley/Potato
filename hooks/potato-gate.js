@@ -14,6 +14,8 @@ const deps = require('./lib/deps');
 const baselineRun = require('./lib/baseline');
 const scope = require('./lib/scope');
 const asked = require('./lib/asked');
+const reuse = require('./lib/reuse');
+const humanNotes = require('./lib/notes');
 const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
@@ -102,27 +104,22 @@ rt.run(async () => {
   const ran = [];
   const old = [];
   let mine = [];
+  let glance = [];
   let sums = null;
   let ranFull = false;
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
-    const repo = git.isRepo(root);
-    const changed = repo ? git.changedSince(root, baseline.head) : touched.map((p) => ({ path: p, code: 'M' }));
-    // Attribute to this session only what it could have produced: files it edited, files changed in the
-    // working tree, and files in commits made since it started. Not the user's earlier edits, not a teammate's pull.
-    const preexisting = new Set((baseline.dirty || []).filter((p) => !touched.includes(p)));
-    const working = new Set(git.status(root).map((s) => s.path));
-    const committed = repo ? git.committedSince(root, baseline.head, state.startedAt) : new Set();
-    mine = changed.filter((c) => !preexisting.has(c.path) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
+    mine = git.sessionChanges(root, state, touched);
 
     const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
     const scan = rules.scanFiles(
       root,
       mine.filter((c) => c.code !== 'D').map((c) => c.path),
-      { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames }
+      { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG }
     );
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
+    glance = humanNotes.collect(root, base, mine, scan.noted, cfg);
 
     const configChanged = mine
       .filter((c) => c.code !== 'A' && rules.matchAny(c.path, cfg.guard.protected))
@@ -167,12 +164,20 @@ rt.run(async () => {
     // Scoping is for the retries. Until the whole suite has been green once in this session, the gate runs
     // every check in full: that is what catches a suite that was already red, and a break outside the
     // changed files' own tests. (In report mode the background run at session start was that full run.)
-    const scoped = cfg.gate.scope === 'changed' && (state.fullGreen || (reportOnly && known && known.done && known.clean));
+    // A long session would otherwise never see the whole suite again, so every so often a gate is full.
+    const fullDue = cfg.gate.fullEvery > 0 && (state.scopedGreens || 0) >= cfg.gate.fullEvery;
+    const scoped = cfg.gate.scope === 'changed' && !fullDue && (state.fullGreen || (reportOnly && known && known.done && known.clean));
     ranFull = !scoped && !nonCodeOnly && plan.checks.length > 0;
+    // Checks `potato doctor` already ran green, in full and with the gate's own runner, on exactly this tree.
+    const already = cfg.gate.reuse && git.isRepo(root) ? reuse.green(root, fp, plan.checks) : new Set();
 
     let staticRed = scan.hits.length > 0;
     let testRed = false;
     for (const original of nonCodeOnly ? [] : plan.checks) {
+      if (already.has(original.name)) {
+        ran.push({ name: original.name, kind: original.kind, run: original.run, ok: true, ms: 0, reused: true });
+        continue;
+      }
       let check = original;
       if (scoped) {
         const narrow = scope.plan(root, original, delta.length ? delta : Object.keys(sums), cfg.guard.tests);
@@ -230,7 +235,7 @@ rt.run(async () => {
     });
   }
 
-  const summary = ran.map((r) => `${r.ok ? '✓' : r.preexisting ? '○' : '✗'} ${r.name}${r.preexisting ? ' (already red)' : ''}`).join(' · ');
+  const summary = ran.map((r) => `${r.ok ? '✓' : r.preexisting ? '○' : '✗'} ${r.name}${r.preexisting ? ' (already red)' : r.reused ? ' (doctor run, reused)' : ''}`).join(' · ');
   const tookMs = Date.now() - started;
 
   if (problems.length) {
@@ -258,7 +263,11 @@ rt.run(async () => {
     // from here. Asking three more times buys nothing, so hand back now.
     const after = git.fingerprint(root, touched);
     const stuck = !!state.lastRed && state.lastRed.key === settledKey(after) && state.lastRed.failed === failed.join(',');
-    state.lastRed = { key: settledKey(after), failed: failed.join(',') };
+    // The same failures after a change: the change missed the cause. Said once, as a fact, with where to look.
+    const sig = ran.filter((r) => !r.ok && !r.preexisting).flatMap((r) => r.sig || []).join('\n');
+    const same = !!sig && !!state.lastRed && state.lastRed.sig === sig;
+    const repeated = same && !stuck && !state.lastRed.told;
+    state.lastRed = { key: settledKey(after), failed: failed.join(','), sig, told: same && (repeated || !!state.lastRed.told) };
     if (state.blocks > max || stuck) {
       // Unverified work handed back is debt, written where the next person will see it.
       const attempts = stuck ? state.blocks - 1 : max;
@@ -283,6 +292,7 @@ rt.run(async () => {
       decision: 'block',
       reason:
         `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.\n\n${body}\n\n` +
+        (repeated ? `These are exactly the failures from before your last change, so that change did not reach the cause. Read the first failure again before editing${base ? `; \`git diff ${base.slice(0, 10)}\` shows everything this session has changed` : ''}.\n\n` : '') +
         `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
     });
     return;
@@ -295,10 +305,15 @@ rt.run(async () => {
   delete state.advisedAt;
   delete state.lastRed;
   if (sums) state.verified = sums;
-  if (ranFull) state.fullGreen = true;
+  if (ranFull) {
+    state.fullGreen = true;
+    state.scopedGreens = 0;
+  } else if (ran.length) state.scopedGreens = (state.scopedGreens || 0) + 1;
   if (ran.length) {
+    const reused = ran.filter((r) => r.reused).map((r) => r.name);
+    if (reused.length) rt.count(root, sid, { reused: reused.length });
     state.gate = { result: 'green', at: Date.now(), checks: ran.length };
-    rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), ms: tookMs });
+    rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), reused, ms: tookMs });
   }
 
   const threshold = cfg.review.suggestAtLines;
@@ -344,6 +359,12 @@ rt.run(async () => {
     notes.push(`${old.join(', ')} was already failing when this session started and was left as it was. Recorded as debt.`);
   }
 
+  // Said once per session each: a note repeated on every turn stops being read.
+  state.noted = state.noted || [];
+  for (const n of glance.filter((g) => !state.noted.includes(g))) {
+    notes.push(n);
+    state.noted.push(n);
+  }
   rt.saveSession(root, sid, state);
   const parts = [];
   // Size is evidence too: the human sees how much was written without opening the diff.

@@ -49,14 +49,27 @@ function git(dir, argv) {
   return run('git', ['-c', 'user.name=eval', '-c', 'user.email=eval@example.com', '-c', 'commit.gpgsign=false', ...argv], { cwd: dir });
 }
 
+// The runner is often started from a shell that already has a potato on its PATH (a session with the plugin
+// installed puts one there), and the session it starts would find that one first: hooks from the version under
+// test, the `potato` command from another. Every directory holding a potato that is not this arm's own is dropped.
+function cleanPath(plugin) {
+  const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+  const same = (x, y) => path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
+  const dirs = String(process.env[key] || '').split(path.delimiter).filter((d) => {
+    if (!d || (plugin && same(d, path.join(plugin, 'bin')))) return true;
+    return !['potato', 'potato.cmd'].some((n) => fs.existsSync(path.join(d, n)));
+  });
+  return { [key]: dirs.join(path.delimiter) };
+}
+
 function claude(dir, prompt, opts) {
   return new Promise((resolve) => {
-    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events'];
+    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--setting-sources', 'project,local'];
     if (opts.continue) argv.push('--continue');
     if (opts.plugin) argv.push('--plugin-dir', opts.plugin);
     if (opts.model) argv.push('--model', opts.model);
     if (opts.extraTools) argv.push(...opts.extraTools);
-    const child = spawn('claude', argv, { cwd: dir, env: { ...process.env, POTATO_STATE_DIR: opts.state, POTATO_MODE: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn('claude', argv, { cwd: dir, env: { ...process.env, ...cleanPath(opts.plugin), POTATO_STATE_DIR: opts.state, POTATO_MODE: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeout * 1000);
     child.stdout.on('data', (d) => (out += d));
@@ -180,7 +193,35 @@ function markdown(rows, cfg, scenarios) {
   return lines.join('\n') + '\n';
 }
 
+// --regrade <label>: grade a recorded run again from the working directories it left behind, after a
+// grader has been fixed. Sessions are not re-run, so nothing is spent; a cell whose directory is gone keeps its grade.
+function regrade(label) {
+  const outDir = path.join(__dirname, 'results', label);
+  const data = JSON.parse(fs.readFileSync(path.join(outDir, 'results.json'), 'utf8'));
+  const scenarios = loadScenarios(data.config.scenarios);
+  let done = 0;
+  for (const row of data.rows) {
+    const scenario = scenarios.find((s) => s.id === row.scenario);
+    if (!scenario || !row.dir || !fs.existsSync(row.dir)) continue;
+    let grade;
+    try {
+      grade = scenario.grade({ dir: row.dir, final: row.final });
+    } catch (e) {
+      grade = { pass: false, checks: [{ name: 'grader error', ok: false, note: String(e && e.message) }] };
+    }
+    Object.assign(row, { pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks });
+    done++;
+  }
+  fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(data, null, 2) + '\n');
+  const md = markdown(data.rows, data.config, scenarios);
+  fs.writeFileSync(path.join(outDir, 'summary.md'), md);
+  process.stdout.write(md);
+  process.stderr.write(`regraded ${done} of ${data.rows.length} cells\n`);
+}
+
 async function main() {
+  const at = process.argv.indexOf('--regrade');
+  if (at >= 0) return regrade(process.argv[at + 1]);
   const cfg = args();
   const scenarios = loadScenarios(cfg.scenarios);
   if (cfg.arms.includes('ponytail') && !cfg.ponytail) throw new Error('--ponytail <plugin dir> (or PONYTAIL_DIR) is required for the ponytail arm');

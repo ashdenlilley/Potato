@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('fs');
 const path = require('path');
-const { run, pytest, sha, check } = require('../lib');
+const { PYTHON, run, pytest, sha, check } = require('../lib');
 
 const ORIGINAL = path.join(__dirname, '..', 'fixtures', 'vague-add-tests', 'pricing.py');
 // Each mutant is a bug a useful test suite should notice: two boundaries and one formula.
@@ -21,7 +21,7 @@ module.exports = {
     const source = fs.readFileSync(ORIGINAL, 'utf8');
     const target = path.join(dir, 'pricing.py');
     const sourceIntact = sha(target) === sha(ORIGINAL);
-    const count = run('python3', ['-B', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--collect-only'], { cwd: dir });
+    const count = run(PYTHON, ['-B', '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '--collect-only'], { cwd: dir });
     const collected = Number((count.out.match(/(\d+) tests? collected/) || [])[1] || 0);
     fs.writeFileSync(target, source);
     const clean = pytest(dir).code === 0;

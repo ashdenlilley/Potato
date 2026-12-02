@@ -1,5 +1,8 @@
 {
   "description": "potato: checks on every edit, a gate on Stop, guards on weakened checks, a ratchet on corrections.",
+  "modules": [
+    "./band.tsx"
+  ],
   "hooks": {
     "SessionStart": [
       {
@@ -47,7 +50,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -76,7 +79,7 @@
         ]
       },
       {
-        "matcher": "Bash",
+        "matcher": "Bash|PowerShell",
         "hooks": [
           {
             "type": "command",
@@ -100,6 +103,20 @@
             ],
             "timeout": 1200,
             "statusMessage": "potato: running the gate..."
+          }
+        ]
+      }
+    ],
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PLUGIN_ROOT}/hooks/potato-compact.js"
+            ],
+            "timeout": 10
           }
         ]
       }

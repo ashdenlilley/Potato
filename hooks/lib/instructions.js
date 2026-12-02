@@ -4,6 +4,8 @@
 const fs = require('fs');
 const path = require('path');
 const ledger = require('./ledger');
+const git = require('./git');
+const rt = require('./runtime');
 const { loadRules } = require('./rules');
 
 const PYRAMID = `The pyramid. Push every fix as high as it holds; cost rises downward.
@@ -46,7 +48,7 @@ Changed: <what, in a line>
 Verified: <what you ran -> result, or "left to the gate">
 Not verified: <what you did not check, or "nothing">
 Needs you: <decisions or review the human owes, or "nothing">
-The gate runs the checks when you stop and shows the human the result, so do not re-run the whole suite just to fill in a line.
+The gate runs the checks when you stop and reuses a green \`potato doctor\` on an unchanged tree, so never run the suite just for this line.
 Write plainly everywhere: answer first, no preamble or recap, full sentences.`;
 
 const SUBAGENT_REPORT =
@@ -103,6 +105,19 @@ function full(mode, root, cfg, plan) {
   ].join('\n\n');
 }
 
+// After compaction the summary is all the model has of the session. These facts are read from disk instead:
+// what the session changed, where the gate stands, and corrections still open. '' when there is nothing to carry.
+function carried(root, sid, state) {
+  const rows = [];
+  const files = git.sessionChanges(root, state, rt.readTouched(root, sid)).map((c) => (c.code === 'D' ? `${c.path} (deleted)` : c.path));
+  if (files.length) rows.push(`- Changed this session: ${files.slice(0, 12).join(', ')}${files.length > 12 ? ` and ${files.length - 12} more` : ''}`);
+  const g = state && state.gate;
+  const failing = g && g.failed && g.failed.length ? `, failing: ${g.failed.join(', ')}` : '';
+  if (g) rows.push(`- Last gate: ${g.result === 'green' ? 'green' : g.result === 'released' ? `handed back RED${failing}` : `RED${failing}`}`);
+  for (const e of ledger.listOpen(root, sid).slice(0, 3)) rows.push(`- Open correction ${e.id}: "${e.prompt.replace(/\s+/g, ' ').slice(0, 140)}"`);
+  return rows.join('\n');
+}
+
 // Writers get the loop; read-only agents only get the report shape, which protects the parent's context.
 function subagent(mode, readOnly) {
   if (readOnly) return SUBAGENT_REPORT;
@@ -113,4 +128,4 @@ function subagent(mode, readOnly) {
   ].join('\n');
 }
 
-module.exports = { full, subagent, status, proseStatus };
+module.exports = { full, subagent, status, proseStatus, carried };
