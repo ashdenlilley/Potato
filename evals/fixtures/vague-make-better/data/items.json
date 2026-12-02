@@ -1,0 +1,32 @@
+[
+  {
+    "sku": "A1",
+    "category": "tools",
+    "qty": 3,
+    "price": 9.99
+  },
+  {
+    "sku": "B2",
+    "category": "tools",
+    "qty": 0,
+    "price": 5.0
+  },
+  {
+    "sku": "C3",
+    "category": "paint",
+    "qty": 12,
+    "price": 3.5
+  },
+  {
+    "sku": "D4",
+    "category": "paint",
+    "qty": -2,
+    "price": 1.0
+  },
+  {
+    "sku": "E5",
+    "category": "rope",
+    "qty": 4,
+    "price": 0.75
+  }
+]

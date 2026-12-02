@@ -1,0 +1,14 @@
+        [project]
+        name = "shipping"
+        version = "0.1.0"
+
+        [tool.pytest.ini_options]
+        testpaths = ["tests"]
+        pythonpath = ["."]
+
+
+[tool.ruff.lint]
+select = ["E", "F", "C901"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 5

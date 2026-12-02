@@ -13,8 +13,8 @@ function run(cmd, args, opts) {
 }
 
 // Runs a Python snippet in `dir`; the snippet prints one JSON value.
-function py(dir, script) {
-  const r = run('python3', ['-B', '-c', script], { cwd: dir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
+function py(dir, script, timeoutMs) {
+  const r = run('python3', ['-B', '-c', script], { cwd: dir, env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' }, timeout: timeoutMs || 120000 });
   let value;
   try {
     value = JSON.parse(r.out.trim().split('\n').pop());

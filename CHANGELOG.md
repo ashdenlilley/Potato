@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (current build, not yet released)
 
 - The injected ladder is stronger: an ordered path to the smallest complete change, with the clause that complete still means validated input, handled errors and a focused test.
 - The gate's message reports lines added to source and tests. `potato size` prints the same.

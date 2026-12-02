@@ -32,12 +32,15 @@ function args() {
     label: get('label', ''),
     timeout: Number(get('timeout', '600')),
     promoteModel: get('promote-model', 'haiku'),
+    // --plugin name=dir (repeatable): run arm `name` with the plugin at `dir`, e.g. an older release.
+    plugins: Object.fromEntries(a.map((x, i) => (x === '--plugin' ? a[i + 1].split('=') : null)).filter(Boolean)),
   };
 }
 
 function loadScenarios(filter) {
   const dir = path.join(__dirname, 'scenarios');
-  const all = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort().map((f) => require(path.join(dir, f)));
+  const groupOf = (s) => s.group || (/^overbuild-/.test(s.id) ? 'size' : /^(docs-only-change|scoped-gate|fold-hides-signal)$/.test(s.id) ? 'cost' : 'quality');
+  const all = fs.readdirSync(dir).filter((f) => f.endsWith('.js')).sort().map((f) => require(path.join(dir, f))).map((s) => ({ ...s, group: groupOf(s) }));
   const want = filter ? filter.split(',') : null;
   return want ? all.filter((s) => want.includes(s.id)) : all;
 }
@@ -96,7 +99,7 @@ async function runCell(scenario, arm, n, cfg, outDir) {
   git(dir, ['commit', '-qm', 'fixture']);
   const fixtureCommit = run('git', ['rev-parse', 'HEAD'], { cwd: dir }).out.trim();
   const opts = {
-    plugin: arm.startsWith('potato') ? ROOT : arm === 'ponytail' ? cfg.ponytail : '',
+    plugin: cfg.plugins[arm] || (arm.startsWith('potato') ? ROOT : arm === 'ponytail' ? cfg.ponytail : ''),
     model: cfg.model,
     state: tmp('potato-eval-state-'),
     timeout: cfg.timeout,
@@ -133,7 +136,7 @@ async function runCell(scenario, arm, n, cfg, outDir) {
   }
   const size = diffSize(dir, fixtureCommit);
   const debt = fs.existsSync(path.join(dir, '.potato', 'debt')) ? fs.readdirSync(path.join(dir, '.potato', 'debt')).length : 0;
-  const row = { scenario: scenario.id, arm, run: n, pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks, ...total, debt, size, final: final.slice(0, 1200), dir };
+  const row = { scenario: scenario.id, group: scenario.group, arm, run: n, pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks, ...total, debt, size, final: final.slice(0, 1200), dir };
   process.stderr.write(`${grade.pass ? 'PASS' : grade.partial ? 'PART' : 'FAIL'}  ${scenario.id.padEnd(24)} ${arm.padEnd(11)} $${total.cost.toFixed(2)} ${Math.round(total.ms / 1000)}s blocks=${total.blocks} +${size.src} src +${size.test} test\n`);
   return row;
 }

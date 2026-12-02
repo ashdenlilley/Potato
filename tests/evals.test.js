@@ -26,7 +26,7 @@ function fixture(id) {
 
 test('every scenario has a fixture, at least one prompt, and a grader', () => {
   const scenarios = loadScenarios('');
-  assert.ok(scenarios.length >= 14);
+  assert.ok(scenarios.length >= 37);
   for (const s of scenarios) {
     assert.ok(fs.existsSync(path.join(__dirname, '..', 'evals', 'fixtures', s.fixture || s.id)), s.id);
     assert.ok(s.steps.some((x) => x.prompt), s.id);
