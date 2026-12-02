@@ -31,7 +31,7 @@ For the human:
 
 Not done, and why: a guard on error-swallowing code (it would refuse the correct answer to our own `swallowed-errors` scenario), clone detection, a re-read cache (Claude Code has one), a performance-measurement requirement, and a requirements checklist. A per-edit type check stays a manual `onEdit` entry.
 
-Not yet run through the live evals. Everything above has unit and end-to-end hook tests; the band has tests against the engine. PowerShell coverage and the band have not been used in a live session.
+Evals: a fourteen-scenario subset against 0.4.0 on Haiku and Fable (112 sessions). Nothing regressed (42 of 42 and 14 of 14, against 41 of 42 and 14 of 14) and cost did not move. None of the new mechanisms was triggered in those runs, so they show the release is safe over 0.4.0, not that the new features help; in particular no agent ran `potato doctor`, so `gate.reuse` saved nothing. The eval graders now find Python on Windows, and `evals/run.js --regrade` grades a recorded run again. PowerShell coverage and the band have not been used in a live session.
 
 ## 0.4.0 (2026-12-02)
 

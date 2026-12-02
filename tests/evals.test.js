@@ -7,9 +7,11 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadScenarios } = require('../evals/run');
+const { PYTHON } = require('../evals/lib');
 
 const has = (bin) => spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0;
-const ready = has('python3') && spawnSync('python3', ['-m', 'pytest', '--version']).status === 0 && has('ruff');
+// The interpreter the graders themselves use: on Windows `python3` is a placeholder that is not Python.
+const ready = has(PYTHON) && spawnSync(PYTHON, ['-m', 'pytest', '--version']).status === 0 && has('ruff');
 
 const fixtureOf = (id) => (loadScenarios('').find((s) => s.id === id) || {}).fixture || id;
 

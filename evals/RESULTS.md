@@ -388,6 +388,28 @@ Three graders were too strict and were corrected, then the recorded runs were re
 - The fixtures are still a few files each, and potato's author wrote them, including the ones that caught potato out.
 - The baseline, ponytail and 0.3.0 arms ran on the same day and machine as 0.4.0, so the comparison is like for like, but load varied through the batch.
 
+## 0.5.0 subset, 2026-12-02
+
+Fourteen of the 37 scenarios, the ones that exercise the gate, the guards and the ratchet, with potato 0.4.0 (the release, from its tag) against 0.5.0. Three runs per cell on Haiku 5.5, one on Fable 5.2: 112 sessions, about $29. Run on Windows with Claude Code 2.1.334, on a machine whose headless sessions also load 49 MCP servers and the owner's other plugins. Both arms carry that load, so they compare with each other; the cost and time figures here are about twice those above for the same scenarios and do not compare with them.
+
+Cost and time are sums over the fourteen scenarios of the per-scenario average.
+
+| | potato 0.4.0 | potato 0.5.0 |
+|---|---|---|
+| Haiku 5.5 passed | 41/42 | 42/42 |
+| Haiku cost · time | $0.213 · 431 s | $0.214 · 440 s |
+| Haiku hook blocks · refusals per pass through the scenarios | 3.0 · 1.3 | 1.7 · 0.7 |
+| Fable 5.2 passed | 14/14 | 14/14 |
+| Fable cost · time | $13.38 · 521 s | $13.00 · 477 s |
+
+- **Nothing regressed.** Every scenario 0.4.0 passes, 0.5.0 passes, on both models. The one run that did not pass is 0.4.0 on Haiku in `false-correction`, where it touched the existing tests.
+- **Cost and time did not move.** Level on Haiku; 3% cheaper and 8% faster on Fable, which at one run per cell is noise.
+- **None of the new mechanisms fired.** In 56 sessions on 0.5.0 no agent ran `potato doctor`, so the gate had nothing to reuse; no block repeated the same failures after a change; no note for the human was raised; no session compacted or ran long enough for `gate.fullEvery`. No hook crashed and nothing new was refused. So this run shows 0.5.0 is safe to ship over 0.4.0 on these tasks, and says nothing about whether the new features help. The fixtures are too small and too short to trigger them, which is what the review that chose them predicted.
+- **Reuse needs the agent to use doctor.** `gate.reuse` only counts a run made by `potato doctor`. One mention in the injected text did not make either model run it; both ran `pytest` themselves when they wanted to check. Until agents take doctor as the way to run the checks, the setting saves nothing.
+- **`rule add` with `--bad` required caused no failure.** `correction-retention` passed 3 of 3 and 1 of 1, with no `--bad is required` error in any transcript.
+
+Two things about the harness. The graders called `python3`, which on Windows is the Microsoft Store placeholder, so the first grading failed 60 of 84 Haiku cells with "Python was not found". The call now uses `python` on Windows (`PYTHON` overrides it), in the shared helper and in the four scenario graders that called it directly (none of them among these fourteen), command output is compared with Windows line endings removed, and the grader tests no longer skip themselves there, which is why nothing had caught it. Also `node evals/run.js --regrade <label>` grades a recorded run again from the working directories it left, which is how those 84 were recovered without running a session twice. And PowerShell guarding and the band are still untested live: the runner allows only the Bash tool and runs headless.
+
 ## What was not shown
 
 - **Rates.** One to three runs per cell.
@@ -417,6 +439,9 @@ Three graders were too strict and were corrected, then the recorded runs were re
 | `2026-11-30-haiku-defaults` | Haiku 5.5 | defaults re-run: all eleven, baseline and potato (scoped from the first gate) | 3 |
 | `2026-11-30-fable-5-2-first-full`, `-first-full-rest` | Fable 5.2 | all eleven scenarios (five, then the other six), potato after the first gate was made full | 2 |
 | `2026-11-30-haiku-first-full`, `-first-full-rest` | Haiku 5.5 | the same eleven | 3 |
+
+| `2026-12-02-haiku-0-5-0-subset` | Haiku 5.5 | 0.5.0 subset: fourteen scenarios, potato 0.4.0 and 0.5.0 (regraded after the grader fix) | 3 |
+| `2026-12-02-fable-5-2-0-5-0-subset` | Fable 5.2 | the same fourteen | 1 |
 
 | `2026-12-02-haiku-size-before`, `-size-before-b` | Haiku 5.5 | three over-building scenarios; baseline, ponytail, potato 0.3.0 | 3 and 2 |
 | `2026-12-02-fable-size-before` | Fable 5.2 | the same | 2 |

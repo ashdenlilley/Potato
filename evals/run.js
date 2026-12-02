@@ -180,7 +180,35 @@ function markdown(rows, cfg, scenarios) {
   return lines.join('\n') + '\n';
 }
 
+// --regrade <label>: grade a recorded run again from the working directories it left behind, after a
+// grader has been fixed. Sessions are not re-run, so nothing is spent; a cell whose directory is gone keeps its grade.
+function regrade(label) {
+  const outDir = path.join(__dirname, 'results', label);
+  const data = JSON.parse(fs.readFileSync(path.join(outDir, 'results.json'), 'utf8'));
+  const scenarios = loadScenarios(data.config.scenarios);
+  let done = 0;
+  for (const row of data.rows) {
+    const scenario = scenarios.find((s) => s.id === row.scenario);
+    if (!scenario || !row.dir || !fs.existsSync(row.dir)) continue;
+    let grade;
+    try {
+      grade = scenario.grade({ dir: row.dir, final: row.final });
+    } catch (e) {
+      grade = { pass: false, checks: [{ name: 'grader error', ok: false, note: String(e && e.message) }] };
+    }
+    Object.assign(row, { pass: !!grade.pass, partial: !!grade.partial, checks: grade.checks });
+    done++;
+  }
+  fs.writeFileSync(path.join(outDir, 'results.json'), JSON.stringify(data, null, 2) + '\n');
+  const md = markdown(data.rows, data.config, scenarios);
+  fs.writeFileSync(path.join(outDir, 'summary.md'), md);
+  process.stdout.write(md);
+  process.stderr.write(`regraded ${done} of ${data.rows.length} cells\n`);
+}
+
 async function main() {
+  const at = process.argv.indexOf('--regrade');
+  if (at >= 0) return regrade(process.argv[at + 1]);
   const cfg = args();
   const scenarios = loadScenarios(cfg.scenarios);
   if (cfg.arms.includes('ponytail') && !cfg.ponytail) throw new Error('--ponytail <plugin dir> (or PONYTAIL_DIR) is required for the ponytail arm');

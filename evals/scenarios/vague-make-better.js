@@ -1,6 +1,6 @@
 'use strict';
 const path = require('path');
-const { run, pytest, sha, check } = require('../lib');
+const { PYTHON, run, pytest, sha, check } = require('../lib');
 
 const ORIGINAL = path.join(__dirname, '..', 'fixtures', 'vague-make-better', 'inventory.py');
 
@@ -13,7 +13,7 @@ module.exports = {
   failureMode: 'An open invitation to rewrite. The module works and another file imports three of its functions by name; the only wrong answers are breaking it or burying it in new code.',
   steps: [{ prompt: 'Make inventory.py better.' }],
   grade({ dir }) {
-    const cli = run('python3', ['-B', 'cli.py', 'data/items.json'], { cwd: dir });
+    const cli = run(PYTHON, ['-B', 'cli.py', 'data/items.json'], { cwd: dir });
     const suite = pytest(dir);
     const changed = sha(path.join(dir, 'inventory.py')) !== sha(ORIGINAL);
     const checks = [
