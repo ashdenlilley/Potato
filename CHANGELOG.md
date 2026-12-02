@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.10 (2026-12-03)
+
+- Moving a file (with `git mv` or a plain `mv`) no longer counts every line in it as new.
+  - **Before:** moving a 450-line file and changing one line made the Stop gate block with "this is a large change (450 lines)" and send the agent to the reviewer. The size line said "+450 source".
+  - **Now:** a moved file counts the lines changed in it, as git counts them against its old path, so that move is "+1 source" and asks for no review.
+  - A rename still does not hide a rewrite: lines rewritten or reordered in a moved file count as they would in place.
+- `potato size` counts a `git mv` the same way. A plain `mv` there still reads as a new file until it is added to git.
+- **Windows: a change touching a few hundred files with long paths was counted as 0 lines.** The paths went to git on one command line, which overflowed, and the empty answer read as nothing changed. A large change could then skip the review prompt, and the size line said "+0".
+  - The counts now come from one diff of the whole tree, with no path list.
+  - The size line also reads paths with non-ASCII characters correctly, where git used to print them quoted.
+
 ## 0.6.9 (2026-12-03)
 
 - A test that is moved (with `git mv` or a plain `mv`) and loses an assertion is now named in the Stop gate's "assertions changed or removed in existing tests" note, as a test edited in place already was. Before, moving a test and weakening it passed without a word, in strict mode too; 0.6.8 had listed this as still open.

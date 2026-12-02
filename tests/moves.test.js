@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { project, write, hook, start, sh, PASS } = require('./helpers');
+const { project, write, hook, cli, start, sh, PASS } = require('./helpers');
 
 const RULES = JSON.stringify({ rules: [{ id: 'no-var', pattern: '\\bvar\\s', message: 'Use const or let.' }] });
 const OLD = 'var legacy = 1; // eslint-disable-line no-var\nmodule.exports = legacy;\n';
@@ -173,4 +173,89 @@ test('moves: with potato in a subdirectory, a file moved in from outside it is n
   const reason = stop(p).json.reason;
   assert.match(reason, /src\/old\.js:1 {2}\[no-var\]/);
   assert.doesNotMatch(reason, /lib\/b\.js/);
+});
+
+test('size: a moved file counts the lines changed in it, so moving a large file does not ask for a review', () => {
+  const BIG = Array.from({ length: 450 }, (_, i) => `exports.f${i} = () => ${i};`).join('\n') + '\n';
+  const ONE = BIG.replace('exports.f7 = () => 7;', 'exports.f7 = () => 8;');
+  const cfg = (extra) => JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }], ...(extra || {}) });
+  const commit = (dir, msg, ...extra) => sh(dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', msg, ...extra]);
+  const ONE_LINE = /^potato ✓ unit .*· \+1 source, \+0 test lines in 1 file/;
+  // Moves src/big.js to lib/big.js, writes `after` there, and returns what the gate says.
+  const moved = (how, after, opts) => {
+    const o = opts || {};
+    const p = project({ 'src/big.js': BIG, '.potato/config.json': cfg(o.config) });
+    if (o.autocrlf) {
+      sh(p.dir, 'git', ['config', 'core.autocrlf', o.autocrlf]);
+      sh(p.dir, 'git', ['add', '--renormalize', '.']);
+      commit(p.dir, 'line endings', '--allow-empty');
+    }
+    start(p);
+    fs.mkdirSync(path.join(p.dir, 'lib'));
+    if (how === 'plain') fs.renameSync(path.join(p.dir, 'src/big.js'), path.join(p.dir, 'lib/big.js'));
+    else sh(p.dir, 'git', ['mv', 'src/big.js', 'lib/big.js']);
+    write(p.dir, { 'lib/big.js': after });
+    if (how === 'committed') {
+      sh(p.dir, 'git', ['add', '-A']);
+      commit(p.dir, 'move');
+    }
+    const r = stop(p).json;
+    return { p, said: (r && (r.systemMessage || r.reason)) || '' };
+  };
+
+  for (const how of ['git', 'plain', 'committed']) assert.match(moved(how, ONE).said, ONE_LINE, how);
+  assert.match(moved('plain', ONE.split('\n').join('\r\n'), { autocrlf: 'true' }).said, ONE_LINE, 'written with CRLF over LF');
+
+  // A rename does not hide a rewrite: every line reordered is counted, as in place.
+  const reversed = BIG.trimEnd().split('\n').reverse().join('\n') + '\n';
+  assert.match(moved('git', reversed).said, /this is a large change \(\d{3} lines\)/, 'reordered after a move');
+  // Lines rewritten count both ways, as git counts them: 30 changed lines are 60.
+  let thirty = BIG;
+  for (let i = 100; i < 130; i++) thirty = thirty.replace(`exports.f${i} = () => ${i};`, `exports.f${i} = () => ${i} + 1;`);
+  assert.match(moved('git', thirty, { config: { review: { suggestAtLines: 50 } } }).said, /this is a large change \(60 lines\)/);
+
+  // A new file of the same size still asks.
+  const fresh = project({ 'src/a.js': 'module.exports = 1;\n', '.potato/config.json': cfg() });
+  start(fresh);
+  write(fresh.dir, { 'lib/big.js': BIG });
+  assert.match(stop(fresh).json.reason, /this is a large change \(\d{3} lines\)/);
+
+  // potato size counts a git mv the same way.
+  const { p } = moved('git', ONE);
+  assert.match(cli(p, ['size']).out, /\+1 source lines, \+0 test lines, in 1 file/);
+
+  // With potato in a subdirectory, a move within it counts the same.
+  const top = project({ 'pkg/src/big.js': BIG, 'pkg/.potato/config.json': cfg() });
+  const sub = { ...top, dir: path.join(top.dir, 'pkg') };
+  start(sub);
+  fs.mkdirSync(path.join(sub.dir, 'lib'));
+  sh(sub.dir, 'git', ['mv', 'src/big.js', 'lib/big.js']);
+  write(sub.dir, { 'lib/big.js': ONE });
+  assert.match(stop(sub).json.systemMessage, ONE_LINE, 'subdirectory');
+});
+
+test('size: hundreds of long paths are counted, not lost to the length of a command line', () => {
+  const git = require('../hooks/lib/git');
+  // 200 paths of about 200 characters: 40,000 characters, more than a Windows command line holds.
+  const dir = `d${'x'.repeat(190)}`;
+  const files = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`src/${dir}/f${String(i).padStart(3, '0')}.js`, `exports.a = ${i};\nexports.b = 1;\nexports.c = 2;\n`]));
+  const p = project(files);
+  const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  const kind = () => 'src';
+
+  // A directory moved: every file pairs with its old path and none counts as new.
+  sh(p.dir, 'git', ['mv', 'src', 'lib']);
+  const moves = Object.fromEntries(Object.keys(files).map((f) => [f.replace(/^src/, 'lib'), f]));
+  const moved = git.moveStats(p.dir, base, moves);
+  assert.equal(moved.size, 200);
+  assert.equal(git.changedLineCount(p.dir, base, Object.keys(moves), moved), 0);
+  assert.deepEqual(git.addedByKind(p.dir, base, Object.keys(moves), kind, moved), { src: 0, test: 0, files: 200 });
+
+  // As many new files, staged: every line counts, so a large change still asks for a review.
+  sh(p.dir, 'git', ['mv', 'lib', 'src']);
+  const fresh = Object.fromEntries(Object.keys(files).map((f) => [f.replace(/\.js$/, '.new.js'), files[f]]));
+  write(p.dir, fresh);
+  sh(p.dir, 'git', ['add', '-A']);
+  assert.equal(git.changedLineCount(p.dir, base, Object.keys(fresh)), 600);
+  assert.deepEqual(git.addedByKind(p.dir, base, Object.keys(fresh), kind), { src: 600, test: 0, files: 200 });
 });

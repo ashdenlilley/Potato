@@ -196,18 +196,52 @@ function sessionChanges(root, state, touched, env) {
   return changed.filter((c) => !preexisting.has(c.path) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
 }
 
-function changedLineCount(root, base, paths) {
-  const list = (paths || []).slice(0, 400);
-  if (!list.length) return 0;
-  let n = 0;
-  const b = validBase(root, base);
-  if (b) {
-    for (const row of git(root, ['diff', '--numstat', b, '--', ...list]).out.split('\n')) {
-      const m = row.match(/^(\d+)\t(\d+)\t/);
-      if (m) n += Number(m[1]) + Number(m[2]);
+// Lines added and deleted by each moved file, as git counts them against the path it came from:
+// Map new path -> { added, deleted }. `moves` maps a new path to its old one; env is a withMoveIndex
+// environment, under which a plain mv pairs too. A move git does not pair gets no entry, and is then
+// counted as any other path. One git call, and none when nothing moved.
+function moveStats(root, base, moves, env) {
+  const out = new Map();
+  const b = Object.keys(moves || {}).length ? validBase(root, base) : null;
+  if (!b) return out;
+  // The whole-tree diff changedSince also makes, so git pairs exactly as it did there.
+  for (const r of numstat(root, b, true, env)) if (r.from && moves[r.path] === r.from) out.set(r.path, { added: r.added, deleted: r.deleted });
+  return out;
+}
+
+// Every row of `git diff --numstat` against commit `b`, for the whole tree under root: [{ added, deleted,
+// path, from }]. No path list on the command line: on Windows one overflows at a few hundred paths, and
+// git's empty output then reads as nothing changed. renames: pair moves (-M), with their old path as
+// `from`; otherwise each side is its own row. Binary files count "-", taken as 0 lines.
+function numstat(root, b, renames, env) {
+  const parts = git(root, ['diff', '--numstat', '-z', renames ? '-M' : '--no-renames', '--relative', b], env).out.split('\0');
+  const rows = [];
+  // A rename is "added\tdeleted\t" then the old and the new path, each ended by \0; any other row is
+  // "added\tdeleted\tpath" in one field.
+  for (let i = 0; i < parts.length; i++) {
+    const m = parts[i].match(/^(\d+|-)\t(\d+|-)\t(.*)$/);
+    if (!m) continue;
+    const row = { added: Number(m[1]) || 0, deleted: Number(m[2]) || 0, path: m[3], from: null };
+    if (!m[3]) {
+      row.from = parts[i + 1];
+      row.path = parts[i + 2];
+      i += 2;
     }
+    rows.push(row);
   }
+  return rows;
+}
+
+// moved: moveStats for paths in `paths` that were moved; those count against their old path.
+function changedLineCount(root, base, paths, moved) {
+  const mv = moved || new Map();
+  let n = 0;
+  for (const p of (paths || []).slice(0, 400)) if (mv.has(p)) n += mv.get(p).added + mv.get(p).deleted;
+  const list = (paths || []).slice(0, 400).filter((p) => !mv.has(p));
+  if (!list.length) return n;
   const want = new Set(list);
+  const b = validBase(root, base);
+  if (b) for (const r of numstat(root, b, false)) if (want.has(r.path)) n += r.added + r.deleted;
   for (const s of status(root)) {
     if (s.code !== '?' || !want.has(s.path)) continue;
     try {
@@ -221,12 +255,10 @@ function changedLineCount(root, base, paths) {
 }
 
 // How much was written since `base`, for the human: lines added to source and to tests, and files touched.
-// `kind(path)` says which a path is ('src' | 'test' | null to leave it out).
-function addedByKind(root, base, paths, kind) {
+// `kind(path)` says which a path is ('src' | 'test' | null to leave it out). moved: as for changedLineCount.
+function addedByKind(root, base, paths, kind, moved) {
   const out = { src: 0, test: 0, files: 0 };
-  const list = (paths || []).slice(0, 400);
-  if (!list.length) return out;
-  const want = new Set(list);
+  const mv = moved || new Map();
   const counted = new Set();
   const add = (p, n) => {
     const k = kind(p);
@@ -234,13 +266,13 @@ function addedByKind(root, base, paths, kind) {
     out[k] += n;
     counted.add(p);
   };
+  for (const p of (paths || []).slice(0, 400)) if (mv.has(p)) add(p, mv.get(p).added);
+  const list = (paths || []).slice(0, 400).filter((p) => !mv.has(p));
+  out.files = counted.size;
+  if (!list.length) return out;
+  const want = new Set(list);
   const b = validBase(root, base);
-  if (b) {
-    for (const row of git(root, ['diff', '--numstat', '--no-renames', '--relative', b, '--', ...list]).out.split('\n')) {
-      const m = row.match(/^(\d+)\t\d+\t(.+)$/);
-      if (m) add(m[2], Number(m[1]));
-    }
-  }
+  if (b) for (const r of numstat(root, b, false)) if (want.has(r.path)) add(r.path, r.added);
   for (const s of status(root)) {
     if (s.code !== '?' || !want.has(s.path)) continue;
     try {
@@ -292,4 +324,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, moveStats, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };

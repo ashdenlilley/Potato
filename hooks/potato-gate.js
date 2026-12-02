@@ -103,6 +103,7 @@ async function gate(input, root, sid, cfg, looping) {
   const ran = [];
   const old = [];
   let mine = [];
+  let moved = new Map(); // moved files' own line counts, so a move is not counted as all new lines
   let glance = [];
   let sums = null;
   let ranFull = false;
@@ -113,6 +114,7 @@ async function gate(input, root, sid, cfg, looping) {
     const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
       mine = git.sessionChanges(root, state, touched, env);
       const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
+      moved = git.moveStats(root, base, renames, env);
       return rules.scanFiles(
         root,
         mine.filter((c) => c.code !== 'D').map((c) => c.path),
@@ -331,7 +333,7 @@ async function gate(input, root, sid, cfg, looping) {
 
   const threshold = cfg.review.suggestAtLines;
   if (dirty && threshold > 0 && !looping && !state.reviewAsked) {
-    const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path));
+    const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path), moved);
     if (lines >= threshold) {
       state.reviewAsked = true;
       rt.saveSession(root, sid, state);
@@ -385,7 +387,7 @@ async function gate(input, root, sid, cfg, looping) {
   let wrote = '';
   if (mine.length) {
     const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
-    const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind);
+    const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind, moved);
     if (size.files) wrote = ` · +${size.src} source, +${size.test} test lines in ${size.files} file${size.files === 1 ? '' : 's'}`;
   }
   if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})${wrote}`);

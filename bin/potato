@@ -359,7 +359,9 @@ function cmdSize(root, flags) {
   const ref = git.validBase(root, base);
   const changed = git.changedSince(root, base).filter((c) => c.code !== 'D');
   const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
-  const size = git.addedByKind(root, base, changed.map((c) => c.path), kind);
+  // A git mv counts against its old path. A plain mv is not paired here: it reads as a new file.
+  const moved = git.moveStats(root, base, Object.fromEntries(changed.filter((c) => c.from).map((c) => [c.path, c.from])));
+  const size = git.addedByKind(root, base, changed.map((c) => c.path), kind, moved);
   const fresh = changed.filter((c) => c.code === 'A' && kind(c.path)).map((c) => c.path);
   const added = [];
   for (const c of changed) {
