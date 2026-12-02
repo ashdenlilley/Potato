@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.9 (2026-12-03)
+
+- A test that is moved (with `git mv` or a plain `mv`) and loses an assertion is now named in the Stop gate's "assertions changed or removed in existing tests" note, as a test edited in place already was. Before, moving a test and weakening it passed without a word, in strict mode too; 0.6.8 had listed this as still open.
+- An assertion counts as changed when the new file has no identical line, so a re-indented assertion counts, as it does in place. So does a first line changed only by an editor adding a byte-order mark. Line endings and trailing spaces do not count, and neither does moving lines around within the file. The old versions of all moved tests are read in one git call. A moved test too large to read (over 2 MB) is left out rather than reported as having lost every assertion.
+
 ## 0.6.8 (2026-12-03)
 
 A file moved with a plain `mv` (or `Move-Item`) is now a move to potato, as one moved with `git mv` already is, not a deleted file plus a new one.

@@ -36,13 +36,43 @@ function changedExpectations(root, base, files) {
   return [...out];
 }
 
+// Moved test files (git mv or plain mv) in which a line that asserts or states an expected value was
+// removed or rewritten: an old such line with no identical line in the new file, as an edit in place would
+// show it. Counted, so removing one of two identical lines counts; only trailing whitespace is ignored.
+// The two texts are compared directly, as a plainly moved file has no diff against base. The base texts
+// come from one git call, so moving a directory of tests costs one call, not one per file.
+function movedExpectations(root, base, moves) {
+  if (!base) return [];
+  // Unreadable now (binary, over the size limit): no claim either way, and nothing to fetch.
+  const readable = moves.slice(0, 200).map((m) => ({ rel: m.path, from: m.from, after: rules.readText(root, m.path) })).filter((m) => m.after);
+  const before = git.showAll(root, base, readable.map((m) => m.from));
+  const out = [];
+  for (const { rel, from, after } of readable) {
+    if (!before.has(from)) continue;
+    const left = new Map();
+    for (const line of after.split('\n').map((l) => l.trimEnd())) left.set(line, (left.get(line) || 0) + 1);
+    for (const line of before.get(from).split('\n').map((l) => l.trimEnd())) {
+      if (!EXPECTED.test(line)) continue;
+      const n = left.get(line) || 0;
+      if (!n) {
+        out.push(rel);
+        break;
+      }
+      left.set(line, n - 1);
+    }
+  }
+  return out;
+}
+
 // mine: the session's changes ([{ path, code }]); noted: rules.scanFiles(...).noted for DEBUG.
 function collect(root, base, mine, noted, cfg) {
   const notes = [];
   const isTest = (p) => rules.matchAny(p, cfg.guard.tests);
   const code = mine.filter((c) => rules.isCode(c.path));
 
-  const edited = changedExpectations(root, base, code.filter((c) => c.code === 'M' && isTest(c.path)).map((c) => c.path));
+  const edited = changedExpectations(root, base, code.filter((c) => c.code === 'M' && isTest(c.path)).map((c) => c.path)).concat(
+    movedExpectations(root, base, code.filter((c) => c.code === 'R' && isTest(c.path) && isTest(c.from)))
+  );
   if (edited.length) notes.push(`assertions changed or removed in existing tests: ${few(edited)}. Worth your eye.`);
 
   const hollow = code.filter((c) => c.code === 'A' && isTest(c.path)).map((c) => c.path).filter((p) => {

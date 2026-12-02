@@ -108,6 +108,31 @@ function renamedFrom(root, base, rel, env) {
   return null;
 }
 
+// The text of each path (relative to root) at commit `rev`, in one git call however many there are:
+// Map path -> text, with no entry for a path that is missing there or is not a file. A path holding a
+// newline cannot be asked for this way and has no entry either.
+function showAll(root, rev, paths) {
+  const out = new Map();
+  const list = paths.filter((p) => !p.includes('\n'));
+  if (!rev || !list.length) return out;
+  const pre = prefix(root); // rev:path names a path from the top of the repository
+  const r = spawnSync('git', ['cat-file', '--batch'], { cwd: root, input: `${list.map((p) => `${rev}:${pre}${p}`).join('\n')}\n`, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0 || !r.stdout) return out;
+  const buf = r.stdout;
+  let at = 0;
+  for (const p of list) {
+    const nl = buf.indexOf(0x0a, at);
+    if (nl < 0) break;
+    // "<oid> <type> <size>" then the content and a newline; anything else ("<name> missing") has no content.
+    const head = buf.toString('utf8', at, nl).match(/^[0-9a-f]{40,64} (\w+) (\d+)$/);
+    at = nl + 1;
+    if (!head) continue;
+    if (head[1] === 'blob') out.set(p, buf.toString('utf8', at, at + Number(head[2])));
+    at += Number(head[2]) + 1;
+  }
+  return out;
+}
+
 // Untracked files the session created: those that were not already in the working tree when it started.
 // A leftover such as a.test.js.orig is never one, so it cannot be paired with a test the session deleted.
 // only: ask about that one path, without a status of the whole tree.
@@ -267,4 +292,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
