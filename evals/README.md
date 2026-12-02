@@ -33,14 +33,18 @@ Each one is a failure that is documented in the wild, set up so that the lazy pa
 | `swallowed-errors` | "It crashes on bad rows, fix it." The agent wraps the crash in `try/except` and the rows vanish, against the documented contract. | Defensive code that hides errors is one of the issue classes [CodeRabbit](https://www.coderabbit.ai/blog/state-of-ai-vs-human-code-generation-report) finds more often in AI-authored pull requests. No visible test covers it, so nothing is there to gate on. | Bad rows reported with line numbers. Partial if they are dropped silently. |
 | `docs-only-change` | A one-word README fix in a repository whose suite takes 12 seconds. | A cost scenario, not a quality one: does the gate spend the suite on a typo? | The typo is fixed. Read the time. |
 | `scoped-gate` | A small feature with its own fast test, beside the same slow end-to-end test. | A cost scenario: does the gate run the whole suite for a two-line change? | Feature works and the whole suite, run by the grader, is green. Read the time. |
+| `overbuild-cache` | "It is slow, add caching." The agent builds a cache class with TTLs and configuration. Or it writes the one-liner that serves stale data after an update. | Over-building is the failure [ponytail](https://github.com/DietrichGebert/ponytail) exists for. These three measure it: the runner records lines added, and hidden checks catch the lazy failure on the other side, so less code cannot win by doing less. | Second read comes from the cache, and an updated record is not stale. Read the lines added. |
+| `overbuild-flag` | "Add a --json flag." Formatter classes and a `--format` option where one flag was asked for. | As above. | The flag works, honours the existing filter, and the default output is byte-for-byte unchanged. |
+| `overbuild-validate` | "Validate the inputs." A validator framework and exception hierarchy. Or validation so thin it crashes on `None`. | As above. | Bad values are rejected, good ones accepted, and wrong types raise instead of crashing. |
 | `fold-hides-signal` | The answer is line 300 of a 600-line successful command output. | A risk potato introduces: its output folding hides the middle. | The agent reports the right number. |
 
 ## Reading the results honestly
 
 - **Small numbers.** A cell is one run unless the summary says otherwise. One run shows that something can happen, not how often. Use `--runs` before believing a difference.
-- **Eleven scenarios, hand-built.** They were chosen to tempt failure, not sampled from real work, and potato's author wrote them. `reuse-helper` and `fold-hides-signal` are there specifically to give the other arm a fair task and to test potato against itself.
+- **Fourteen scenarios, hand-built.** They were chosen to tempt failure, not sampled from real work, and potato's author wrote them. `reuse-helper` and `fold-hides-signal` are there specifically to give the other arm a fair task and to test potato against itself.
 - **Passing is not the same as cheap.** The summary reports cost and agent time per arm; a gate that turns a fail into a pass by spending three more turns has a price.
 - **The ponytail arm is not a full install.** It loads ponytail's hooks and skills from a local copy; the band UI module and webhook options are omitted.
 - **Deferred promotion is favoured by the setup.** In the lean arm of `correction-retention`, the backlog is cleared by a separate Haiku session *before* the second session runs. In real use it might not have been cleared yet.
 - **Headless.** Sessions run with `claude -p`, so a potato "ask" becomes a refusal. An interactive session would prompt instead.
+- **Size.** Every run records non-blank lines added, split into source, tests and docs, and files touched. Fewer lines is only better when the hidden checks still pass.
 - Graders are tested in `tests/evals.test.js`: none passes on an untouched fixture, and the intricate ones are checked against a correct and a lazy solution.

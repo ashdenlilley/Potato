@@ -75,10 +75,12 @@ Both projects are mostly prose rulesets. Potato takes the ideas that serve trust
 
 From ponytail:
 
-- **The reuse ladder.** Before writing: does it need to exist, is it already in this codebase, the standard library, or an installed dependency? One line of instruction, plus the part that can be enforced: a new dependency (an edit to `package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml` or `go.mod` that adds a name, or an `npm install x` / `pip install x` / `cargo add x` / `go get x`) asks you first, is refused in strict mode, and is reported at the gate if it arrived another way. Version bumps and plain installs pass. `guard.dependencies: "allow"` turns it off.
+- **The ladder to the smallest complete change.** Before writing, the agent takes the first that fully works: skip what was not asked for, reuse what the codebase has, then the standard library, then an installed dependency, and only then the least new code, with no options or abstractions nobody asked for. It is followed by the clause that keeps it honest: complete still means validated input, handled errors and a focused test. Plus the part that can be enforced: a new dependency (an edit to `package.json`, `pyproject.toml`, `requirements*.txt`, `Cargo.toml` or `go.mod` that adds a name, or an `npm install x` / `pip install x` / `cargo add x` / `go get x`) asks you first, is refused in strict mode, and is reported at the gate if it arrived another way. Version bumps and plain installs pass. `guard.dependencies: "allow"` turns it off.
 - **The codebase map.** Session start includes up to 24 lines of where code lives (directories, file counts, dominant file types) so the agent extends what exists. `map.enabled: false` or `POTATO_MAP=0` turns it off.
 - **The debt ledger.** Ponytail marks shortcuts with a `shortcut:` comment. Here comments are not where knowledge lives, so a shortcut is a file in `.potato/debt/`: `potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"`. When the gate releases red after its attempts, that is recorded as debt automatically. `potato debt list`, `potato debt pay <id>`.
 - **The status line.** `/potato:statusline` sets it up: `potato gate · ✓ green 2m · 1 correction open · 71% in checks · 2 debt`. Terminal and desktop app only.
+- **Its over-engineering review and audit.** `/potato:trim` sends the current change to a read-only `trimmer` subagent that lists what could be cut (unrequested features, single-use abstractions, reimplemented helpers, speculative options, avoidable dependencies) and how many lines each saves; the agent applies the cuts and the gate confirms nothing broke. `/potato:audit` has the same pass for the whole repository. Both are opt-in, separate from the correctness reviewer, and may not propose cutting a check.
+- **Size as evidence.** The gate's line to you ends with what was written: `potato ✓ lint · ✓ test (4.1s) · +14 source, +19 test lines in 3 files`. `potato size` gives the agent the same numbers.
 - **Ending with what was not checked** became the enforced report below.
 
 From caveman:
@@ -115,11 +117,12 @@ Skills (in Claude Code):
 | `/potato:init` | Set a project up: `.potato/`, confirm the gate, green baseline, CI step. |
 | `/potato:promote` | Turn a mistake or correction into the highest layer that holds it. |
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers. |
-| `/potato:review` | Independent read of the diff by a reviewer subagent that did not write it. |
+| `/potato:review` | Independent read of the diff for correctness by a reviewer subagent that did not write it. |
+| `/potato:trim` | Independent read of the diff for code that need not exist, then cut it with the gate as the safety net. |
 | `/potato:summary` | Project summary; publishes to Notion if you opted in. |
 | `/potato:statusline` | Turn the status line badge on or off. |
 
-CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor`, `check`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`.
+CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor`, `check`, `size`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`.
 
 The CLI can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.
 
@@ -215,8 +218,8 @@ Layout, following ponytail:
 ```
 .claude-plugin/   plugin.json, marketplace.json
 hooks/            hooks.json, one script per event, lib/ shared by hooks and CLI
-skills/           potato, init, promote, audit, review, summary, statusline
-agents/           reviewer (read-only), promoter (clears the corrections backlog on a smaller model)
+skills/           potato, init, promote, audit, review, trim, summary, statusline
+agents/           reviewer and trimmer (both read-only), promoter (clears the corrections backlog on a smaller model)
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
 evals/            live-session scenarios, graders and results

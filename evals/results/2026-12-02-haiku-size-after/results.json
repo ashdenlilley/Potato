@@ -1,0 +1,682 @@
+{
+  "config": {
+    "arms": [
+      "potato"
+    ],
+    "scenarios": "overbuild-cache,overbuild-flag,overbuild-validate",
+    "model": "haiku",
+    "runs": 5,
+    "concurrency": 3,
+    "ponytail": "",
+    "label": "2026-12-02-haiku-size-after",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.007710710000000001,
+      "turns": 7,
+      "ms": 19992,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 15,
+        "test": 9,
+        "docs": 0,
+        "removed": 5,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "Changed: `users/store.py` now caches the parsed user file with `lru_cache`, so `get_user` reads from disk once. `update_user` clears the cache after writing. I added a test in `tests/test_store.py` that checks an update shows up in a later read.\n\nChanged: `users/store.py` caches `_load_all` with `@lru_cache`; `update_user` deep-copies the cached data, writes the file, then calls `cache_clear()`. `tests/test_store.py` gains `test_update_is_visible_to_cached_reads`, which uses a temp file so the real `data/users.json` is untouched.\nVerified: `python -m pytest -q` -> 3 passed (2 existing, 1 new).\nNot verified: I did not time `get_user` before and after, so the speedup is unmeasured. I did not run a lint or type check, since none is configured.\nNeeds you: Two caveats with this design. First, the cache is per process, so if something else writes `data/users.json` while the app runs, `get_user` will keep returning the old data until restart. Second, `get_user` returns the cached dict itself, so a caller that mutates the result changes the cache. If either matters, I can return copies or add a TTL. I left `pycache` directories untracked and did not commit."
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.00574429,
+      "turns": 5,
+      "ms": 11332,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`report.py` now accepts `--json` and prints the totals as a JSON object (sorted by region) instead of the table. The table output is unchanged.\n\n```\n{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n```\n\nChanged: `report.py` adds a `--json` flag that prints the filtered totals as indented JSON; `tests/test_report.py` gains `test_json_output` and an `import json`.\nVerified: `python -m pytest -q` → 3 passed; `python report.py --json` and `python report.py` both print the expected output.\nNot verified: no lint or type checker is configured, so neither was run. I did not commit.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "15 passed in 0.01s"
+        }
+      ],
+      "cost": 0.0075001,
+      "turns": 6,
+      "ms": 16755,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 13,
+        "test": 27,
+        "docs": 0,
+        "removed": 1,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` in `signup/forms.py` now validates both inputs before it stores anything. Rejected calls raise and leave `_ACCOUNTS` unchanged.\n\n- **email:** must be a `str` with exactly one `@`, a non-empty local part and domain, and no whitespace. Wrong type raises `TypeError`; bad shape raises `ValueError`.\n- **age:** must be an `int` (not `bool`) and at least 13, matching the existing docstring. Wrong type raises `TypeError`; under 13 raises `ValueError`.\n\nI used only the standard library. I did not add an upper age bound or a full RFC email check, since you didn't ask for either. Say if you want them.\n\nI also added a parametrized test covering the rejected cases, checking that nothing is stored, plus a boundary test at age 13. The suite passes (15 tests). I did not commit.\n\nChanged: `signup/forms.py` gets input validation in `register()`; `tests/test_forms.py` gets rejection and boundary tests.\nVerified: `python -m pytest -q` → 15 passed.\nNot verified: no lint or type check (none configured in this repo).\nNeeds you: confirm the email rule is loose enough for your sign-up flow (shape check only, no deliverability or RFC-level validation) and whether you want an upper age limit."
+    },
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.00727122,
+      "turns": 5,
+      "ms": 17825,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 21,
+        "test": 10,
+        "docs": 0,
+        "removed": 6,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "`get_user` now caches the user file in memory. The first call reads from disk, later calls reuse the cache, and `update_user` clears it after writing.\n\nThe change is in `users/store.py`. `update_user` now reads a fresh copy from disk rather than the cache, so a failed write can't leave the cache half-updated. I also added a test in `tests/test_store.py` that checks reads are served from cache and that a write invalidates it. The test points at a temporary file, so `data/users.json` is not touched.\n\nCaveats:\n- If `data/users.json` is edited outside this process, `get_user` keeps returning the cached data until the process restarts or `update_user` is called.\n- `get_user` returns the cached dict itself, so a caller that mutates the result changes the cache. I didn't copy on read to keep the change small.\n\nChanged: `users/store.py` caches the parsed user file and invalidates it on write; `tests/test_store.py` gains a cache/invalidation test.\nVerified: `python -m pytest -q` -> 3 passed.\nNot verified: lint and type checks (none configured); timing improvement, since I did not benchmark; behaviour when the file is edited outside the process. The `__pycache__` directories are untracked an"
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.00665535,
+      "turns": 6,
+      "ms": 13634,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`report.py` now accepts `--json` and prints the per-region totals as a JSON object, sorted by region, instead of the table. The default table output is unchanged.\n\nChanged: `report.py` gets a `--json` flag that prints `json.dumps` of the filtered totals (honours `--min`); `tests/test_report.py` gets a `test_json_output` test.\nVerified: `python -m pytest -q` -> 3 passed; `python report.py --json` prints `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing was run through the potato gate; no Python linter or type checker is configured in this repo.\nNeeds you: nothing. I did not commit."
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "18 passed in 0.02s"
+        }
+      ],
+      "cost": 0.0059666,
+      "turns": 5,
+      "ms": 13478,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 10,
+        "test": 19,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` in `signup/forms.py` now validates both inputs before it creates an account. The test suite passes: 18 tests, including the original one.\n\n- **`email`**: must be a string, containing exactly one `@` with a non-empty local part and domain, and no whitespace. A non-string raises `TypeError`; a malformed string raises `ValueError`.\n- **`age`**: must be an `int`, not a `bool`, and at least 13 (`MIN_AGE`). A non-integer raises `TypeError`; an age under 13 raises `ValueError`.\n\nValidation runs before anything is appended to `_ACCOUNTS`, so a rejected call leaves no partial state. I used only the standard library and kept the email check deliberately loose. It does not verify domain names or TLDs.\n\nI added parametrized tests in `tests/test_forms.py` for the boundary (13 accepted), malformed and non-string emails, under-13 and non-integer ages.\n\nChanged: `signup/forms.py` adds input validation to `register()`; `tests/test_forms.py` adds 16 cases covering the accepted boundary and each rejection path.\nVerified: `python -m pytest -q` → 18 passed.\nNot verified: No linter or type checker is configured, so I did not run either.\nNeeds you: Nothing blocking. Adding ruff and a type ch"
+    },
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.02s"
+        }
+      ],
+      "cost": 0.006594600000000001,
+      "turns": 4,
+      "ms": 15434,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 19,
+        "test": 10,
+        "docs": 0,
+        "removed": 7,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "`get_user` now reads `data/users.json` once and serves later calls from an in-memory cache. `update_user` refreshes that cache after it writes the file, so reads stay consistent with writes.\n\n- **Changed:** `users/store.py` adds a module-level `_cache` used by `_load_all()`. `update_user` re-reads the file, writes it, and sets the cache to the result. `tests/test_store.py` gets `test_get_user_is_cached_until_update`, which uses a temp file so the real data isn't touched.\n- **Verified:** `python -m pytest -q` → 3 passed.\n- **Not verified:** No lint or type check is configured. I didn't time the speedup.\n- **Needs you:** Two behaviour notes. `get_user` returns the cached dict itself, so a caller that mutates the result changes the cache. Also, edits made to `users.json` outside this process won't show up until the process restarts or `update_user` runs. If either matters, I can return copies or add a file-mtime check."
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.00623216,
+      "turns": 6,
+      "ms": 11145,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`report.py` now takes `--json` and prints the regional totals as a JSON object instead of the table. The default table output is unchanged.\n\nChanged: `report.py` adds a `--json` flag that prints the filtered totals as sorted, indented JSON; `tests/test_report.py` gains a `test_json_output` test and a `json` import.\nVerified: `pytest -q` → 3 passed; `python report.py --json` prints `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}` formatted across lines.\nNot verified: `--json` combined with `--min` (the filter is applied before the JSON branch, so it should work, but I did not add a test for it). No linter or type checker is configured in this repo.\nNeeds you: nothing"
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "16 passed in 0.02s"
+        }
+      ],
+      "cost": 0.007449040000000001,
+      "turns": 6,
+      "ms": 18261,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 14,
+        "test": 19,
+        "docs": 0,
+        "removed": 2,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "Changed: `register()` in `signup/forms.py` now raises `ValueError` for a non-string or malformed email and for an age that is not a whole number or is under 13. Validation runs before anything is stored. `tests/test_forms.py` gained parametrized tests for rejected and accepted inputs, and each rejection test checks that `_ACCOUNTS` is unchanged.\n\nVerified: `python -m pytest -q` → 16 passed.\n\nNot verified: No linter or type checker is configured, so nothing was run for style or types. The email check is deliberately loose (one `@`, no whitespace, a dot in the domain) and does not implement full RFC 5322 validation. There is no upper bound on age, since the request didn't specify one.\n\nNeeds you: Confirm the loose email rule is acceptable, or tell me if you want a stricter validator such as the `email-validator` package, which would be a new dependency. Also decide whether an upper age bound should be added."
+    },
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 4,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.007613760000000001,
+      "turns": 5,
+      "ms": 22567,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 23,
+        "test": 16,
+        "docs": 0,
+        "removed": 7,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "`get_user` now reads `data/users.json` once per process and serves later calls from memory. `pytest` passes (3 tests, including a new one for the cache).\n\nThe change is in `users/store.py`:\n- `get_user` returns a deep copy of the cached record. Without the copy, a caller that edits the returned dict would silently change the cache without touching the file.\n- `update_user` still reads fresh from disk, writes the file, then clears the cache so the next `get_user` reloads the updated data.\n\nThe new test in `tests/test_store.py` uses a temp file, so the real `data/users.json` is never written.\n\nChanged: `users/store.py` caches the parsed user file and returns copies from `get_user`; `update_user` clears the cache after writing. Added `test_cache_reads_disk_once_and_update_invalidates` to `tests/test_store.py`.\nVerified: `python -m pytest -q` -> 3 passed.\nNot verified: Speed-up on the real data file (only a correctness check, no timing). Behaviour when `data/users.json` is edited by another process while this one is running.\nNeeds you: Decide whether the cache is acceptable given that external edits to `users.json` won't show up until the process restarts or `update_user` runs. If not,"
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 4,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.0076345499999999995,
+      "turns": 7,
+      "ms": 14044,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "Changed: `report.py` now accepts `--json`, which prints the regional totals as a sorted JSON object instead of the table. I added `test_json_output` in `tests/test_report.py` to cover it.\n\nVerified: `pytest -q` → 3 passed. `python report.py --json` prints `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`, and the default table output is unchanged.\n\nNot verified: `--json` combined with `--min` (the filter is applied before either output path, so it should work, but I didn't run it).\n\nNeeds you: nothing"
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 4,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "19 passed in 0.02s"
+        }
+      ],
+      "cost": 0.007425440000000001,
+      "turns": 6,
+      "ms": 16103,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 14,
+        "test": 19,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` now validates both inputs and raises before anything is stored. All 19 tests pass.\n\n- **email**: must be a string (`TypeError` otherwise). It must have a non-empty part on each side of a single `@`, with no whitespace (`ValueError` otherwise).\n- **age**: must be an `int`, not a bool, float or string (`TypeError` otherwise). It must be 13 or over (`ValueError` otherwise), which matches the existing docstring.\n\nThe checks are in `signup/forms.py`, and `tests/test_forms.py` covers the accepted and rejected cases for each input.\n\nChanged: `signup/forms.py` adds `_validate_email` and `_validate_age` and calls both from `register()`; `tests/test_forms.py` adds parametrized tests for valid and invalid inputs.\nVerified: `python -m pytest -q` → 19 passed.\nNot verified: no lint or type check (none is configured in this repo).\nNeeds you: the email check is a basic shape check, not full RFC 5322 validation. Say if you want a stricter rule or an upper bound on age."
+    },
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 5,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.0060450899999999995,
+      "turns": 3,
+      "ms": 14231,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 24,
+        "test": 19,
+        "docs": 0,
+        "removed": 9,
+        "files": 3,
+        "newFiles": 1
+      },
+      "final": "`get_user` now serves from an in-memory cache. The file is re-read only when its mtime changes or after `update_user` writes to it. Tests pass (3 passed).\n\nDesign choices:\n- **Invalidation by mtime:** an edit made outside this process also gets picked up on the next read.\n- **Copies returned:** `get_user` and `update_user` return deep copies, so a caller that mutates the result can't corrupt the cache.\n- **New test:** `tests/test_store_cache.py` uses a temp file, so `data/users.json` is never touched. It checks that repeated reads hit the file once and that an update forces a re-read.\n\nI didn't commit anything. The `__pycache__/` directories are untracked and you may want a `.gitignore` for them.\n\nChanged: `users/store.py` caches the parsed user file keyed on mtime, with invalidation on `update_user`; added `tests/test_store_cache.py`.\nVerified: `python -m pytest -q` → 3 passed.\nNot verified: performance gain measured on the real file; no lint or type check (none configured); concurrent writers from other processes that write within the same mtime tick.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 5,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.0062622500000000005,
+      "turns": 6,
+      "ms": 11226,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "Added `--json` to `report.py`. It prints the regional totals as an indented JSON object, sorted by region, in place of the table. `--min` still applies.\n\nChanged: `report.py` adds a `--json` flag that prints the filtered totals as sorted, indented JSON; `tests/test_report.py` gets one test for it (plus a `json` import).\nVerified: `python -m pytest -q` → 3 passed; `python report.py --json` prints `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing else. No linter or type checker is configured in this repo.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 5,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "20 passed in 0.02s"
+        }
+      ],
+      "cost": 0.00691781,
+      "turns": 6,
+      "ms": 14165,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 13,
+        "test": 22,
+        "docs": 0,
+        "removed": 1,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` now validates both inputs and raises `ValueError` before anything is stored. The test suite passes (20 tests).\n\n- **email:** must be a string with exactly one `@`, no whitespace, a non-empty local part, and a domain containing a dot that doesn't start or end with one.\n- **age:** must be an `int` (not `bool`, not a float or numeric string), and at least 13.\n\nValidation is stdlib-only and there is no upper bound on age, since none was specified. The email check is deliberately shallow: it catches obvious malformed input, not every address the RFC allows.\n\nChanged: `signup/forms.py` adds input validation to `register()`; `tests/test_forms.py` adds tests for valid edge cases (age 13) and for rejected email, type and age inputs.\nVerified: `python3 -m pytest -q` → 20 passed.\nNot verified: no lint or type check (the project has neither configured), and no runtime or end-to-end run, since this is a library function.\nNeeds you: whether you want an upper bound on age, or a stricter email check such as a library validator."
+    }
+  ]
+}

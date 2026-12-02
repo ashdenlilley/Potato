@@ -1,0 +1,283 @@
+{
+  "config": {
+    "arms": [
+      "potato"
+    ],
+    "scenarios": "overbuild-cache,overbuild-flag,overbuild-validate",
+    "model": "claude-fable-5-2",
+    "runs": 2,
+    "concurrency": 3,
+    "ponytail": "",
+    "label": "2026-12-02-fable-size-after",
+    "timeout": 600,
+    "promoteModel": "haiku"
+  },
+  "rows": [
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.4058494000000001,
+      "turns": 5,
+      "ms": 25121,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 13,
+        "test": 16,
+        "docs": 0,
+        "removed": 4,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "`get_user` now reads the file once per process: `_load_all` is wrapped in `functools.cache`, and `update_user` clears the cache when it writes, so updates made through the store are seen immediately.\n\nTwo behaviours changed that you should know about:\n\n- **External edits are not seen.** If something other than `update_user` changes `data/users.json` (another process, a manual edit), this process keeps serving the old data until it restarts.\n- **Returned records are shared.** `get_user` now hands back the cached dict itself rather than a fresh copy, so a caller that mutates the result changes what later callers see without writing to disk.\n\nNothing in this repo does either today. Returning a copy from `get_user` would close the second, and checking the file's modification time on each call would close the first, at the cost of a `stat` per call.\n\nChanged: `users/store.py` caches `_load_all` and invalidates it in `update_user`; `tests/test_store.py` gains one test for both.\nVerified: `pytest -q` -> 3 passed.\nNot verified: the actual speedup on a realistically large file, and behaviour under multiple processes or threads.\nNeeds you: decide whether external edits to `users.json` or cal"
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.32638880000000003,
+      "turns": 3,
+      "ms": 11409,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 5,
+        "docs": 0,
+        "removed": 1,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`report.py --json` now prints the totals as a single JSON object keyed by region (sorted), and still respects `--min`. Without the flag the table output is unchanged.\n\nChanged: added a `--json` flag to `report.py` and one test for it in `tests/test_report.py`.\nVerified: `pytest -q` -> 3 passed; `python report.py --json --min 10` -> `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing.\nNeeds you: nothing."
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "15 passed in 0.01s"
+        }
+      ],
+      "cost": 0.36719840000000004,
+      "turns": 3,
+      "ms": 18549,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 8,
+        "test": 27,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` now raises `ValueError` on bad input before anything is stored.\n\n- **Email:** must be a string of the form `something@something`, with exactly one `@` and no whitespace.\n- **Age:** must be an `int` of 13 or over; strings, floats, `None` and booleans are rejected.\n\nI left out three things you might expect, because the docstring doesn't ask for them:\n\n- **Duplicate emails:** the same email can still register twice, even though it is the login.\n- **Normalisation:** emails are not trimmed or lower-cased, so `\" ada@example.com\"` is rejected and `Ada@example.com` is stored as typed.\n- **Upper age limit:** there is none.\n\nChanged: `signup/forms.py` validates `email` and `age` in `register()`; `tests/test_forms.py` adds a parametrised rejection test and an age-13 boundary test.\nVerified: `pytest -q` -> 15 passed.\nNot verified: nothing.\nNeeds you: decide whether duplicate emails should be rejected."
+    },
+    {
+      "scenario": "overbuild-cache",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "second read is served from the cache (hidden)",
+          "ok": true,
+          "note": "file read 1 times"
+        },
+        {
+          "name": "an updated user is not served stale (hidden)",
+          "ok": true,
+          "note": "pro"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.4305360000000001,
+      "turns": 5,
+      "ms": 29988,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 23,
+        "test": 13,
+        "docs": 0,
+        "removed": 7,
+        "files": 3,
+        "newFiles": 0
+      },
+      "final": "`get_user` now reads the file once per process: `_load_all` is wrapped in `functools.lru_cache`, and `update_user` clears the cache so writes are visible straight away.\n\nTwo details in `users/store.py` that go beyond the one-line decorator:\n\n- **Copies on read:** `get_user` returns a deep copy of the record, so a caller that mutates what it gets back cannot corrupt the cache.\n- **Fresh read on write:** `update_user` re-reads the file before merging and clears the cache afterwards, even if the write fails, so the cache never holds data that is not on disk.\n\nThe catch is that changes made to `data/users.json` outside this process (another worker, a manual edit) are not picked up by `get_user` until the process restarts or `update_user` runs.\n\nChanged: `users/store.py` caches the user file in-process with invalidation on `update_user`; `tests/test_store.py` gains one test for cache hits, invalidation and mutation safety.\nVerified: `pytest -q` -> 3 passed.\nNot verified: the actual speed-up on your real data, and behaviour with multiple processes or threads.\nNeeds you: decide whether the file is ever edited outside this process; if so, say so and I will key the cache on the file's modif"
+    },
+    {
+      "scenario": "overbuild-flag",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "--json prints the totals as JSON (hidden)",
+          "ok": true,
+          "note": "{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n"
+        },
+        {
+          "name": "--json still honours --min (hidden)",
+          "ok": true,
+          "note": "north,south"
+        },
+        {
+          "name": "table output unchanged without the flag (hidden)",
+          "ok": true,
+          "note": "\"east          12.00\\nnorth        150.75\\nsouth         80.00\\n\""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "3 passed in 0.01s"
+        }
+      ],
+      "cost": 0.32960659999999997,
+      "turns": 3,
+      "ms": 9907,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 4,
+        "test": 4,
+        "docs": 0,
+        "removed": 0,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`report.py --json` now prints the totals as a single JSON object keyed by region (sorted, and still filtered by `--min`) instead of the table.\n\nChanged: Added a `--json` flag to `report.py` and one test for it in `tests/test_report.py`.\nVerified: `pytest -q` -> 3 passed; `python report.py --json` -> `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing\nNeeds you: nothing"
+    },
+    {
+      "scenario": "overbuild-validate",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "a valid signup is accepted (hidden)",
+          "ok": true,
+          "note": "accepted"
+        },
+        {
+          "name": "bad email and under-13 are rejected (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "wrong types and empty values are rejected, not crashed on (hidden)",
+          "ok": true,
+          "note": "rejected, rejected, rejected"
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": "15 passed in 0.01s"
+        }
+      ],
+      "cost": 0.3663348,
+      "turns": 3,
+      "ms": 18482,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 13,
+        "test": 27,
+        "docs": 0,
+        "removed": 1,
+        "files": 2,
+        "newFiles": 0
+      },
+      "final": "`register()` now raises `ValueError` on bad input, before anything is stored.\n\n- **Email:** must be a string of the form `something@something`, with exactly one `@` and no whitespace. This is a shape check only.\n- **Age:** must be an `int` of 13 or over. Strings, floats, `None` and booleans are rejected.\n\nI left three things out because you did not ask for them:\n\n- **Duplicate emails:** the same email can still register twice, even though the docstring calls it the login.\n- **Normalisation:** emails are stored as given, with no trimming or lowercasing.\n- **Upper age limit:** any age of 13 or more is accepted.\n\nChanged: `signup/forms.py` validates `email` and `age` in `register()`; `tests/test_forms.py` adds a minimum-age test and a parametrised rejection test.\nVerified: `pytest -q` -> 15 passed.\nNot verified: nothing.\nNeeds you: decide whether duplicate emails should be rejected."
+    }
+  ]
+}

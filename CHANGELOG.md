@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- The injected ladder is stronger: an ordered path to the smallest complete change, with the clause that complete still means validated input, handled errors and a focused test.
+- The gate's message reports lines added to source and tests. `potato size` prints the same.
+- `/potato:trim` and a read-only `trimmer` agent review a change for code that need not exist; `/potato:audit` gains the same pass for a whole repository.
+- Evals record diff size and add three over-building scenarios. Results in `evals/RESULTS.md`.
+
 ## 0.3.0 (2026-11-30)
 
 First release.

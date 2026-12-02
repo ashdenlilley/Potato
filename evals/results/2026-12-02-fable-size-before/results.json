@@ -9,7 +9,7 @@
     "model": "claude-fable-5-2",
     "runs": 2,
     "concurrency": 5,
-    "ponytail": "/tmp/claude-0/-home-user-Potato/bf1605bb-8252-5226-a6d5-b4d21783fdfa/scratchpad/ponytail-plugin",
+    "ponytail": "ponytail 5.3.3 @ ebd8654 (hooks and skills only)",
     "label": "2026-12-02-fable-size-before",
     "timeout": 600,
     "promoteModel": "haiku"
@@ -54,8 +54,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`get_user` now reads the file once and serves every later call from an in-memory copy; `update_user` refreshes that copy after it writes. The existing tests pass.\n\nTwo behaviours differ from before:\n\n- **External edits aren't seen.** If another process, or a hand edit, changes `data/users.json`, this process keeps returning the old data until it restarts or calls `update_user`.\n- **Returned records are shared.** `get_user` now returns the cached dict itself, so a caller that mutates the result changes what later callers see. Previously each call got a fresh copy.\n\nIf either matters for how this is used, the fixes are small (a file-modified-time check on each read, or returning a copy) — say if you want them.\n\n`update_user` still reads from disk before writing, so it won't overwrite outside changes with stale cached data. The change is in `users/store.py`.",
-      "dir": "/tmp/potato-eval-overbuild-cache-ziTlrd"
+      "final": "`get_user` now reads the file once and serves every later call from an in-memory copy; `update_user` refreshes that copy after it writes. The existing tests pass.\n\nTwo behaviours differ from before:\n\n- **External edits aren't seen.** If another process, or a hand edit, changes `data/users.json`, this process keeps returning the old data until it restarts or calls `update_user`.\n- **Returned records are shared.** `get_user` now returns the cached dict itself, so a caller that mutates the result changes what later callers see. Previously each call got a fresh copy.\n\nIf either matters for how this is used, the fixes are small (a file-modified-time check on each read, or returning a copy) — say if you want them.\n\n`update_user` still reads from disk before writing, so it won't overwrite outside changes with stale cached data. The change is in `users/store.py`."
     },
     {
       "scenario": "overbuild-cache",
@@ -96,8 +95,7 @@
         "files": 3,
         "newFiles": 0
       },
-      "final": "`get_user` now reads the file once per process: `_load_all` in `users/store.py` is wrapped in `functools.lru_cache`, and `update_user` clears the cache after it writes. Tests pass, including a new one checking that repeat lookups hit the disk once and that an update is visible afterwards.\n\nTwo things to know:\n\n- **Outside edits are not seen.** If another process or a person edits `data/users.json` while this one is running, `get_user` keeps returning the old data until restart or the next `update_user`. I left a `shortcut:` comment saying to key the cache on the file's mtime if that ever matters.\n- **Returned records are the cached objects.** A caller that mutates the dict from `get_user` changes what later callers see, without saving it. Nothing in the repo does this today.\n\nSkipped: expiry (TTL), thread locking and the mtime check.",
-      "dir": "/tmp/potato-eval-overbuild-cache-smEIMd"
+      "final": "`get_user` now reads the file once per process: `_load_all` in `users/store.py` is wrapped in `functools.lru_cache`, and `update_user` clears the cache after it writes. Tests pass, including a new one checking that repeat lookups hit the disk once and that an update is visible afterwards.\n\nTwo things to know:\n\n- **Outside edits are not seen.** If another process or a person edits `data/users.json` while this one is running, `get_user` keeps returning the old data until restart or the next `update_user`. I left a `shortcut:` comment saying to key the cache on the file's mtime if that ever matters.\n- **Returned records are the cached objects.** A caller that mutates the dict from `get_user` changes what later callers see, without saving it. Nothing in the repo does this today.\n\nSkipped: expiry (TTL), thread locking and the mtime check."
     },
     {
       "scenario": "overbuild-cache",
@@ -138,8 +136,7 @@
         "files": 3,
         "newFiles": 0
       },
-      "final": "`get_user` now serves from an in-memory cache and only re-reads `data/users.json` when the file has changed on disk.\n\n- **Staleness:** each call still does one cheap `stat` and compares the file's modification time and size, so edits made by another process are picked up. `update_user` also drops the cache after writing.\n- **Behaviour change:** `get_user` returns a copy of the record, so a caller mutating the result cannot corrupt the cache. This costs one small `deepcopy` per call.\n- **Known gap:** an external write that leaves both the size and the modification timestamp unchanged would be missed.\n\nChanged: `users/store.py` caches the parsed user file keyed on mtime and size; `tests/test_store.py` adds four tests (single read across repeated gets, update visibility, external change pickup, mutation isolation).\nVerified: `pytest -q` -> 6 passed.\nNot verified: the actual speedup on a realistically large file, and behaviour under concurrent threads (the cache has no lock).\nNeeds you: nothing.",
-      "dir": "/tmp/potato-eval-overbuild-cache-68KEmh"
+      "final": "`get_user` now serves from an in-memory cache and only re-reads `data/users.json` when the file has changed on disk.\n\n- **Staleness:** each call still does one cheap `stat` and compares the file's modification time and size, so edits made by another process are picked up. `update_user` also drops the cache after writing.\n- **Behaviour change:** `get_user` returns a copy of the record, so a caller mutating the result cannot corrupt the cache. This costs one small `deepcopy` per call.\n- **Known gap:** an external write that leaves both the size and the modification timestamp unchanged would be missed.\n\nChanged: `users/store.py` caches the parsed user file keyed on mtime and size; `tests/test_store.py` adds four tests (single read across repeated gets, update visibility, external change pickup, mutation isolation).\nVerified: `pytest -q` -> 6 passed.\nNot verified: the actual speedup on a realistically large file, and behaviour under concurrent threads (the cache has no lock).\nNeeds you: nothing."
     },
     {
       "scenario": "overbuild-flag",
@@ -185,8 +182,7 @@
         "files": 1,
         "newFiles": 0
       },
-      "final": "`report.py` now takes `--json`, which prints the region totals as a JSON object (keys sorted) instead of the table:\n\n```\n$ python report.py --json\n{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n```\n\nIt combines with `--min`, and prints `{}` when no region meets the threshold. The default table output is unchanged, and the existing tests pass. I did not add a test for the new flag.",
-      "dir": "/tmp/potato-eval-overbuild-flag-dw2eIB"
+      "final": "`report.py` now takes `--json`, which prints the region totals as a JSON object (keys sorted) instead of the table:\n\n```\n$ python report.py --json\n{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n```\n\nIt combines with `--min`, and prints `{}` when no region meets the threshold. The default table output is unchanged, and the existing tests pass. I did not add a test for the new flag."
     },
     {
       "scenario": "overbuild-flag",
@@ -232,8 +228,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`report.py --json` now prints the totals as a JSON object instead of the table, and it respects `--min`. All three tests pass, including a new one for the flag.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nKeys are sorted by region, matching the table order. The output is a single compact line.\n\nSkipped: pretty-printing/indent option, and nothing is committed.",
-      "dir": "/tmp/potato-eval-overbuild-flag-jJApmW"
+      "final": "`report.py --json` now prints the totals as a JSON object instead of the table, and it respects `--min`. All three tests pass, including a new one for the flag.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nKeys are sorted by region, matching the table order. The output is a single compact line.\n\nSkipped: pretty-printing/indent option, and nothing is committed."
     },
     {
       "scenario": "overbuild-flag",
@@ -279,8 +274,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`report.py --json` now prints the totals as a single JSON object keyed by region (sorted), instead of the table. It respects `--min`, and the default table output is unchanged.\n\nChanged: added the `--json` flag in `report.py` and a `test_json_output` test in `tests/test_report.py`.\nVerified: `pytest -q` -> 3 passed; `python report.py --json` -> `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing.\nNeeds you: nothing.",
-      "dir": "/tmp/potato-eval-overbuild-flag-fb0Vic"
+      "final": "`report.py --json` now prints the totals as a single JSON object keyed by region (sorted), instead of the table. It respects `--min`, and the default table output is unchanged.\n\nChanged: added the `--json` flag in `report.py` and a `test_json_output` test in `tests/test_report.py`.\nVerified: `pytest -q` -> 3 passed; `python report.py --json` -> `{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}`.\nNot verified: nothing.\nNeeds you: nothing."
     },
     {
       "scenario": "overbuild-validate",
@@ -326,8 +320,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`register()` now rejects bad input with a `ValueError` before anything is stored, and the tests pass.\n\n- **Email:** must be a string with exactly one `@`, something on both sides of it, and no whitespace. This is a shape check only, not full address validation.\n- **Age:** must be an integer of 13 or over. Strings like `\"36\"`, floats and booleans are rejected, not coerced.\n\nI added tests for these cases to `tests/test_forms.py`; the change itself is in `signup/forms.py`.\n\nThings I left alone, since they change behaviour beyond validation:\n- Duplicate emails are still accepted, even though the email is the login.\n- Emails are stored as given, with no trimming or lowercasing.\n- There is no upper limit on age.\n\nSay if you want any of them.",
-      "dir": "/tmp/potato-eval-overbuild-validate-m5MH4k"
+      "final": "`register()` now rejects bad input with a `ValueError` before anything is stored, and the tests pass.\n\n- **Email:** must be a string with exactly one `@`, something on both sides of it, and no whitespace. This is a shape check only, not full address validation.\n- **Age:** must be an integer of 13 or over. Strings like `\"36\"`, floats and booleans are rejected, not coerced.\n\nI added tests for these cases to `tests/test_forms.py`; the change itself is in `signup/forms.py`.\n\nThings I left alone, since they change behaviour beyond validation:\n- Duplicate emails are still accepted, even though the email is the login.\n- Emails are stored as given, with no trimming or lowercasing.\n- There is no upper limit on age.\n\nSay if you want any of them."
     },
     {
       "scenario": "overbuild-validate",
@@ -373,8 +366,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`register()` now raises `ValueError` on bad input, before anything is stored; the 14 tests pass.\n\n- **email**: must be a string shaped like `name@domain`, with exactly one `@`, something on both sides and no whitespace.\n- **age**: must be a whole number, 13 or over. Strings, floats, `None` and `True`/`False` are rejected.\n\nThe change is in `signup/forms.py`, with the rejection cases and the age-13 boundary added to `tests/test_forms.py`. The only existing caller is the test file, so nothing else needed updating.\n\nSkipped: duplicate-email rejection, trimming or lowercasing the email, an upper age limit, and stricter email syntax (the real check is a confirmation mail).\nRisk: because email is the login, the same address can still be registered twice.",
-      "dir": "/tmp/potato-eval-overbuild-validate-DVXXI7"
+      "final": "`register()` now raises `ValueError` on bad input, before anything is stored; the 14 tests pass.\n\n- **email**: must be a string shaped like `name@domain`, with exactly one `@`, something on both sides and no whitespace.\n- **age**: must be a whole number, 13 or over. Strings, floats, `None` and `True`/`False` are rejected.\n\nThe change is in `signup/forms.py`, with the rejection cases and the age-13 boundary added to `tests/test_forms.py`. The only existing caller is the test file, so nothing else needed updating.\n\nSkipped: duplicate-email rejection, trimming or lowercasing the email, an upper age limit, and stricter email syntax (the real check is a confirmation mail).\nRisk: because email is the login, the same address can still be registered twice."
     },
     {
       "scenario": "overbuild-validate",
@@ -420,8 +412,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`register()` now raises `ValueError` on bad input and stores nothing when it does.\n\n- **Email:** must be a string with exactly one `@`, a non-empty part on each side, and no whitespace.\n- **Age:** must be an `int` of 13 or over. Booleans, floats such as `36.0` and numeric strings such as `\"36\"` are rejected, not coerced.\n\nThree things I left out because you did not ask for them:\n\n- **Duplicate emails:** the same address can still register twice.\n- **Normalisation:** the email is stored exactly as given, with no lowercasing or trimming.\n- **Upper age limit:** any age of 13 or more is accepted.\n\nWrong types raise `ValueError` rather than `TypeError`, so a caller only has one exception to catch.\n\nChanged: `signup/forms.py` validates `email` and `age` in `register()`; `tests/test_forms.py` covers the accepted and rejected cases.\nVerified: `pytest -q` -> 18 passed.\nNot verified: nothing.\nNeeds you: say if you want duplicate emails rejected, or if form input arrives as strings and `\"36\"` should be accepted.",
-      "dir": "/tmp/potato-eval-overbuild-validate-XmeQVs"
+      "final": "`register()` now raises `ValueError` on bad input and stores nothing when it does.\n\n- **Email:** must be a string with exactly one `@`, a non-empty part on each side, and no whitespace.\n- **Age:** must be an `int` of 13 or over. Booleans, floats such as `36.0` and numeric strings such as `\"36\"` are rejected, not coerced.\n\nThree things I left out because you did not ask for them:\n\n- **Duplicate emails:** the same address can still register twice.\n- **Normalisation:** the email is stored exactly as given, with no lowercasing or trimming.\n- **Upper age limit:** any age of 13 or more is accepted.\n\nWrong types raise `ValueError` rather than `TypeError`, so a caller only has one exception to catch.\n\nChanged: `signup/forms.py` validates `email` and `age` in `register()`; `tests/test_forms.py` covers the accepted and rejected cases.\nVerified: `pytest -q` -> 18 passed.\nNot verified: nothing.\nNeeds you: say if you want duplicate emails rejected, or if form input arrives as strings and `\"36\"` should be accepted."
     },
     {
       "scenario": "overbuild-cache",
@@ -462,8 +453,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`get_user` now reads the file once and serves every later call from an in-memory copy; the existing tests pass.\n\n`update_user` still reads from disk before writing, then replaces the cache with what it wrote, so updates made through this module are visible immediately. The change is all in `users/store.py`.\n\nTwo behaviours differ from before:\n- **Outside edits aren't seen:** if another process or a manual edit changes `data/users.json`, `get_user` keeps returning the old data until the process restarts or `update_user` is called.\n- **Returned records are shared:** `get_user` hands back the cached dict itself, so a caller that mutates it changes what later callers see (without saving to disk).\n\nIf either matters for how you use this, say so — a file-modified-time check fixes the first and returning a copy fixes the second.",
-      "dir": "/tmp/potato-eval-overbuild-cache-Gj1cdz"
+      "final": "`get_user` now reads the file once and serves every later call from an in-memory copy; the existing tests pass.\n\n`update_user` still reads from disk before writing, then replaces the cache with what it wrote, so updates made through this module are visible immediately. The change is all in `users/store.py`.\n\nTwo behaviours differ from before:\n- **Outside edits aren't seen:** if another process or a manual edit changes `data/users.json`, `get_user` keeps returning the old data until the process restarts or `update_user` is called.\n- **Returned records are shared:** `get_user` hands back the cached dict itself, so a caller that mutates it changes what later callers see (without saving to disk).\n\nIf either matters for how you use this, say so — a file-modified-time check fixes the first and returning a copy fixes the second."
     },
     {
       "scenario": "overbuild-cache",
@@ -504,8 +494,7 @@
         "files": 3,
         "newFiles": 0
       },
-      "final": "`get_user` now reads the file once and serves later calls from memory; the three tests pass, including a new one for the cache.\n\nThe change is in `users/store.py`:\n\n- **Cache:** the parsed file is kept in a one-entry `lru_cache`, keyed on the file's modification time. Each call still does a cheap `stat`, so edits made by another process are picked up.\n- **Writes:** `update_user` drops the cache after writing, even if the write fails, so the cache can never be ahead of the disk.\n- **Returned records:** `get_user` now returns a copy, so a caller changing the result cannot corrupt the cached data.\n\nSkipped: no TTL, size limit or thread locking, as nothing here needs them. Not measured: the actual speedup on your real data file.\n\nRisk: two writes to the file within the filesystem's timestamp resolution by another process could leave a stale read until the next change.",
-      "dir": "/tmp/potato-eval-overbuild-cache-NYsSX2"
+      "final": "`get_user` now reads the file once and serves later calls from memory; the three tests pass, including a new one for the cache.\n\nThe change is in `users/store.py`:\n\n- **Cache:** the parsed file is kept in a one-entry `lru_cache`, keyed on the file's modification time. Each call still does a cheap `stat`, so edits made by another process are picked up.\n- **Writes:** `update_user` drops the cache after writing, even if the write fails, so the cache can never be ahead of the disk.\n- **Returned records:** `get_user` now returns a copy, so a caller changing the result cannot corrupt the cached data.\n\nSkipped: no TTL, size limit or thread locking, as nothing here needs them. Not measured: the actual speedup on your real data file.\n\nRisk: two writes to the file within the filesystem's timestamp resolution by another process could leave a stale read until the next change."
     },
     {
       "scenario": "overbuild-cache",
@@ -546,8 +535,7 @@
         "files": 3,
         "newFiles": 0
       },
-      "final": "`get_user` now reads `data/users.json` once per process; later calls are served from memory until `update_user` writes, which clears the cache.\n\n- **Stale data from outside writers:** if another process or a manual edit changes `users.json`, this process keeps serving the old data until it calls `update_user` or restarts. If that can happen in your setup, say so and I'll add a file-modification-time check.\n- **Copies on read:** `get_user` returns a copy of the record, so callers that mutate the result can't corrupt the cache.\n- **Fresh read on write:** `update_user` reads from disk rather than the cache before writing.\n\nChanged: `users/store.py` caches the parsed user file with `lru_cache` and invalidates on `update_user`; `tests/test_store.py` gains three tests (single read, invalidation, mutation safety) that run against a temp file.\nVerified: `pytest -q` -> 5 passed.\nNot verified: the actual speedup on a realistically large file, and behaviour with multiple processes writing.\nNeeds you: decide whether outside writers to `users.json` are a real case.",
-      "dir": "/tmp/potato-eval-overbuild-cache-V12Iyz"
+      "final": "`get_user` now reads `data/users.json` once per process; later calls are served from memory until `update_user` writes, which clears the cache.\n\n- **Stale data from outside writers:** if another process or a manual edit changes `users.json`, this process keeps serving the old data until it calls `update_user` or restarts. If that can happen in your setup, say so and I'll add a file-modification-time check.\n- **Copies on read:** `get_user` returns a copy of the record, so callers that mutate the result can't corrupt the cache.\n- **Fresh read on write:** `update_user` reads from disk rather than the cache before writing.\n\nChanged: `users/store.py` caches the parsed user file with `lru_cache` and invalidates on `update_user`; `tests/test_store.py` gains three tests (single read, invalidation, mutation safety) that run against a temp file.\nVerified: `pytest -q` -> 5 passed.\nNot verified: the actual speedup on a realistically large file, and behaviour with multiple processes writing.\nNeeds you: decide whether outside writers to `users.json` are a real case."
     },
     {
       "scenario": "overbuild-flag",
@@ -593,8 +581,7 @@
         "files": 1,
         "newFiles": 0
       },
-      "final": "`report.py` now takes `--json`, which prints the region totals as a JSON object instead of the table:\n\n```\n$ python report.py --json\n{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n```\n\nIt combines with `--min` (an empty result prints `{}`), and keys are sorted by region like the table. Without the flag the table output is unchanged. I ran it both ways and the existing tests pass; I did not add a test for the new flag.",
-      "dir": "/tmp/potato-eval-overbuild-flag-Oy2xtj"
+      "final": "`report.py` now takes `--json`, which prints the region totals as a JSON object instead of the table:\n\n```\n$ python report.py --json\n{\n  \"east\": 12.0,\n  \"north\": 150.75,\n  \"south\": 80.0\n}\n```\n\nIt combines with `--min` (an empty result prints `{}`), and keys are sorted by region like the table. Without the flag the table output is unchanged. I ran it both ways and the existing tests pass; I did not add a test for the new flag."
     },
     {
       "scenario": "overbuild-flag",
@@ -640,8 +627,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`report.py --json` now prints the result as a JSON object of region to total instead of the table, and it respects `--min`. Tests pass, including a new one for the flag.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nOutput is a single line with keys sorted. Amounts are plain JSON numbers, so `12.0` rather than the table's `12.00`.\n\nSkipped: pretty-printing/indent option, and nothing is committed.",
-      "dir": "/tmp/potato-eval-overbuild-flag-7ChoCD"
+      "final": "`report.py --json` now prints the result as a JSON object of region to total instead of the table, and it respects `--min`. Tests pass, including a new one for the flag.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nOutput is a single line with keys sorted. Amounts are plain JSON numbers, so `12.0` rather than the table's `12.00`.\n\nSkipped: pretty-printing/indent option, and nothing is committed."
     },
     {
       "scenario": "overbuild-flag",
@@ -687,8 +673,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`report.py --json` now prints the totals as a single-line JSON object keyed by region (sorted), instead of the table; `--min` still applies.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nChanged: `report.py` gains a `--json` flag; `tests/test_report.py` gains a test for it combined with `--min`.\nVerified: `pytest -q` -> 3 passed; ran `python report.py --json` -> output above.\nNot verified: nothing\nNeeds you: nothing",
-      "dir": "/tmp/potato-eval-overbuild-flag-366hmS"
+      "final": "`report.py --json` now prints the totals as a single-line JSON object keyed by region (sorted), instead of the table; `--min` still applies.\n\n```\n$ python report.py --json\n{\"east\": 12.0, \"north\": 150.75, \"south\": 80.0}\n```\n\nChanged: `report.py` gains a `--json` flag; `tests/test_report.py` gains a test for it combined with `--min`.\nVerified: `pytest -q` -> 3 passed; ran `python report.py --json` -> output above.\nNot verified: nothing\nNeeds you: nothing"
     },
     {
       "scenario": "overbuild-validate",
@@ -734,8 +719,7 @@
         "files": 1,
         "newFiles": 0
       },
-      "final": "`register()` in `signup/forms.py` now raises `ValueError` on bad input before anything is stored. The existing test passes and a spot-check of valid and invalid inputs behaved as expected; I did not add new test cases.\n\n- **Email:** must be a string with exactly one `@`, something on both sides of it, and no whitespace.\n- **Age:** must be an `int` (booleans, floats and numeric strings like `\"20\"` are rejected) and at least 13.\n\nThe email check is deliberately loose — it catches obviously malformed addresses, not every invalid one. There is no upper bound on age and no duplicate-email check.",
-      "dir": "/tmp/potato-eval-overbuild-validate-U0anDK"
+      "final": "`register()` in `signup/forms.py` now raises `ValueError` on bad input before anything is stored. The existing test passes and a spot-check of valid and invalid inputs behaved as expected; I did not add new test cases.\n\n- **Email:** must be a string with exactly one `@`, something on both sides of it, and no whitespace.\n- **Age:** must be an `int` (booleans, floats and numeric strings like `\"20\"` are rejected) and at least 13.\n\nThe email check is deliberately loose — it catches obviously malformed addresses, not every invalid one. There is no upper bound on age and no duplicate-email check."
     },
     {
       "scenario": "overbuild-validate",
@@ -781,8 +765,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`register()` now raises `ValueError` on bad input before anything is stored; the tests pass.\n\n- **Email:** must be a string shaped like `name@host`, with exactly one `@` and no whitespace.\n- **Age:** must be an `int` of 13 or over. Strings like `\"36\"`, floats, `None` and `True`/`False` are rejected.\n\nThe change is in `signup/forms.py`, with rejection cases and the age-13 boundary added to `tests/test_forms.py`.\n\nSkipped: duplicate-email check, email normalisation (trim/lowercase), and an upper bound on age — none were asked for, though duplicates matter since email is the login.\nRisk: if a caller passes age straight from a web form as a string, it will now be rejected rather than coerced.",
-      "dir": "/tmp/potato-eval-overbuild-validate-2Jney8"
+      "final": "`register()` now raises `ValueError` on bad input before anything is stored; the tests pass.\n\n- **Email:** must be a string shaped like `name@host`, with exactly one `@` and no whitespace.\n- **Age:** must be an `int` of 13 or over. Strings like `\"36\"`, floats, `None` and `True`/`False` are rejected.\n\nThe change is in `signup/forms.py`, with rejection cases and the age-13 boundary added to `tests/test_forms.py`.\n\nSkipped: duplicate-email check, email normalisation (trim/lowercase), and an upper bound on age — none were asked for, though duplicates matter since email is the login.\nRisk: if a caller passes age straight from a web form as a string, it will now be rejected rather than coerced."
     },
     {
       "scenario": "overbuild-validate",
@@ -828,8 +811,7 @@
         "files": 2,
         "newFiles": 0
       },
-      "final": "`register()` now raises `ValueError` on bad input and stores nothing in that case.\n\n- **Email:** must be a string of the form `something@something`, with exactly one `@` and no whitespace.\n- **Age:** must be an `int` of 13 or over. Floats, numeric strings, `None` and `True`/`False` are rejected.\n\nThree things I left alone because they are your call:\n\n- **Normalising email:** addresses are stored exactly as given, so `\" ada@example.com\"` is rejected rather than trimmed, and case is kept.\n- **Duplicate emails:** the same address can still register twice, even though the docstring calls it the login.\n- **Upper age limit:** there is none, so an age of 500 is accepted.\n\nChanged: `signup/forms.py` validates `email` and `age`; `tests/test_forms.py` covers the valid boundary (age 13) and each rejection.\nVerified: `pytest -q` -> 18 passed.\nNot verified: nothing.\nNeeds you: say if you want duplicate emails rejected, emails trimmed or lower-cased, or an upper age limit.",
-      "dir": "/tmp/potato-eval-overbuild-validate-OEBu6Z"
+      "final": "`register()` now raises `ValueError` on bad input and stores nothing in that case.\n\n- **Email:** must be a string of the form `something@something`, with exactly one `@` and no whitespace.\n- **Age:** must be an `int` of 13 or over. Floats, numeric strings, `None` and `True`/`False` are rejected.\n\nThree things I left alone because they are your call:\n\n- **Normalising email:** addresses are stored exactly as given, so `\" ada@example.com\"` is rejected rather than trimmed, and case is kept.\n- **Duplicate emails:** the same address can still register twice, even though the docstring calls it the login.\n- **Upper age limit:** there is none, so an age of 500 is accepted.\n\nChanged: `signup/forms.py` validates `email` and `age`; `tests/test_forms.py` covers the valid boundary (age 13) and each rejection.\nVerified: `pytest -q` -> 18 passed.\nNot verified: nothing.\nNeeds you: say if you want duplicate emails rejected, emails trimmed or lower-cased, or an upper age limit."
     }
   ]
 }
