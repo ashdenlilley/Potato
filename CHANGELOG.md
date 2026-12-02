@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.6.4 (2026-12-02)
+
+A `.potato/config.json` that cannot be used is now said out loud, instead of quietly replaced by the defaults.
+
+- **Before:**
+  - A trailing comma or another JSON typo turned `strict` into `gate`, replaced the project's checks with auto-detected ones (or none), and dropped extra protected paths and the loop's caps. Only the agent was told.
+  - A strict session with a failing check could finish green with "nothing to gate on".
+  - A file holding `null` crashed every hook.
+- **Now:**
+  - Reading the settings never throws.
+  - Each problem falls back to the default for that part only, and is named:
+    - a file that cannot be read;
+    - JSON that does not parse;
+    - a top level that is not an object;
+    - a section that is not an object;
+    - an unknown `mode`;
+    - a `checks`, `extraChecks` or `onEdit` that is not a list of checks;
+    - a check entry with no `run` command (it is dropped);
+    - a list setting (`gate.nonCode`, `guard.allow`, `exclude`, `protected`, `tests`, `prose.files`) that is not a list.
+  - One check object on its own still counts as a list of one under `extraChecks`, as before. Under `checks` it is still not a pin, and the project's own checks are still detected, but it is now named. One glob string in a list setting counts as a list of one. A leading byte-order mark is accepted.
+- **Who hears about it:**
+  - **The Stop gate** tells you once per session, whatever its result, without blocking the agent.
+  - **`potato doctor`** names the problem first, and no longer reports "All green" for checks that ran on the defaults.
+  - **The loop** will not start on such a file, before it makes its branch. **The indestructible loop's driver** ends a loop already running rather than run without its caps.
+
 ## 0.6.3 (2026-12-02)
 
 A `.potato/rules.json` that cannot be read no longer passes as clean.

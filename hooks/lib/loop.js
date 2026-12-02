@@ -99,6 +99,9 @@ function ranAgent(input, loop, agent) {
 
 function start(root, opts) {
   if (!git.isRepo(root)) return { error: 'the loop commits every cycle, so it needs a git repository.' };
+  // Checked before the branch is made: nobody watches the loop, so it must not start on settings it cannot read.
+  const unread = rt.loadConfig(root).error;
+  if (unread) return { error: `${unread}. Fix it first: the loop runs unattended on these settings, its caps among them.` };
   const cur = active(root);
   if (cur) return { error: `a ${cur.kind} loop is already running (cycle ${cur.cycle}, ${cur.phase}). End it with /potato loop off first.` };
   // Every cycle commits the whole tree, so anything already in it would be committed under the loop's name.
@@ -427,6 +430,13 @@ async function driveLocked(root, log) {
     if (!loop || !loop.active || loop.kind !== 'indestructible') {
       log(loop && loop.ended ? `loop ended: ${loop.ended.reason}` : 'no indestructible loop is running');
       return;
+    }
+    // Nobody is watching this driver. On settings it cannot read, its caps (loop.maxCost, loop.maxCycles) may be
+    // gone, so it stops rather than run on defaults.
+    const unread = rt.loadConfig(root).error;
+    if (unread) {
+      end(root, loop, `${unread}. Fix it, then start the loop again`);
+      continue;
     }
     const before = `${loop.cycle}:${loop.phase}`;
     log(`cycle ${loop.cycle}, ${loop.phase}: starting a session`);

@@ -32,10 +32,11 @@ function write(dir, files) {
 }
 
 function env(p, extra) {
-  const e = { ...process.env, POTATO_STATE_DIR: p.state, ...(extra || {}) };
+  // The developer's own settings are dropped; what a test sets on purpose is kept.
+  const e = { ...process.env };
   delete e.CLAUDE_PROJECT_DIR;
   delete e.POTATO_MODE;
-  return e;
+  return { ...e, POTATO_STATE_DIR: p.state, ...(extra || {}) };
 }
 
 function hook(p, script, input, extraEnv) {

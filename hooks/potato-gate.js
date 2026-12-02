@@ -385,20 +385,27 @@ async function gate(input, root, sid, cfg, looping) {
   return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
 }
 
-// Rules that cannot be read are not being checked. The human hears it once per session, whatever the gate
-// decided; it never blocks, because the file is protected and may be broken from before the session.
-function unreadRules(root, sid, cfg, res) {
+// Settings or rules that cannot be read mean the checks in force are not the ones the project asked for. The
+// human hears each problem once per session, whatever the gate decided; it never blocks, because both files are
+// protected and may be broken from before the session.
+function unreadConfig(root, sid, cfg, res) {
   if (res.kind === 'off') return;
+  const said = [];
+  if (cfg.error) {
+    const mode = process.env.POTATO_MODE ? ' (the mode comes from POTATO_MODE, not the file)' : '';
+    said.push([cfg.error, `potato: ${cfg.error}. Until it is fixed, potato uses its defaults for those settings${mode}.`]);
+  }
   const { error } = rules.loadRules(root);
-  if (!error) return;
+  if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
+  if (!said.length) return;
   // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
   state.noted = state.noted || [];
-  if (state.noted.includes(error)) return;
-  state.noted.push(error);
+  const fresh = said.filter(([key]) => !state.noted.includes(key));
+  if (!fresh.length) return;
+  for (const [key] of fresh) state.noted.push(key);
   rt.saveSession(root, sid, state);
-  const msg = `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`;
-  res.out = { ...(res.out || {}), systemMessage: [res.out && res.out.systemMessage, msg].filter(Boolean).join('\n') };
+  res.out = { ...(res.out || {}), systemMessage: [res.out && res.out.systemMessage, ...fresh.map(([, msg]) => msg)].filter(Boolean).join('\n') };
 }
 
 rt.run(async () => {
@@ -408,7 +415,7 @@ rt.run(async () => {
   const cfg = rt.loadConfig(root);
   const looping = loop.owns(loop.load(root), sid);
   const res = await gate(input, root, sid, cfg, looping);
-  unreadRules(root, sid, cfg, res);
+  unreadConfig(root, sid, cfg, res);
   const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
   if (out) rt.emit(out);
 });

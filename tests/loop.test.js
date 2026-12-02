@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const { ROOT, project, write, hook, cli, config, sh, FAIL } = require('./helpers');
 
 // Commits are made by the hook, so they need an identity on any machine.
@@ -283,6 +284,33 @@ test('loop indestructible: the driver runs one fresh session per cycle, adds up 
   assert.equal(s.costUsd, 0.5);
   assert.equal(s.goal, 'tidy up');
   assert.match(cli(p, ['loop', 'status']).out, /not running.*maxCycles.*\$0\.50 spent/);
+});
+
+test('loop indestructible: the driver will not run on settings it cannot read, whose caps may be gone', () => {
+  const p = setup({ loop: { maxCost: 0.2 } });
+  write(p.dir, { '.potato/config.json': '{"loop":{"maxCost":0.2},}' }); // a trailing comma
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qam', 'typo']);
+  // Without the checks the driver runs uncapped and never ends: the timeout makes that a failure, not a hang.
+  const env = { ...process.env, POTATO_STATE_DIR: p.state, ...driverEnv(p) };
+  delete env.CLAUDE_PROJECT_DIR;
+  delete env.POTATO_MODE;
+  const run = () => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'potato'), 'loop', 'run'], { cwd: p.dir, encoding: 'utf8', env, timeout: 60000 });
+  const branch = () => sh(p.dir, 'git', ['branch', '--show-current']).trim();
+  const before = branch();
+
+  // Starting: refused before any branch is made, and it says why.
+  const refused = run();
+  assert.equal(refused.status, 1, refused.stdout);
+  assert.match(refused.stderr, /\.potato\/config\.json: is not valid JSON .*Fix it first: the loop runs unattended on these settings/);
+  assert.equal(branch(), before, 'no loop branch was made');
+  assert.equal(fs.existsSync(path.join(p.state, 'loop.json')), false);
+
+  // Running: a loop already under way stops at the next round rather than run without its caps.
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: before, nudges: 0, costUsd: 0 }));
+  const stopped = run();
+  assert.match(stopped.stdout, /loop ended: \.potato\/config\.json: is not valid JSON .*Fix it, then start the loop again/);
+  assert.equal(state(p).costUsd, 0, 'no session was started');
+  assert.doesNotMatch(log(p), /potato loop cycle/);
 });
 
 test('loop indestructible: maxCost is checked after every session', () => {

@@ -110,6 +110,8 @@ function cmdStatus(root) {
 
 function cmdDoctor(root) {
   const cfg = rt.loadConfig(root);
+  // Said first: whatever runs below runs on defaults where the file could not be used.
+  if (cfg.error) console.error(`potato: ${cfg.error}. The checks below use potato's defaults for those settings.`);
   const plan = detect.resolve(root, cfg);
   if (!plan.checks.length) fail('no checks detected. Add them under "checks" in .potato/config.json (potato init creates it).');
   let red = 0;
@@ -128,6 +130,7 @@ function cmdDoctor(root) {
   if (before && green.length && git.fingerprint(root, []) === before) reuse.record(root, before, green);
   for (const g of plan.gaps) console.log(`gap: ${g}`);
   if (red) fail(`${red} check(s) red. The gate will block on these; start from green.`);
+  if (cfg.error) fail('these checks ran green on potato\'s defaults, not on the project\'s settings. Fix .potato/config.json, then run doctor again.');
   console.log('All green. This is the baseline agents are held to.');
 }
 
