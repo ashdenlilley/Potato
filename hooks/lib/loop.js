@@ -21,10 +21,33 @@ const MAX_EMPTY = 3;
 const SESSION_MS = 4 * 3600 * 1000;
 const MAX_FAILURES = 5;
 
+const DRIVER_STALE_MS = 90000;
+const DRIVER_BEAT_MS = 20000;
+
 const file = (root) => path.join(rt.stateDir(root), 'loop.json');
 const logFile = (root) => path.join(rt.stateDir(root), 'loop.log');
-const load = (root) => rt.readJson(file(root), null);
+// A human stop is its own file, which nothing but a stop writes. loop.json is rewritten by the hook and the
+// driver, and a write that read the state just before the stop would otherwise bring the loop back.
+const stopFile = (root) => path.join(rt.stateDir(root), 'loop.stop');
+const lockFile = (root) => path.join(rt.stateDir(root), 'loop.lock');
 const save = (root, loop) => rt.writeJson(file(root), loop);
+
+function stopRequested(root, id) {
+  try {
+    return fs.readFileSync(stopFile(root), 'utf8').trim() === id;
+  } catch {
+    return false;
+  }
+}
+
+function load(root) {
+  const loop = rt.readJson(file(root), null);
+  if (loop && loop.active && stopRequested(root, loop.id)) {
+    loop.active = false;
+    loop.ended = { reason: 'stopped by the human', at: Date.now() };
+  }
+  return loop;
+}
 const pad = (n) => String(n).padStart(3, '0');
 
 function noteRel(cycle, phase) {
@@ -113,6 +136,12 @@ function end(root, loop, reason) {
   rt.logEvent(root, { type: 'loop', event: 'end', cycle: loop.cycle, reason });
 }
 
+function stop(root, loop) {
+  fs.mkdirSync(path.dirname(stopFile(root)), { recursive: true });
+  fs.writeFileSync(stopFile(root), loop.id);
+  end(root, loop, 'stopped by the human');
+}
+
 function describe(loop) {
   if (!loop) return 'potato loop: none has run in this project.';
   const cost = loop.costUsd ? `, $${loop.costUsd.toFixed(2)} spent` : '';
@@ -156,14 +185,15 @@ function prompt(loop) {
   return lines.join('\n');
 }
 
-// Everything in the working tree goes into one commit per cycle, on the loop's branch. Never pushed.
+// The working tree goes into one commit per cycle, on the loop's branch. Never pushed. Cache directories are
+// left out, the same ones `git.status` leaves out when start() checks the tree is clean.
 function commitCycle(root, loop, suffix) {
   const title =
     readNote(root, noteRel(loop.cycle, 'research'))
       .split('\n')
-      .map((l) => l.replace(/^[\s#]+/, '').trim())
+      .map((l) => l.replace(/^[\s#]+/, '').replace(/^cycle\s*\d+\s*[:.-]\s*/i, '').trim())
       .find(Boolean) || 'no research note';
-  const add = spawnSync('git', ['add', '-A'], { cwd: root, encoding: 'utf8' });
+  const add = spawnSync('git', ['add', '-A', '--', '.', ...git.CACHE_DIRS.map((d) => `:(glob,exclude)**/${d}/**`)], { cwd: root, encoding: 'utf8' });
   if (add.status !== 0) return { ok: false, out: add.stderr };
   if (spawnSync('git', ['diff', '--cached', '--quiet'], { cwd: root }).status === 0) return { ok: true };
   const c = spawnSync('git', ['commit', '-q', '-m', `potato loop cycle ${loop.cycle}${suffix}: ${title.slice(0, 72)}`], { cwd: root, encoding: 'utf8' });
@@ -184,6 +214,7 @@ function afterGate(root, sid, cfg, input, res) {
   if (!owns(loop, sid)) return res.out;
   if (res.kind === 'red') return res.out; // the gate is holding the agent; the phase waits for green
 
+  const cycleNow = loop.cycle;
   const said = res.out && res.out.systemMessage;
   const advised = res.out && res.out.hookSpecificOutput && res.out.hookSpecificOutput.additionalContext;
   const letGo = (why) => ({ systemMessage: [said, why].filter(Boolean).join('\n') });
@@ -192,7 +223,7 @@ function afterGate(root, sid, cfg, input, res) {
     const now = load(root);
     return !!now && now.active && now.id === loop.id;
   };
-  const stopped = () => letGo(`potato loop: stopped by the human in cycle ${loop.cycle}.`);
+  const stopped = () => letGo(`potato loop: stopped by the human in cycle ${cycleNow}.`);
   const keep = (reason) => {
     if (!live()) return stopped();
     save(root, loop);
@@ -211,9 +242,12 @@ function afterGate(root, sid, cfg, input, res) {
     save(root, loop);
     return letGo(`potato loop: cycle ${loop.cycle - 1} done; the driver starts cycle ${loop.cycle} in a fresh session.`);
   };
-  // A cycle that ends red is committed as it was, marked, and counted: red must not build on red for long.
+  // Each cycle ends one of three ways: green, red or empty. The "in a row" counts are of that one kind, so a
+  // cycle of either other kind resets them. A red cycle is committed as it was, marked, and counted: red must
+  // not build on red for long.
   const endRed = (why) => {
     loop.redCycles = (loop.redCycles || 0) + 1;
+    loop.emptyCycles = 0;
     const c = commitCycle(root, loop, ' (gate red)');
     if (!c.ok) return finish(`committing the red cycle failed: ${c.out}`);
     if (cfg.loop.maxRedCycles > 0 && loop.redCycles >= cfg.loop.maxRedCycles) return finish(`the gate was red at the end of ${loop.redCycles} cycle(s) in a row`);
@@ -239,13 +273,17 @@ function afterGate(root, sid, cfg, input, res) {
   if (agent && !ranAgent(input, loop, agent)) return nudge(`the potato:${agent} subagent has not run in this phase`);
   loop.nudges = 0;
 
+  const RED_ADVISED = 'The gate was red (advise mode) at the end of the last cycle.';
   if (loop.phase === 'research' && NOTHING.test(note)) {
-    commitCycle(root, loop, ' (nothing worth doing)');
-    return finish('research found nothing worth doing');
+    commitCycle(root, loop, loop.red ? ' (gate red, nothing worth doing)' : ' (nothing worth doing)');
+    return finish(`research found nothing worth doing${loop.red ? ', with the gate still red' : ''}`);
   }
   if (loop.phase === 'challenge' && NONE_SURVIVES.test(note)) {
+    if (loop.red) return endRed(RED_ADVISED);
     commitCycle(root, loop, ' (nothing survived the challenge)');
     loop.emptyCycles = (loop.emptyCycles || 0) + 1;
+    loop.redCycles = 0;
+    delete loop.carry;
     if (loop.emptyCycles >= MAX_EMPTY) return finish(`nothing survived the challenge in ${MAX_EMPTY} cycles in a row`);
     nextCycle(root, loop, input);
     return roundAgain();
@@ -256,7 +294,7 @@ function afterGate(root, sid, cfg, input, res) {
     return keep(prompt(loop));
   }
 
-  if (loop.red) return endRed('The gate was red (advise mode) at the end of the last cycle.');
+  if (loop.red) return endRed(RED_ADVISED);
   const c = commitCycle(root, loop, '');
   if (!c.ok) return nudge(`committing the cycle failed:\n${c.out}\nFix what it reports`);
   loop.redCycles = 0;
@@ -279,15 +317,18 @@ function session(root, loop) {
   const argv = ['-p', '--permission-mode', 'bypassPermissions', '--output-format', 'json'];
   const js = /\.js$/i.test(bin);
   const shell = !js && process.platform === 'win32';
-  const [cmd, args] = js ? [process.execPath, [bin, ...argv]] : [shell && /\s/.test(bin) ? `"${bin}"` : bin, argv];
   const env = { ...process.env, POTATO_LOOP: loop.id };
   // A session started from inside Claude Code would otherwise be taken for a nested one.
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_PROJECT_DIR']) delete env[k];
+  const opts = { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
   return new Promise((resolve) => {
     let out = '';
     let child;
     try {
-      child = spawn(cmd, args, { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell });
+      // Through the shell the command is one string (Node deprecates an argument list with shell: true);
+      // every argument is a fixed word, so only the program's path needs quoting.
+      if (shell) child = spawn([`"${bin}"`, ...argv].join(' '), { ...opts, shell: true });
+      else child = js ? spawn(process.execPath, [bin, ...argv], opts) : spawn(bin, argv, opts);
     } catch (e) {
       resolve({ code: -1, cost: 0, err: e.message });
       return;
@@ -324,13 +365,35 @@ function session(root, loop) {
 
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
 
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === 'EPERM';
+// One driver per loop. The lock is a file the driver keeps touching; one nobody has touched for a while was
+// left by a driver that died, and is taken over. A pid alone cannot say that: Windows reuses them.
+function takeLock(root) {
+  const f = lockFile(root);
+  fs.mkdirSync(path.dirname(f), { recursive: true });
+  for (let i = 0; i < 2; i++) {
+    try {
+      fs.writeFileSync(f, String(process.pid), { flag: 'wx' });
+      const beat = setInterval(() => {
+        try {
+          fs.utimesSync(f, new Date(), new Date());
+        } catch {
+          // gone or locked for a moment; the next beat tries again
+        }
+      }, DRIVER_BEAT_MS);
+      return { release: () => (clearInterval(beat), fs.rmSync(f, { force: true })) };
+    } catch (e) {
+      if (e.code !== 'EEXIST') return { error: `cannot take the driver lock ${f}: ${e.message}` };
+    }
+    let age;
+    try {
+      age = Date.now() - fs.statSync(f).mtimeMs;
+    } catch {
+      continue; // released between the two calls
+    }
+    if (age < DRIVER_STALE_MS) return { error: `a driver is already running this loop (pid ${fs.readFileSync(f, 'utf8').trim()}); two would work the same tree at once.` };
+    fs.rmSync(f, { force: true });
   }
+  return { error: `another driver took the lock ${f} at the same moment.` };
 }
 
 // A read that fails while another process replaces the file is retried, never mistaken for "no loop":
@@ -346,17 +409,24 @@ async function reload(root) {
 
 // Returns an error string when it cannot drive, otherwise runs until the loop ends.
 async function drive(root, log) {
+  const lock = takeLock(root);
+  if (lock.error) return lock.error;
+  try {
+    await driveLocked(root, log);
+    return null;
+  } finally {
+    lock.release();
+  }
+}
+
+async function driveLocked(root, log) {
   const backoff = Number(process.env.POTATO_LOOP_BACKOFF_MS) || 30000;
-  const first = await reload(root);
-  if (first && first.driverPid && first.driverPid !== process.pid && alive(first.driverPid))
-    return `a driver is already running this loop (pid ${first.driverPid}); two would work the same tree at once.`;
-  if (first && first.active) save(root, { ...first, driverPid: process.pid });
   let failures = 0;
   for (;;) {
     let loop = await reload(root);
     if (!loop || !loop.active || loop.kind !== 'indestructible') {
       log(loop && loop.ended ? `loop ended: ${loop.ended.reason}` : 'no indestructible loop is running');
-      return null;
+      return;
     }
     const before = `${loop.cycle}:${loop.phase}`;
     log(`cycle ${loop.cycle}, ${loop.phase}: starting a session`);
@@ -364,7 +434,7 @@ async function drive(root, log) {
     loop = await reload(root);
     if (!loop) {
       log('the loop state could not be read after the session; stopping the driver');
-      return null;
+      return;
     }
     loop.costUsd = (loop.costUsd || 0) + r.cost;
     save(root, loop);
@@ -400,4 +470,4 @@ function spawnDriver(root) {
   return child.pid;
 }
 
-module.exports = { PHASES, load, active, owns, start, end, describe, prompt, afterGate, drive, spawnDriver, logFile, noteRel };
+module.exports = { PHASES, load, active, owns, start, end, stop, describe, prompt, afterGate, drive, spawnDriver, logFile, noteRel };

@@ -29,7 +29,7 @@ rt.run(async () => {
       const cur = loop.active(root);
       if (/^(off|stop)$/i.test(arg)) {
         if (!cur) return tell('potato loop: none is running.');
-        loop.end(root, cur, 'stopped by the human');
+        loop.stop(root, cur);
         return tell(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). ${cur.kind === 'indestructible' ? 'The session it is running finishes its turn and is not continued. ' : ''}The work is on branch ${cur.branch}.`);
       }
       if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(root)));

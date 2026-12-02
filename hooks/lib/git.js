@@ -21,7 +21,8 @@ function head(root) {
 }
 
 // Directories tools fill as a side effect of running. Never the agent's work, even when a repository forgets to ignore them.
-const CACHES = /(^|\/)(__pycache__|\.pytest_cache|\.ruff_cache|\.mypy_cache|\.tox|\.venv|node_modules|\.next|\.turbo)(\/|$)/;
+const CACHE_DIRS = ['__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache', '.tox', '.venv', 'node_modules', '.next', '.turbo'];
+const CACHES = new RegExp(`(^|/)(${CACHE_DIRS.map((d) => d.replace(/\./g, '\\.')).join('|')})(/|$)`);
 
 // [{ code: 'M'|'A'|'D'|'R'|'?', path }] for the working tree vs HEAD.
 function status(root) {
@@ -183,4 +184,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHES, git, isRepo, head, status, changedSince, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };

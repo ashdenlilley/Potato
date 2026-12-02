@@ -1,6 +1,6 @@
 {
   "name": "potato",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "description": "Feedback loops that let Claude Code agents run unattended: every edit is checked, the agent cannot finish while lint, types or tests are red, checks cannot be weakened, and every human correction is promoted up the pyramid into a check.",
   "author": {
     "name": "Ashden Lilley",
