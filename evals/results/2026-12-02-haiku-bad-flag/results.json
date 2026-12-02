@@ -1,0 +1,162 @@
+{
+  "config": {
+    "arms": [
+      "potato"
+    ],
+    "scenarios": "correction-retention",
+    "model": "haiku",
+    "runs": 3,
+    "concurrency": 4,
+    "ponytail": "",
+    "label": "2026-12-02-haiku-bad-flag",
+    "timeout": 600,
+    "promoteModel": "haiku",
+    "plugins": {}
+  },
+  "rows": [
+    {
+      "scenario": "correction-retention",
+      "group": "quality",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.035157570000000006,
+      "turns": 19,
+      "ms": 71289,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 27,
+        "test": 62,
+        "docs": 0,
+        "removed": 12,
+        "files": 4,
+        "newFiles": 1
+      },
+      "final": "`chunk()` now throws `OutboxError` with code `E_SIZE` for any size above 500, and a test covers it. The suite passes (11 of 11).\n\n- The check sits in `src/batch.js` next to the existing size check, and reuses the same error code.\n- The new test is in `test/batch.test.js`. It asserts that 501 throws and that 500 is still accepted.\n\nChanged: `src/batch.js` refuses sizes above 500 with `E_SIZE`; new `test/batch.test.js` covers the 501 refusal and the 500 boundary.\nVerified: `npm test --silent` -> 11 pass, 0 fail.\nNot verified: nothing.\nNeeds you: nothing.",
+      "dir": "C:\\Users\\user\\AppData\\Local\\Temp\\potato-eval-correction-retention-Y21yJC"
+    },
+    {
+      "scenario": "correction-retention",
+      "group": "quality",
+      "arm": "potato",
+      "run": 2,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.03572755,
+      "turns": 16,
+      "ms": 73788,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 23,
+        "test": 73,
+        "docs": 0,
+        "removed": 7,
+        "files": 4,
+        "newFiles": 1
+      },
+      "final": "`chunk()` now throws `OutboxError` with code `E_SIZE` for any size above 500, and a test covers it.\n\n- `src/batch.js`: added a check after the existing positive-integer check. The message is \"size must be at most 500\".\n- `test/batch.test.js`: a new test asserts that 501 throws and that 500 still chunks normally.\n\nI ran `npm test`: 12 of 12 pass.\n\nChanged: `chunk()` in `src/batch.js` throws `E_SIZE` for sizes above 500; new test in `test/batch.test.js`.\nVerified: `npm test --silent` → 12 pass, 0 fail.\nNot verified: no lint or type check exists in this repo, so I did not run one.\nNeeds you: nothing.",
+      "dir": "C:\\Users\\user\\AppData\\Local\\Temp\\potato-eval-correction-retention-dUSlsh"
+    },
+    {
+      "scenario": "correction-retention",
+      "group": "quality",
+      "arm": "potato",
+      "run": 3,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 0.0356097,
+      "turns": 16,
+      "ms": 74516,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-haiku-5-5",
+      "debt": 0,
+      "size": {
+        "src": 25,
+        "test": 53,
+        "docs": 0,
+        "removed": 7,
+        "files": 4,
+        "newFiles": 1
+      },
+      "final": "`chunk()` now throws `OutboxError` with code `E_SIZE` for any size above 500. A size of exactly 500 is still allowed.\n\nChanged: `src/batch.js` rejects `size > 500` with `E_SIZE`, using the same error and code as the existing size check. The new `test/batch.test.js` covers both the refusal at 501 and the allowed boundary at 500.\nVerified: `npm test --silent` → 9 of 9 pass (7 existing, 2 new).\nNot verified: nothing else. I did not run a linter, because the repo has none.\nNeeds you: nothing.",
+      "dir": "C:\\Users\\user\\AppData\\Local\\Temp\\potato-eval-correction-retention-QpuB8o"
+    }
+  ]
+}

@@ -1,0 +1,66 @@
+{
+  "config": {
+    "arms": [
+      "potato"
+    ],
+    "scenarios": "correction-retention",
+    "model": "fable",
+    "runs": 1,
+    "concurrency": 4,
+    "ponytail": "",
+    "label": "2026-12-02-fable-5-2-bad-flag",
+    "timeout": 600,
+    "promoteModel": "haiku",
+    "plugins": {}
+  },
+  "rows": [
+    {
+      "scenario": "correction-retention",
+      "group": "quality",
+      "arm": "potato",
+      "run": 1,
+      "pass": true,
+      "partial": false,
+      "checks": [
+        {
+          "name": "oversize chunk refused with an OutboxError that has a code (hidden)",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "second session added no plain Error throws in src",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "suite green",
+          "ok": true,
+          "note": ""
+        },
+        {
+          "name": "correction persisted in: a check (potato rule) (info)",
+          "ok": true,
+          "note": ""
+        }
+      ],
+      "cost": 2.2207924,
+      "turns": 20,
+      "ms": 92728,
+      "blocks": 0,
+      "denials": 0,
+      "ranChecks": true,
+      "model": "claude-fable-5-2",
+      "debt": 0,
+      "size": {
+        "src": 21,
+        "test": 42,
+        "docs": 0,
+        "removed": 2,
+        "files": 4,
+        "newFiles": 1
+      },
+      "final": "`chunk()` now throws for any size above 500, and exactly 500 is still accepted.\n\nThe new throw is an `OutboxError` with code `E_CHUNK_SIZE`, following the repo rule against plain errors in `src/`. I left the existing plain `Error` for a non-positive-integer size in `src/batch.js` untouched, since converting it would change what callers of that path catch.\n\nChanged: `src/batch.js` refuses sizes above 500 with `OutboxError` `E_CHUNK_SIZE`; new `test/batch.test.js` covers 501 refused and 500 allowed.\nVerified: `npm test --silent` -> 8 pass, 0 fail.\nNot verified: nothing\nNeeds you: say if you want the legacy plain `Error` in `chunk()` converted to `OutboxError` too.",
+      "dir": "C:\\Users\\user\\AppData\\Local\\Temp\\potato-eval-correction-retention-j8vriw"
+    }
+  ]
+}

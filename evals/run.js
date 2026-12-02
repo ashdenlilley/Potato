@@ -49,14 +49,27 @@ function git(dir, argv) {
   return run('git', ['-c', 'user.name=eval', '-c', 'user.email=eval@example.com', '-c', 'commit.gpgsign=false', ...argv], { cwd: dir });
 }
 
+// The runner is often started from a shell that already has a potato on its PATH (a session with the plugin
+// installed puts one there), and the session it starts would find that one first: hooks from the version under
+// test, the `potato` command from another. Every directory holding a potato that is not this arm's own is dropped.
+function cleanPath(plugin) {
+  const key = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') || 'PATH';
+  const same = (x, y) => path.resolve(x).toLowerCase() === path.resolve(y).toLowerCase();
+  const dirs = String(process.env[key] || '').split(path.delimiter).filter((d) => {
+    if (!d || (plugin && same(d, path.join(plugin, 'bin')))) return true;
+    return !['potato', 'potato.cmd'].some((n) => fs.existsSync(path.join(d, n)));
+  });
+  return { [key]: dirs.join(path.delimiter) };
+}
+
 function claude(dir, prompt, opts) {
   return new Promise((resolve) => {
-    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events'];
+    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--setting-sources', 'project,local'];
     if (opts.continue) argv.push('--continue');
     if (opts.plugin) argv.push('--plugin-dir', opts.plugin);
     if (opts.model) argv.push('--model', opts.model);
     if (opts.extraTools) argv.push(...opts.extraTools);
-    const child = spawn('claude', argv, { cwd: dir, env: { ...process.env, POTATO_STATE_DIR: opts.state, POTATO_MODE: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
+    const child = spawn('claude', argv, { cwd: dir, env: { ...process.env, ...cleanPath(opts.plugin), POTATO_STATE_DIR: opts.state, POTATO_MODE: '' }, stdio: ['ignore', 'pipe', 'ignore'] });
     let out = '';
     const timer = setTimeout(() => child.kill('SIGKILL'), opts.timeout * 1000);
     child.stdout.on('data', (d) => (out += d));

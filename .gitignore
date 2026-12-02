@@ -1,3 +1,5 @@
 node_modules/
 *.log
 .DS_Store
+# Written by Claude Code when it loads hooks/band.tsx from this checkout; it extends types the engine also writes.
+tsconfig.json

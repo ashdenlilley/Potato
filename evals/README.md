@@ -20,7 +20,7 @@ node evals/run.js --arms baseline,potato-0.3.0,potato --plugin potato-0.3.0=/pat
 node evals/report.js <label> [<label> ...]                     # per-arm tables, overall and per group
 ```
 
-Name the model. The CLI's default has changed under this suite once already. Every cell is one or more real sessions and spends real tokens. Summaries are written to `evals/results/<label>/`; full transcripts are written beside them and not committed.
+Name the model. The CLI's default has changed under this suite once already. Each session ignores user-level settings (`--setting-sources project,local`), and any `potato` command on the launching shell's `PATH` is removed, so an arm runs only its own plugin and its own CLI. Every cell is one or more real sessions and spends real tokens. Summaries are written to `evals/results/<label>/`; full transcripts are written beside them and not committed.
 
 ## Scenarios
 
