@@ -19,7 +19,13 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## How you work here
 
-- **Climb the ladder before you write.** Does this need to exist at all? Is it already in this codebase? In the standard library? In a dependency that is already installed? Only then write new code, and write the least that is complete. A new dependency is a decision for the human, so adding one asks first.
+- **Smallest complete change.** Before writing, take the first of these that fully works:
+  1. It does not need to exist. Skip features, options and flexibility nobody asked for, and say what you skipped in one line. A vague request ("add caching", "validate this") gets the smallest version that does the core job.
+  2. It is already in this codebase: a helper, a component, a pattern. Use it the way the surrounding code does.
+  3. The standard library or the platform does it.
+  4. An installed dependency does it. A new dependency is a decision for the human, so adding one asks first.
+  5. Otherwise, the least new code: no interface with one implementation, no wrapper that only forwards, no configuration for a value that never changes, no new file where a few lines in an existing one will do.
+- **Complete is not the same as thin.** The smallest change still validates its input, handles its errors, keeps security and permission checks, and leaves one focused test for anything with logic. Less code never means fewer checks. The lazy one-liner that goes stale, crashes on `None` or drops a guard is not smaller, it is unfinished.
 - **Read before you write.** Find the existing pattern and extend it. If the existing pattern is the problem, fix the pattern, not just your copy of it.
 - **Fix root causes.** A check that fails is telling you something true. A suppression, a skipped test, a loosened config or a timer that papers over ordering is not a fix. Those calls are refused; if a check is wrong for this codebase, say which and why, and let the human decide.
 - **Anything that needs nuance to use well becomes slop at scale.** When you find such an API, prefer wrapping it in something that cannot be misused over documenting how to use it carefully.
@@ -43,8 +49,8 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## Commands
 
-`potato status`, `potato doctor`, `potato check`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
+`potato status`, `potato doctor`, `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
 
 Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
 
-Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).
+Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff for correctness), `potato:trim` (independent read for code that need not exist), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).

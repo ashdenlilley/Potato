@@ -6,7 +6,7 @@ const rt = require('./lib/runtime');
 const instructions = require('./lib/instructions');
 
 const READ_ONLY = /^(Explore|Plan|claude-code-guide|statusline-setup|web-fetch)$/i;
-const OWN_FORMAT = /^(potato:)?reviewer$/i;
+const OWN_FORMAT = /^(potato:)?(reviewer|trimmer)$/i;
 
 rt.run(async () => {
   const input = await rt.readStdin();

@@ -196,6 +196,36 @@ test('status line: shows mode and the last gate result, through the stable launc
   assert.match(line(), /✗ red.* 1\/5/);
 });
 
+test('size: the gate tells the human how much was written, and `potato size` gives the same to the agent', () => {
+  const p = project({ 'src/a.js': 'export const a = 1;\n', 'package.json': '{"dependencies":{"x":"1"}}\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'cfg']);
+  start(p);
+  write(p.dir, {
+    'src/a.js': 'export const a = 1;\nexport const b = 2;\nexport const c = 3;\n',
+    'src/new.js': 'export const d = 4;\n\nexport const e = 5;\n',
+    'tests/a.test.js': 'test("a", () => {});\n',
+    'README.md': 'docs do not count\n',
+    'package.json': '{"dependencies":{"x":"1","left-pad":"1"}}\n',
+  });
+  const green = stop(p, REPORT);
+  assert.match(green.json.systemMessage, /✓ unit \([\d.]+s\) · \+5 source, \+1 test lines in 4 files/);
+  const size = cli(p, ['size']);
+  assert.match(size.out, /\+5 source lines, \+1 test lines, in 4 file\(s\) \(uncommitted\)/);
+  assert.match(size.out, /New files: .*src\/new\.js/);
+  assert.match(size.out, /New dependencies: left-pad/);
+});
+
+test('the trimmer keeps its own report format, like the reviewer', () => {
+  const p = project();
+  start(p);
+  assert.equal(hook(p, 'potato-subagent.js', { hook_event_name: 'SubagentStart', agent_type: 'potato:trimmer' }).json, null);
+  const text = ctx(start(p));
+  assert.match(text, /Smallest complete change/);
+  assert.match(text, /Complete still means validated input, handled errors and one focused test/);
+});
+
 test('this repository keeps its own rule: the vendored runner uses only Node built-ins', () => {
   const src = fs.readFileSync(path.join(ROOT, 'hooks/lib/rules.js'), 'utf8');
   const required = [...src.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);

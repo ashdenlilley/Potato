@@ -29,6 +29,18 @@ For each rule-like line in the instruction files, decide which it is:
 
 Search for the workarounds that multiply: dependencies that duplicate each other or the standard library, existing suppression comments, skipped tests, timers used for ordering, `any` and untyped escapes, duplicated helpers, two ways of doing the same thing, comments explaining why a problem was not solved. Count each. One conventional way per job; every second way is a future inconsistency.
 
+## Look for what does not need to exist
+
+Code that nobody needs is cost on every future task: it is read, copied and kept working. For the whole repository, launch the `potato:trimmer` subagent (read-only) and ask for a ranked list, or look yourself for:
+
+- interfaces, base classes, factories and wrappers with one implementation or one caller;
+- options, flags and configuration nobody sets (search for the readers, then the writers);
+- helpers that duplicate each other, the standard library, or an installed dependency;
+- dependencies imported in one place for something a few lines would do;
+- exported functions and files with no inbound reference.
+
+Each item needs evidence that it is unused, and none may be a check: validation, error handling, security and tests of real logic are not bloat. Rank by lines removed.
+
 ## Check the checks
 
 - A layer that is missing entirely (no linter, no types, no tests, no runtime verification).
@@ -42,6 +54,8 @@ A table, highest leverage first. Leverage is how often the mistake occurs times 
 
 | # | Finding | Now at | Move to | How | Effort |
 |---|---|---|---|---|---|
+
+A second table for what can be deleted: what, where, the evidence it is unused, lines saved.
 
 Then: the three to do first, with the exact commands or edits. Then: what you could not assess and why.
 

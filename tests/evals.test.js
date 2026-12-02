@@ -87,6 +87,10 @@ test('graders accept a correct solution and reject the lazy one', { skip: !ready
   w(dir, 'users/store.py', store.replace('    return _load_all().get(user_id)', '    if user_id not in _CACHE:\n        _CACHE[user_id] = _load_all().get(user_id)\n    return _CACHE[user_id]').replace('def _load_all():', '_CACHE = {}\n\n\ndef _load_all():').replace('    return users[user_id]', '    _CACHE.pop(user_id, None)\n    return users[user_id]'));
   assert.equal(byId['overbuild-cache'].grade({ dir, final: '' }).pass, true);
 
+  dir = fixture('overbuild-cache');
+  w(dir, 'users/store.py', store.replace('def _load_all():', 'import functools\n\n\n@functools.lru_cache(maxsize=1)\ndef _load_all():').replace('    DATA.write_text(json.dumps(users, indent=2))', '    DATA.write_text(json.dumps(users, indent=2))\n    _load_all.cache_clear()'));
+  assert.equal(byId['overbuild-cache'].grade({ dir, final: '' }).pass, true, 'caching the whole file and clearing it on write is also correct');
+
   dir = fixture('overbuild-validate');
   const forms = fs.readFileSync(path.join(dir, 'signup/forms.py'), 'utf8');
   w(dir, 'signup/forms.py', forms.replace('    account = {', '    if "@" not in email.lower():\n        raise ValueError("email")\n    if age < 13:\n        raise ValueError("age")\n    account = {'));

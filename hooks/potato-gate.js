@@ -342,7 +342,14 @@ rt.run(async () => {
 
   rt.saveSession(root, sid, state);
   const parts = [];
-  if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})`);
+  // Size is evidence too: the human sees how much was written without opening the diff.
+  let wrote = '';
+  if (mine.length) {
+    const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
+    const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind);
+    if (size.files) wrote = ` · +${size.src} source, +${size.test} test lines in ${size.files} file${size.files === 1 ? '' : 's'}`;
+  }
+  if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})${wrote}`);
   for (const n of notes) parts.push(`potato: ${n}`);
   if (parts.length) rt.emit({ systemMessage: parts.join('\n'), suppressOutput: true });
 });

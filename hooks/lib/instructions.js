@@ -6,14 +6,16 @@ const path = require('path');
 const ledger = require('./ledger');
 const { loadRules } = require('./rules');
 
-const PYRAMID = `The pyramid. Push every fix as high as it will go; cost rises as you go down.
-1 codebase: make the mistake impossible to write (types, API shape, one paved path, delete the bad example others would copy).
-2 static: a lint rule, type, test or CI check that fails when it is written. \`potato rule add\` bans a pattern in one command.
-3 verification: run it and keep the proof (test output, trace, screenshot).
+const PYRAMID = `The pyramid. Push every fix as high as it holds; cost rises downward.
+1 codebase: make the mistake unwritable (types, API shape, one paved path, delete the bad example).
+2 static: a lint rule, type, test or CI check. \`potato rule add\` bans a pattern in one command.
+3 verification: run it and keep the proof.
 4 prose: CLAUDE.md, AGENTS.md, skills. Only for judgment no check can express.
-5 human review: last resort. The human should read evidence, not every line.`;
+5 human review: last resort; the human reads evidence, not every line.`;
 
-const LADDER = 'Before writing: does it need to exist? Is it already in this codebase, the standard library, or an installed dependency? Extend what exists.';
+// Less code, never fewer checks. The second sentence is there so that "smallest" is not read as "thinnest".
+const LADDER = `Smallest complete change. Take the first that fully works: not needed, so skip it and say so in a line; already in this codebase, so use it as the code around it does; the standard library; an installed dependency; otherwise the least new code. No options, abstractions, files or flexibility nobody asked for.
+Complete still means validated input, handled errors and one focused test for anything with logic.`;
 
 const LOOP = {
   advise: `Loop (advise: nothing blocks, but treat feedback as if it did):
@@ -23,20 +25,23 @@ const LOOP = {
   gate: `Loop:
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions and skipped tests (lint-disable comments, ts-ignore, type: ignore, .skip) are refused. Edits to check config or CI, and new dependencies, ask the human first.`,
-  strict: `Loop (strict: nobody is watching, so nothing waits for approval):
+- New suppressions and skipped tests are refused. Edits to check config or CI, and new dependencies, ask the human first.`,
+  strict: `Loop (strict: nobody is watching):
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions, skipped tests, new dependencies, and edits to check config or CI are all refused. If one is truly needed, stop and say so.`,
+- New suppressions, skipped tests, new dependencies, and edits to check config or CI are refused. If one is needed, stop and say so.`,
 };
 
-const RATCHET = `Ratchet:
-- A human correction is logged as c-<id>. Apply it, promote it to the highest layer that holds it, and record where:
+const PROMOTE_NOW = `- A human correction is logged as c-<id>. Apply it, promote it as high as it holds, and record where:
   \`potato ledger resolve <id> --layer codebase|static|verification|prose|human --ref <file|rule:id> --lesson "<one line>"\`
-  (prose and human need --why-not; \`potato ledger dismiss <id>\` if it was not a correction; \`potato ledger add\` for a mistake you caught yourself.)
-- A shortcut you knowingly take goes in the debt ledger, not a comment: \`potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"\`.`;
+  (prose/human need --why-not. Not a correction: \`potato ledger dismiss <id>\`. Caught it yourself: \`potato ledger add\`.)`;
 
-const REPORT = `Report. When you changed files, end with these four labelled lines; the gate checks for them:
+const PROMOTE_LATER =
+  '- A human correction is logged as c-<id> in .potato/backlog/ and becomes a check in a later run. Apply it now and carry on; do not promote it in this session.';
+
+const DEBT = '- A knowing shortcut goes in the debt ledger, not a comment: `potato debt add --what "<shortcut>" --upgrade "<when to fix it>"`.';
+
+const REPORT = `Report. After changing files, end with these four labelled lines (the gate checks):
 Changed: <what, in a line>
 Verified: <what you ran -> result, or "left to the gate">
 Not verified: <what you did not check, or "nothing">
@@ -91,9 +96,7 @@ function full(mode, root, cfg, plan) {
     cfg.gate.preexisting === 'report'
       ? LOOP[mode].replace('You cannot finish while lint, types or tests are red.', 'You cannot finish with a lint, type or test failure this session introduced. Failures that were already there are reported to the human, not yours to fix unless asked.')
       : LOOP[mode],
-    cfg.ratchet.promote === 'later'
-      ? RATCHET.replace(/^- A human correction[\s\S]*?caught yourself\.\)$/m, '- A human correction is logged as c-<id> in .potato/backlog/ and becomes a check in a later run. Apply it now and carry on; do not promote it in this session.')
-      : RATCHET,
+    `Ratchet:\n${cfg.ratchet.promote === 'later' ? PROMOTE_LATER : PROMOTE_NOW}\n${DEBT}`,
     cfg.report.required && mode !== 'advise' ? REPORT : REPORT.split('\n').slice(-1)[0],
     `\`potato\` not on PATH? Run \`node "${path.join(__dirname, '..', '..', 'bin', 'potato')}"\` instead.`,
     status(root, cfg, plan),

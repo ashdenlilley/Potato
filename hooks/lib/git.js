@@ -107,6 +107,40 @@ function changedLineCount(root, base, paths) {
   return n;
 }
 
+// How much was written since `base`, for the human: lines added to source and to tests, and files touched.
+// `kind(path)` says which a path is ('src' | 'test' | null to leave it out).
+function addedByKind(root, base, paths, kind) {
+  const out = { src: 0, test: 0, files: 0 };
+  const list = (paths || []).slice(0, 400);
+  if (!list.length) return out;
+  const want = new Set(list);
+  const counted = new Set();
+  const add = (p, n) => {
+    const k = kind(p);
+    if (!k) return;
+    out[k] += n;
+    counted.add(p);
+  };
+  const b = validBase(root, base);
+  if (b) {
+    for (const row of git(root, ['diff', '--numstat', '--no-renames', b, '--', ...list]).out.split('\n')) {
+      const m = row.match(/^(\d+)\t\d+\t(.+)$/);
+      if (m) add(m[2], Number(m[1]));
+    }
+  }
+  for (const s of status(root)) {
+    if (s.code !== '?' || !want.has(s.path)) continue;
+    try {
+      const buf = fs.readFileSync(path.join(root, s.path));
+      if (buf.length < 1024 * 1024 && !buf.subarray(0, 8000).includes(0)) add(s.path, buf.toString('utf8').split('\n').filter((l) => l.trim()).length);
+    } catch {
+      // Unreadable untracked file: skip.
+    }
+  }
+  out.files = counted.size;
+  return out;
+}
+
 // Changes whenever the tree's content changes. Untracked files contribute size + mtime;
 // before the first commit there is no HEAD to diff against, so every file does.
 function fingerprint(root, touched) {
@@ -137,4 +171,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { git, isRepo, head, status, changedSince, committedSince, changedLineCount, fingerprint, validBase };
+module.exports = { git, isRepo, head, status, changedSince, committedSince, changedLineCount, addedByKind, fingerprint, validBase };

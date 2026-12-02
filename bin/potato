@@ -15,6 +15,7 @@ const ledger = require(path.join(lib, 'ledger'));
 const instructions = require(path.join(lib, 'instructions'));
 const summary = require(path.join(lib, 'summary'));
 const prose = require(path.join(lib, 'prose'));
+const deps = require(path.join(lib, 'deps'));
 
 const HELP = `potato: push every fix up the pyramid.
 
@@ -39,6 +40,8 @@ const HELP = `potato: push every fix up the pyramid.
 
   potato prose                          lint CLAUDE.md / AGENTS.md / .claude/rules: dead references, duplicates,
                                         over budget (fail); rules that could be checks (listed)
+
+  potato size [--base <ref>]            how much the current change adds: source and test lines, files, new dependencies
 
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
 `;
@@ -296,6 +299,36 @@ function cmdProse(root) {
   console.log(`potato: ${files.join(', ')} clean (${candidates.length} line(s) that could move up the pyramid).`);
 }
 
+function cmdSize(root, flags) {
+  const cfg = rt.loadConfig(root);
+  let base = typeof flags.base === 'string' ? flags.base : null;
+  if (base) {
+    const mb = git.git(root, ['merge-base', base, 'HEAD']);
+    if (!mb.ok) fail(`cannot find a merge base with "${base}".`);
+    base = mb.out.trim();
+  }
+  const ref = git.validBase(root, base);
+  const changed = git.changedSince(root, base).filter((c) => c.code !== 'D');
+  const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
+  const size = git.addedByKind(root, base, changed.map((c) => c.path), kind);
+  const fresh = changed.filter((c) => c.code === 'A' && kind(c.path)).map((c) => c.path);
+  const added = [];
+  for (const c of changed) {
+    if (!deps.isManifest(c.path)) continue;
+    const before = ref ? git.git(root, ['show', `${ref}:${c.from || c.path}`]).out : '';
+    let after;
+    try {
+      after = fs.readFileSync(path.join(root, c.path), 'utf8');
+    } catch {
+      after = '';
+    }
+    added.push(...deps.added(c.path, before, after));
+  }
+  console.log(`+${size.src} source lines, +${size.test} test lines, in ${size.files} file(s)${typeof flags.base === 'string' ? ` since ${flags.base}` : ' (uncommitted)'}.`);
+  if (fresh.length) console.log(`New files: ${fresh.join(', ')}`);
+  if (added.length) console.log(`New dependencies: ${added.join(', ')}`);
+}
+
 async function cmdSummary(root, flags) {
   process.stdout.write(summary.toMarkdown(summary.build(root)));
   if (!flags.publish) return;
@@ -317,6 +350,7 @@ async function main() {
   if (cmd === 'ledger') return cmdLedger(root, pos.shift(), pos, flags);
   if (cmd === 'debt') return cmdDebt(root, pos.shift(), pos, flags);
   if (cmd === 'prose') return cmdProse(root);
+  if (cmd === 'size') return cmdSize(root, flags);
   if (cmd === 'summary') return cmdSummary(root, flags);
   fail(`unknown command "${cmd}". Run \`potato help\`.`);
 }
