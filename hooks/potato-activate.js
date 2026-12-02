@@ -63,5 +63,9 @@ rt.run(async () => {
     const m = map.build(root, { maxLines: cfg.map.maxLines });
     if (m) text += `\n\n${m}`;
   }
+  if (keep && input.source === 'compact') {
+    const facts = instructions.carried(root, sid, state);
+    if (facts) text += `\n\nCarried across compaction by potato (read from disk, not from the summary):\n${facts}`;
+  }
   rt.emitContext('SessionStart', text);
 });

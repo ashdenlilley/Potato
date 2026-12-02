@@ -210,7 +210,7 @@ test('promote=later: a correction goes to the committed backlog and does not hol
   assert.match(cli(p, ['ledger', 'open']).out, new RegExp(`${id}.*backlog`));
   assert.match(ctx(start({ ...p, sid: 's2' })), /Backlog: 1 correction/);
 
-  cli(p, ['rule', 'add', '--id', 'no-var', '--pattern', '\\bvar\\s', '--message', 'Use const or let; var is function-scoped and hoisted.']);
+  cli(p, ['rule', 'add', '--id', 'no-var', '--pattern', '\\bvar\\s', '--message', 'Use const or let; var is function-scoped and hoisted.', '--bad', 'var x = 1']);
   const r = cli(p, ['ledger', 'resolve', id, '--layer', 'static', '--ref', 'rule:no-var', '--lesson', 'no var']);
   assert.equal(r.code, 0, r.err);
   assert.ok(!fs.existsSync(path.join(p.dir, '.potato/backlog', `${id}.json`)));

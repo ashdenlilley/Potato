@@ -1,5 +1,38 @@
 # Changelog
 
+## 0.5.0 (2026-12-02)
+
+Chosen from a review of twenty techniques for agent code quality and cost. Most were rejected: the failures they target did not occur in the 740-run suite, and every defect that suite did find was a guard refusing legitimate work. What follows closes gaps in checks potato already had, stops work being done twice, and adds no new refusals beyond three skip markers.
+
+Gaps closed:
+
+- The PowerShell tool is guarded and folded like Bash. Before, no hook matched it, so on Windows a suppression, a test deletion, a check-config write or a `--no-verify` sent through PowerShell was not seen until the Stop gate. Its cmdlets and aliases, here-strings and backslash paths are read.
+- Skips that were missed are refused: Go `.Skip()`, `.Skipf()` and `.SkipNow()`, `pytest.skip()` and `pytest.xfail()` calls, `self.skipTest()`, `raise SkipTest`, `@pytest.mark.xfail`, `unittest.expectedFailure`. The call forms count only in test files, where they can mean nothing else. `guard.allow` takes the new ids `go-skip` and `py-skip-call`.
+- `potato rule add` requires `--bad`, one line the rule must catch. A rule that was never tried against its mistake can protect nothing and still be recorded as a lesson.
+- With `gate.scope: "changed"`, a session never ran the whole suite again after its first green gate. `gate.fullEvery` (default 5) makes the gate after that many scoped green ones a full run.
+
+- On Windows, saving a state file failed outright when another process was reading it at that moment, because Windows will not replace an open file. A hook that hit it crashed and its checks did not run; the background baseline run for `gate.preexisting: "report"` died silently. Found as an intermittent test failure while building this release. The save now retries for the few milliseconds the reader needs.
+
+Less work done twice:
+
+- `gate.reuse` (default on): what `potato doctor` ran green is not run again at the gate while the tree is the one doctor saw. Doctor uses the gate's own runner, environment and timeout, and the gate's line marks each reused result. A first design also accepted the agent's own run of a check command; the independent review of this release showed three ways that passed a red check as green (a command that only mentions doctor, `diff` and `grep` reaching the success hook with a non-zero exit, and a check that fails only under the gate's `CI=1`), so nothing is inferred from shell commands.
+- When the same failures come back after a change, the block says so once and points at `git diff <session start>`. The attempt budget is unchanged.
+
+Context:
+
+- Across a compaction the files the session changed, the last gate result and open corrections are given to the summary (`PreCompact`) and read back from disk afterwards (`SessionStart`).
+- Every character a hook hands the model is counted per session. `potato doctor --tokens` reports it by hook, with what folding kept out and how many check runs were reused.
+
+For the human:
+
+- The gate mentions, once each and never as a block: assertions changed or removed in existing tests, a new test file with no assertion, source files deleted, and debugger statements or `.orig`, `.rej`, `.bak` files left behind.
+- `potato doctor --rules` lists useful lint rules the project's own linter has switched off (ESLint `no-empty`, `no-debugger`, unused variables, `no-explicit-any`; Ruff `E722`, `BLE001`, `S110`, `F841`, `T100`; golangci-lint `errcheck`). Nothing is enforced by potato: once on, the linter holds them on every edit.
+- The status line shows the session's cost and context fill, and what potato itself added to and kept out of the context. On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are a band above the prompt, with buttons for the reviewer and the trim review; `/potato-band` hides it.
+
+Not done, and why: a guard on error-swallowing code (it would refuse the correct answer to our own `swallowed-errors` scenario), clone detection, a re-read cache (Claude Code has one), a performance-measurement requirement, and a requirements checklist. A per-edit type check stays a manual `onEdit` entry.
+
+Not yet run through the live evals. Everything above has unit and end-to-end hook tests; the band has tests against the engine. PowerShell coverage and the band have not been used in a live session.
+
 ## 0.4.0 (2026-12-02)
 
 - The injected ladder is stronger: an ordered path to the smallest complete change, with the clause that complete still means validated input, handled errors and a focused test.

@@ -17,7 +17,9 @@ const DEFAULTS = {
   // skipNonCode: a docs-only change since the last green gate does not re-run the checks.
   // scope: 'changed' runs every check in full until the suite has been green once in the session, then each
   // check's scoped form where it has one; 'full' always runs the whole command.
-  gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: true, nonCode: [], scope: 'changed' },
+  // reuse: a green run of a gate check that the agent made itself, on a tree unchanged since, is not run again.
+  // fullEvery: after this many scoped green gates the next one runs every check in full (0 = never again).
+  gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: true, nonCode: [], scope: 'changed', reuse: true, fullEvery: 5 },
   // promote: 'now' has the agent turn a correction into a check in the same session; 'later' logs it to .potato/backlog/.
   ratchet: { promote: 'now' },
   guard: { allow: [], exclude: [], protected: [], tests: [], dependencies: 'ask' },
@@ -78,6 +80,9 @@ const TESTS = [
   'e2e/**',
 ];
 
+// The hook's own input, kept so emit() can say which session an injection belongs to.
+let seen = null;
+
 function readStdin(ms) {
   return new Promise((resolve) => {
     let data = '';
@@ -89,10 +94,11 @@ function readStdin(ms) {
       process.stdin.pause();
       if (typeof process.stdin.unref === 'function') process.stdin.unref();
       try {
-        resolve(data.trim() ? JSON.parse(data) : {});
+        seen = data.trim() ? JSON.parse(data) : {};
       } catch {
-        resolve({});
+        seen = {};
       }
+      resolve(seen);
     };
     const timer = setTimeout(finish, ms || 1000);
     if (timer.unref) timer.unref();
@@ -139,7 +145,23 @@ function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
-  fs.renameSync(tmp, file);
+  // Windows refuses to replace a file while another process has it open, and hooks read each other's
+  // state all the time. The reader is gone within a millisecond, so try again instead of crashing.
+  // The pause is a short spin of random length: a timed sleep wakes on the same system tick as a
+  // polling reader and collides with it again and again (measured: seconds, against 3 ms this way).
+  for (let attempt = 0; ; attempt++) {
+    try {
+      fs.renameSync(tmp, file);
+      return;
+    } catch (e) {
+      if (attempt >= 400 || !['EPERM', 'EACCES', 'EBUSY'].includes(e.code)) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+      }
+      const until = performance.now() + 0.2 + Math.random() * 2;
+      while (performance.now() < until);
+    }
+  }
 }
 
 function loadConfig(root) {
@@ -188,8 +210,13 @@ function saveSession(root, sid, state) {
   writeJson(sessionFile(root, sid), state);
 }
 
+// A per-session file beside the state, for records that are appended rather than rewritten.
+function sidecar(root, sid, ext) {
+  return path.join(stateDir(root), 'sessions', `${safeId(sid)}.${ext}`);
+}
+
 function touchedFile(root, sid) {
-  return path.join(stateDir(root), 'sessions', `${safeId(sid)}.touched`);
+  return sidecar(root, sid, 'touched');
 }
 
 // Append-only so parallel PostToolUse hooks never clobber each other.
@@ -247,8 +274,59 @@ function prune(dir, days) {
   }
 }
 
+// Characters of this output that the model reads (the human-only systemMessage is not counted).
+function modelChars(obj) {
+  const h = obj.hookSpecificOutput || {};
+  let n = typeof h.additionalContext === 'string' ? h.additionalContext.length : 0;
+  if (obj.decision === 'block' && typeof obj.reason === 'string') n += obj.reason.length;
+  if (h.permissionDecision === 'deny' && typeof h.permissionDecisionReason === 'string') n += h.permissionDecisionReason.length;
+  return n;
+}
+
+// What potato itself put into the model's context this session, and what it kept out. One appended line each,
+// in a small per-session file, so the status line can add it up on every refresh.
+function count(root, sid, entry) {
+  try {
+    const file = sidecar(root, sid, 'usage');
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(entry) + '\n');
+  } catch {
+    // Accounting is best effort; never fail a hook over it.
+  }
+}
+
+// { chars, saved, reused, hooks: { name: { chars, n } } } for one session.
+function usage(root, sid) {
+  const out = { chars: 0, saved: 0, reused: 0, hooks: {} };
+  let rows;
+  try {
+    rows = fs.readFileSync(sidecar(root, sid, 'usage'), 'utf8').split('\n').filter(Boolean);
+  } catch {
+    return out;
+  }
+  for (const row of rows) {
+    let e;
+    try {
+      e = JSON.parse(row);
+    } catch {
+      continue; // a line cut short by a crash
+    }
+    out.saved += e.saved || 0;
+    out.reused += e.reused || 0;
+    if (!e.chars) continue;
+    out.chars += e.chars;
+    const h = (out.hooks[e.hook] = out.hooks[e.hook] || { chars: 0, n: 0 });
+    h.chars += e.chars;
+    h.n += 1;
+  }
+  return out;
+}
+
+// Everything a hook says goes through here, so what potato costs in context is on record (`potato doctor --tokens`).
 function emit(obj) {
   process.stdout.write(JSON.stringify(obj));
+  const chars = modelChars(obj);
+  if (chars && seen) count(findRoot(seen.cwd), seen.session_id || 'none', { hook: path.basename(process.argv[1] || 'hook', '.js').replace(/^potato-/, ''), chars });
 }
 
 function emitContext(event, text) {
@@ -289,11 +367,14 @@ module.exports = {
   defaultMode,
   loadSession,
   saveSession,
+  sidecar,
   recordTouched,
   readTouched,
   logEvent,
   readEvents,
   prune,
+  count,
+  usage,
   emit,
   emitContext,
   relTo,

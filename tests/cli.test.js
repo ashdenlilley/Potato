@@ -14,14 +14,15 @@ test('rule add refuses rules that would not work or would not teach', () => {
   assert.match(cli(p, [...base, '--message', 'Await the event instead of a timer.', '--bad', 'await x']).err, /would miss/);
   assert.match(cli(p, [...base, '--message', 'Await the event instead of a timer.', '--good', 'setTimeout(f)']).err, /flag correct code/);
   assert.match(cli(p, ['rule', 'add', '--id', 'x', '--pattern', '(', '--message', 'Await the event instead of a timer.']).err, /not a valid regular expression/);
-  assert.equal(cli(p, [...base, '--message', 'Await the event instead of a timer.']).code, 0);
+  assert.match(cli(p, [...base, '--message', 'Await the event instead of a timer.']).err, /--bad is required/, 'a rule is proven against one bad line before it is saved');
+  assert.equal(cli(p, [...base, '--message', 'Await the event instead of a timer.', '--bad', 'setTimeout(f, 0)']).code, 0);
   assert.match(cli(p, [...base, '--message', 'Await the event instead of a timer.']).err, /already exists/);
   assert.match(cli(p, ['rule', 'list']).out, /no-timer/);
 });
 
 test('rule add reports the backlog; check gates only new lines; --all shows the rest', () => {
   const p = project({ 'src/old.js': 'setTimeout(a, 1);\n' });
-  const add = cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--paths', 'src/**', '--message', 'Await the event instead of a timer.']);
+  const add = cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--paths', 'src/**', '--message', 'Await the event instead of a timer.', '--bad', 'setTimeout(f, 0)']);
   assert.match(add.out, /Backlog: 1 existing line/);
   assert.equal(cli(p, ['check']).code, 0);
   write(p.dir, { 'src/new.js': 'setTimeout(b, 2);\n' });
@@ -41,7 +42,7 @@ test('init vendors a runner that enforces the same rules in CI without the plugi
   assert.match(init.out, /test: npm test/);
   for (const f of ['config.json', 'rules.json', 'check.js']) assert.ok(fs.existsSync(path.join(p.dir, '.potato', f)), f);
   assert.match(cli(p, ['init']).out, /already set up/);
-  cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--message', 'Await the event instead of a timer.']);
+  cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--message', 'Await the event instead of a timer.', '--bad', 'setTimeout(f, 0)']);
   sh(p.dir, 'git', ['add', '-A']);
   sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'potato']);
   const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();

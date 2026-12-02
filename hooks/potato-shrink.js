@@ -1,7 +1,8 @@
 'use strict';
-// PostToolUse on Bash: success should be quiet. Long output from a command that succeeded is
+// PostToolUse on the shell tools: success should be quiet. Long output from a command that succeeded is
 // folded to its head and tail before the model reads it; the full text stays on disk.
 // Failed commands never pass through here (they arrive as PostToolUseFailure), so errors are never folded.
+// (A few commands whose non-zero exit is not an error, such as diff and grep, do arrive here; they are folded like any other.)
 
 const fs = require('fs');
 const path = require('path');
@@ -22,12 +23,14 @@ function cutTail(text, n) {
 rt.run(async () => {
   const input = await rt.readStdin();
   const resp = input.tool_response;
-  if (input.tool_name !== 'Bash' || !resp || typeof resp.stdout !== 'string' || resp.isImage) return;
+  if (input.tool_name !== 'Bash' && input.tool_name !== 'PowerShell') return;
   const root = rt.findRoot(input.cwd);
+  const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
-  const state = rt.loadSession(root, input.session_id || 'none');
+  const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(cfg);
-  if (mode === 'off' || !cfg.shrink.enabled) return;
+  if (mode === 'off' || !cfg.shrink.enabled || !resp || typeof resp.stdout !== 'string' || resp.isImage) return;
+  const ti = input.tool_input || {};
 
   const max = Math.max(1000, cfg.shrink.maxChars);
   const stderr = typeof resp.stderr === 'string' ? resp.stderr : '';
@@ -37,7 +40,7 @@ rt.run(async () => {
   const dir = input.scratchpad_dir ? path.join(base, 'potato-output') : base;
   const file = path.join(dir, `bash-${String(input.tool_use_id || Date.now()).replace(/[^A-Za-z0-9_-]/g, '_')}.log`);
   fs.mkdirSync(dir, { recursive: true });
-  const command = (input.tool_input && input.tool_input.command) || '';
+  const command = ti.command || '';
   fs.writeFileSync(file, `$ ${command}\n\n${resp.stdout}${stderr ? `\n--- stderr ---\n${stderr}` : ''}`);
 
   const fold = (text, budget) => {
@@ -50,6 +53,7 @@ rt.run(async () => {
   const errBudget = Math.min(stderr.length, Math.floor(max * 0.25));
   const out = fold(resp.stdout, max - errBudget);
   const err = fold(stderr, Math.max(errBudget, 500));
-  rt.logEvent(root, { sid: input.session_id, type: 'shrink', saved: resp.stdout.length + stderr.length - out.length - err.length });
+  rt.count(root, sid, { saved: resp.stdout.length + stderr.length - out.length - err.length });
+  rt.logEvent(root, { sid, type: 'shrink', saved: resp.stdout.length + stderr.length - out.length - err.length });
   rt.emit({ hookSpecificOutput: { hookEventName: 'PostToolUse', updatedToolOutput: { ...resp, stdout: out, stderr: err } } });
 });

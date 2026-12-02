@@ -119,7 +119,7 @@ test('report: after a change the final message must carry the four labelled line
 
 test('rule add warns when a rule exempts files, since old lines never fail a rule anyway', () => {
   const p = project({ 'src/legacy.js': 'throw new Error("x");\n' });
-  const r = cli(p, ['rule', 'add', '--id', 'no-plain-error', '--pattern', 'new Error\\(', '--paths', 'src/**', '--except', 'src/legacy.js', '--message', 'Throw AppError with a code so callers can branch on it.']);
+  const r = cli(p, ['rule', 'add', '--id', 'no-plain-error', '--pattern', 'new Error\\(', '--paths', 'src/**', '--except', 'src/legacy.js', '--message', 'Throw AppError with a code so callers can branch on it.', '--bad', 'throw new Error("x")']);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /legacy files need no exception/);
   assert.match(ctx(start(p)), /left to the gate/);

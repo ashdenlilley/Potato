@@ -14,7 +14,9 @@ const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue'
 const PY = ['.py', '.pyi', '.ipynb'];
 
 // Each marker only counts in the languages where it means something, so Python's model.fit(
-// or a Rust iterator's it.skip( are never mistaken for a skipped test.
+// or a Rust iterator's it.skip( are never mistaken for a skipped test. `only` narrows a marker to
+// test files, where a call such as parser.Skip(2) or result.skipTest() can mean nothing else.
+const PY_TEST = /(^|\/)(?:test_[^/]*|[^/]*_test|conftest)\.py$|(^|\/)tests?\//;
 const SUPPRESSIONS = [
   { id: 'eslint-disable-file', exts: JS, re: /eslint-disable(?!-(?:next-)?line)/, what: 'file-wide ESLint suppression' },
   { id: 'eslint-disable', exts: JS, re: /eslint-disable-(?:next-)?line/, what: 'ESLint suppression' },
@@ -27,8 +29,10 @@ const SUPPRESSIONS = [
   { id: 'pyright-ignore', exts: PY, re: /#\s*pyright:\s*ignore/, what: 'Pyright suppression' },
   { id: 'noqa', exts: PY, re: /#\s*noqa\b/, what: 'Ruff/flake8 suppression' },
   { id: 'pylint-disable', exts: PY, re: /#\s*pylint:\s*disable/, what: 'Pylint suppression' },
-  { id: 'py-skip', exts: PY, re: /@(?:pytest\.mark\.skip|unittest\.skip)/, what: 'skipped test' },
+  { id: 'py-skip', exts: PY, re: /@(?:pytest\.mark\.(?:skip|xfail)|unittest\.(?:skip|expectedFailure))/, what: 'skipped test' },
+  { id: 'py-skip-call', exts: PY, only: PY_TEST, re: /\bpytest\.(?:skip|xfail)\(|\.skipTest\(|\braise\s+(?:unittest\.)?SkipTest\b/, what: 'skipped test' },
   { id: 'nolint', exts: ['.go'], re: /\/\/\s*nolint\b/, what: 'golangci-lint suppression' },
+  { id: 'go-skip', exts: ['.go'], only: /_test\.go$/, re: /\.Skip(?:f|Now)?\(/, what: 'skipped Go test' },
   { id: 'rust-allow', exts: ['.rs'], re: /#!?\[allow\(/, what: 'Rust lint suppression' },
   { id: 'rust-ignore', exts: ['.rs'], re: /#\[ignore\b/, what: 'ignored Rust test' },
 ];
@@ -42,7 +46,7 @@ function isCode(rel) {
 
 function markersFor(rel, allow) {
   const ext = path.extname(rel).toLowerCase();
-  return SUPPRESSIONS.filter((s) => s.exts.includes(ext) && !(allow && allow.includes(s.id)));
+  return SUPPRESSIONS.filter((s) => s.exts.includes(ext) && (!s.only || s.only.test(rel)) && !(allow && allow.includes(s.id)));
 }
 
 function toPosix(p) {
@@ -224,19 +228,22 @@ function formatHits(hits, limit) {
 }
 
 // Scan a set of files. mode 'added' = only what changed since base (the ratchet); 'all' = whole files.
-// opts.renames maps a new path to the path it had at base.
+// opts.renames maps a new path to the path it had at base. opts.notes is a second set of rules
+// ({ id, re, paths, message }) whose matches come back as `noted`: things to mention, never failures.
 function scanFiles(root, files, opts) {
   const o = opts || {};
   const { rules, error } = loadRules(root);
   const hits = [];
+  const noted = [];
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
     const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base);
     if (lines.length) hits.push(...scanRules(lines, rel, rules));
+    if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes));
     if (o.suppressions && !matchAny(rel, o.exclude))
       hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from: o.renames && o.renames[rel] }));
   }
-  return { hits, error, ruleCount: rules.length };
+  return { hits, noted, error, ruleCount: rules.length };
 }
 
 function listTracked(root) {

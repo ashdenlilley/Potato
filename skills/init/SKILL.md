@@ -27,7 +27,7 @@ Set this project up so an agent can be held to its checks. Do each step and show
 
 3. Add at least one `verify` check if the project has any way to prove it runs: an end-to-end suite, a smoke script, a build plus boot. If none exists, say so; that is the largest gap in the pyramid.
 
-4. Run `potato doctor`. It runs every check once. If anything is red, stop and report it: agents are gated on these, so a red baseline blocks every task. Fix it if it is small and clearly in scope, otherwise list what is failing and ask.
+4. Run `potato doctor`. It runs every check once. If anything is red, stop and report it: agents are gated on these, so a red baseline blocks every task. Fix it if it is small and clearly in scope, otherwise list what is failing and ask. Then run `potato doctor --rules`: it prints a `rule gap:` line for each useful lint rule the project's linter has switched off. Offer them to the user and turn on the ones they accept in the linter's own config; do not turn any on unasked.
 
 5. Wire the rules into CI by adding a step to the existing workflow (ask before editing a workflow file):
 

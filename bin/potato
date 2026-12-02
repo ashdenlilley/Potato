@@ -16,17 +16,22 @@ const instructions = require(path.join(lib, 'instructions'));
 const summary = require(path.join(lib, 'summary'));
 const prose = require(path.join(lib, 'prose'));
 const deps = require(path.join(lib, 'deps'));
+const lintgaps = require(path.join(lib, 'lintgaps'));
+const reuse = require(path.join(lib, 'reuse'));
 
 const HELP = `potato: push every fix up the pyramid.
 
   potato status                         mode, detected checks, gaps, ledger
-  potato doctor                         run every gate check once and report (establish a green baseline)
+  potato doctor                         run every gate check once, as the gate runs them, and report. The gate
+                                        reuses what was green here while the tree stays unchanged
+  potato doctor --rules                 useful lint rules the project's own linter has switched off
+  potato doctor --tokens                what potato put into the model's context, and kept out of it, per session
   potato check [--all] [--base <ref>]   run potato rules: changed lines (default), all files, or since a ref
   potato init                           create .potato/ (config, rules, vendored CI runner)
 
   potato rule add --id <id> --pattern "<regex>" --message "<what to do instead>"
+                  --bad "<a line the rule must catch>" [--good "<a line it must not>"]
                   [--paths "<glob,glob>"] [--except "<glob,glob>"] [--flags i]
-                  [--bad "<text that must match>"] [--good "<text that must not match>"]
   potato rule list
 
   potato ledger resolve <id> --layer codebase|static|verification|prose|human
@@ -46,7 +51,7 @@ const HELP = `potato: push every fix up the pyramid.
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
 `;
 
-const SWITCHES = new Set(['all', 'publish', 'help']);
+const SWITCHES = new Set(['all', 'publish', 'help', 'tokens', 'rules']);
 
 // Every flag except the switches takes the next token as its value, even when that value starts with "--".
 function parse(argv) {
@@ -102,17 +107,55 @@ function cmdDoctor(root) {
   const plan = detect.resolve(root, cfg);
   if (!plan.checks.length) fail('no checks detected. Add them under "checks" in .potato/config.json (potato init creates it).');
   let red = 0;
+  const green = [];
+  const before = git.isRepo(root) ? git.fingerprint(root, []) : null;
   for (const c of plan.checks) {
     const r = checks.runCheck(root, c, { timeout: cfg.gate.checkTimeout, outputChars: 1500 });
     console.log(`${r.ok ? '✓' : '✗'} ${c.kind.padEnd(6)} ${c.name}  (${(r.ms / 1000).toFixed(1)}s)  ${c.run}`);
-    if (!r.ok) {
+    if (r.ok) green.push(c);
+    else {
       red++;
       console.log(r.output.replace(/^/gm, '    '));
     }
   }
+  // These ran exactly as the gate runs them. If nothing moved meanwhile, the gate need not run them again on this tree.
+  if (before && green.length && git.fingerprint(root, []) === before) reuse.record(root, before, green);
   for (const g of plan.gaps) console.log(`gap: ${g}`);
   if (red) fail(`${red} check(s) red. The gate will block on these; start from green.`);
   console.log('All green. This is the baseline agents are held to.');
+}
+
+// Useful lint rules the project's own linter has switched off. Its own command, so an agent that runs
+// doctor to check its work is not told about them every time.
+function cmdRuleGaps(root) {
+  const plan = detect.resolve(root, rt.loadConfig(root));
+  const off = lintgaps.find(root, plan.checks.map((c) => c.cwd || '.'));
+  if (!off.length) return console.log('No rule gaps found in the ESLint, Ruff or golangci-lint config.');
+  for (const g of off) console.log(`rule gap: ${g.where}${g.tool} ${g.rule} is off (${g.why})`);
+  console.log('Turn on the ones that fit, in the config of the linter itself. They then run on every edit and at the gate, at no cost in context.');
+}
+
+// What potato costs in context, measured rather than estimated: every character a hook hands the model is counted.
+function cmdTokens(root) {
+  const dir = path.join(rt.stateDir(root), 'sessions');
+  let files = [];
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.usage')).map((f) => ({ sid: f.slice(0, -6), at: fs.statSync(path.join(dir, f)).mtimeMs }));
+  } catch {
+    // No session has run here yet.
+  }
+  if (!files.length) return console.log('No session on record for this project yet.');
+  const tok = (chars) => `${Math.round(chars / 4).toLocaleString('en-US')} tokens`;
+  console.log('Characters potato handed the model, at about four per token. Each stays in context until the session ends or compacts.\n');
+  for (const f of files.sort((a, b) => b.at - a.at).slice(0, 5)) {
+    const u = rt.usage(root, f.sid);
+    console.log(`session ${f.sid.slice(0, 8)}  ${new Date(f.at).toISOString().slice(0, 16).replace('T', ' ')}`);
+    for (const [hook, h] of Object.entries(u.hooks).sort((a, b) => b[1].chars - a[1].chars))
+      console.log(`  ${hook.padEnd(10)} ${String(h.chars).padStart(7)} chars  about ${tok(h.chars)}  (${h.n} time${h.n === 1 ? '' : 's'})`);
+    console.log(`  ${'added'.padEnd(10)} ${String(u.chars).padStart(7)} chars  about ${tok(u.chars)}`);
+    if (u.saved) console.log(`  ${'folded'.padEnd(10)} ${String(u.saved).padStart(7)} chars  about ${tok(u.saved)} kept out of context`);
+    if (u.reused) console.log(`  ${u.reused} check run${u.reused === 1 ? '' : 's'} reused instead of repeated`);
+  }
 }
 
 function cmdCheck(root, flags) {
@@ -188,8 +231,7 @@ function cmdRule(root, sub, flags) {
     return;
   }
   if (sub !== 'add') fail('usage: potato rule add|list (rules are removed by a human editing .potato/rules.json)');
-  for (const k of ['id', 'pattern', 'message']) if (typeof flags[k] !== 'string') fail(`--${k} is required.`);
-  if (!/^[a-z0-9][a-z0-9-]*$/.test(flags.id)) fail('--id must be kebab-case.');
+  for (const k of ['id', 'pattern', 'message']) if (typeof flags[k] !== 'string') fail(`--${k} is required.`);  if (!/^[a-z0-9][a-z0-9-]*$/.test(flags.id)) fail('--id must be kebab-case.');
   if (data.rules.some((r) => r.id === flags.id)) fail(`rule "${flags.id}" already exists.`);
   if (flags.message.trim().length < 20)
     fail('--message is read by the next agent that trips the rule. Say what to do instead and why, in a full sentence.');
@@ -208,8 +250,10 @@ function cmdRule(root, sub, flags) {
     }
     if ((g.match(/{/g) || []).length !== (g.match(/}/g) || []).length) fail(`glob "${g}" has unbalanced braces.`);
   }
-  if (typeof flags.bad === 'string' && !re.test(flags.bad)) fail('--bad does not match the pattern, so the rule would miss the mistake it is for.');
   if (typeof flags.good === 'string' && re.test(flags.good)) fail('--good matches the pattern, so the rule would flag correct code.');
+  // A rule nobody tried against the mistake it is for can protect nothing and still look like a lesson learned.
+  if (typeof flags.bad !== 'string') fail('--bad is required: give one line the rule must catch, so the rule is proven to work before it is saved.');
+  if (!re.test(flags.bad)) fail('--bad does not match the pattern, so the rule would miss the mistake it is for.');
   const rule = { id: flags.id, pattern: flags.pattern, message: flags.message.trim() };
   if (typeof flags.flags === 'string') rule.flags = flags.flags;
   if (list(flags.paths)) rule.paths = list(flags.paths);
@@ -343,7 +387,7 @@ async function main() {
   if (!cmd || cmd === 'help' || flags.help) return process.stdout.write(HELP);
   const root = rt.findRoot(process.cwd());
   if (cmd === 'status') return cmdStatus(root);
-  if (cmd === 'doctor') return cmdDoctor(root);
+  if (cmd === 'doctor') return flags.tokens ? cmdTokens(root) : flags.rules ? cmdRuleGaps(root) : cmdDoctor(root);
   if (cmd === 'check') return cmdCheck(root, flags);
   if (cmd === 'init') return cmdInit(root);
   if (cmd === 'rule') return cmdRule(root, pos.shift(), flags);

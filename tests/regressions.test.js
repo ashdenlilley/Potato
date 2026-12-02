@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const detect = require('../hooks/lib/detect');
 const rt = require('../hooks/lib/runtime');
 const summary = require('../hooks/lib/summary');
@@ -20,7 +20,7 @@ const RULE = ['--message', 'Await the event instead of guessing with a timer.'];
 
 test('a brace glob in --paths is one glob, and the gate survives a malformed one in config', () => {
   const p = project({ 'src/a.ts': 'ok\n' });
-  const add = cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--paths', 'src/**/*.{ts,tsx},lib/**', ...RULE]);
+  const add = cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--paths', 'src/**/*.{ts,tsx},lib/**', '--bad', 'setTimeout(f, 0)', ...RULE]);
   assert.equal(add.code, 0, add.err);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(p.dir, '.potato/rules.json'), 'utf8')).rules[0].paths, ['src/**/*.{ts,tsx}', 'lib/**']);
   assert.match(cli(p, ['rule', 'add', '--id', 'x', '--pattern', 'y', '--paths', 'src/*.{ts', ...RULE]).err, /unbalanced braces/);
@@ -119,7 +119,7 @@ test('strict: adding a potato rule to a committed rules file is tightening, not 
   sh(p.dir, 'git', ['add', '-A']);
   commit(p, 'cfg');
   start(p);
-  assert.equal(cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', ...RULE]).code, 0);
+  assert.equal(cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--bad', 'setTimeout(f, 0)', ...RULE]).code, 0);
   assert.equal(stop(p).json.decision, undefined);
   write(p.dir, { '.potato/rules.json': JSON.stringify({ rules: [] }) });
   assert.equal(stop(p).json.decision, 'block', 'removing a rule is weakening');
@@ -181,7 +181,7 @@ test('guard: shell commands are parsed by segment, and quoted or searched-for te
 
 test('CLI: ids, refs and flag values cannot reach outside what they name', () => {
   const p = project({ 'tsconfig.json': '{}\n' });
-  cli(p, ['rule', 'add', '--id', 'keep', '--pattern', 'zzz', ...RULE]);
+  cli(p, ['rule', 'add', '--id', 'keep', '--pattern', 'zzz', '--bad', 'zzz', ...RULE]);
   cli(p, ['ledger', 'dismiss', `../../${path.basename(p.dir)}/.potato/rules`]);
   cli(p, ['debt', 'pay', '../rules']);
   assert.ok(fs.existsSync(path.join(p.dir, '.potato/rules.json')), 'dismiss must not delete arbitrary files');
@@ -326,4 +326,21 @@ test('ratchet: an instruction scoped to this one task is not logged as a correct
   assert.equal(r.json, null);
   assert.match(cli(p, ['ledger', 'open']).out, /no open corrections|^\s*$/i);
   assert.match(say(p, "No, don't throw plain Error here. Skip the changelog for now.").json.hookSpecificOutput.additionalContext, /reads as a correction/);
+});
+
+test('state: a write gets through while another process is reading the same file', async () => {
+  // Windows refuses to rename over a file that is open elsewhere. Hooks read each other's state constantly,
+  // so without a retry a save crashed its hook, and the background baseline run died without a word.
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-race-')), 'state.json');
+  rt.writeJson(file, { i: -1 });
+  const body = `const fs = require('fs'); const nap = new Int32Array(new SharedArrayBuffer(4)); const end = Date.now() + 20000; while (Date.now() < end) { try { fs.readFileSync(${JSON.stringify(file)}); } catch {} Atomics.wait(nap, 0, 0, 1); }`;
+  const reader = spawn(process.execPath, ['-e', body], { stdio: 'ignore' });
+  try {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    for (let i = 0; i < 300; i++) rt.writeJson(file, { i, pad: 'x'.repeat(2000) });
+  } finally {
+    reader.kill();
+  }
+  assert.equal(rt.readJson(file, {}).i, 299);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['state.json'], 'no temp file is left behind');
 });

@@ -1,0 +1,246 @@
+'use strict';
+// 0.5.0: a green run is not repeated, a long session sees the whole suite again, state survives compaction,
+// the human is told what is worth a glance, and potato's own cost in context is on record.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { spawnSync } = require('child_process');
+const { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
+const lintgaps = require('../hooks/lib/lintgaps');
+
+const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop', stop_hook_active: false });
+const pre = (p, command, extra) => hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command, ...(extra || {}) } });
+const ran = (p, command, response) =>
+  hook(p, 'potato-shrink.js', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_input: { command }, tool_response: { stdout: 'ok', stderr: '', interrupted: false, isImage: false, ...(response || {}) } });
+// A check that leaves a mark outside the repository each time it really runs.
+const marks = (letter) => `node -e "require('fs').appendFileSync(process.env.POTATO_STATE_DIR+'/runs.log','${letter}')"`;
+const log = (p) => {
+  try {
+    return fs.readFileSync(path.join(p.state, 'runs.log'), 'utf8');
+  } catch {
+    return '';
+  }
+};
+const say = (r) => (r.json && r.json.systemMessage) || '';
+
+test('reuse: what potato doctor ran green on this exact tree is not run again; any change since, and it is', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  const unit = marks('U');
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: unit }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+
+  write(p.dir, { 'src/a.js': 'b\n' });
+  assert.equal(cli(p, ['doctor']).code, 0);
+  assert.equal(log(p), 'U');
+  assert.match(say(stop(p)), /✓ unit \(doctor run, reused\)/);
+  assert.equal(log(p), 'U', 'the gate did not run the check a second time');
+
+  write(p.dir, { 'src/a.js': 'c\n' });
+  cli(p, ['doctor']);
+  write(p.dir, { 'src/a.js': 'd\n' }); // an edit after the run
+  assert.doesNotMatch(say(stop(p)), /reused/);
+  assert.equal(log(p), 'UUU', 'doctor once, then the gate again on the tree that moved');
+
+  // The same check under another command is another check.
+  write(p.dir, { 'src/a.js': 'e\n' });
+  cli(p, ['doctor']);
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: marks('V') }] });
+  stop(p);
+  assert.match(log(p), /V$/);
+
+  const off = project({ 'src/a.js': 'a\n' });
+  config(off, { checks: [{ name: 'unit', kind: 'test', run: unit }], gate: { reuse: false } });
+  sh(off.dir, 'git', ['add', '-A']);
+  start(off);
+  write(off.dir, { 'src/a.js': 'b\n' });
+  cli(off, ['doctor']);
+  stop(off);
+  assert.equal(log(off), 'UU', 'gate.reuse: false always runs');
+});
+
+test('reuse: nothing the agent types in a shell can stand in for a run (three holes found in review)', () => {
+  // The first design inferred a green run from the command text and from PostToolUse arriving. Review showed
+  // `echo potato doctor` matched, that diff and grep reach PostToolUse with a non-zero exit, and that a check
+  // which fails only under the gate's CI=1 was reused from a shell where CI is unset.
+  const p = project({ 'src/a.js': 'a\n' });
+  const ci = `node -e "process.exit(process.env.CI ? 1 : 0)"`;
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: ci }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  write(p.dir, { 'src/a.js': 'b\n' });
+  for (const command of [ci, 'echo potato doctor', 'git status # then potato doctor', 'true || potato doctor']) {
+    pre(p, command);
+    ran(p, command, { returnCodeInterpretation: 'No matches found' });
+  }
+  const r = stop(p);
+  assert.equal(r.json.decision, 'block', 'the gate ran the check itself, with its own environment');
+  assert.doesNotMatch(r.json.reason, /reused/);
+  assert.equal(cli(p, ['doctor']).code, 1, 'doctor runs it the same way, so a red check is never recorded as green');
+  write(p.dir, { 'src/a.js': 'c\n' });
+  assert.equal(stop(p).json.decision, 'block');
+});
+
+test('fullEvery: after that many scoped green gates, the next gate runs the whole suite again', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: marks('F'), scoped: `${marks('S')} {files}` }], gate: { fullEvery: 2 } });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  for (const body of ['b', 'c', 'd', 'e', 'f']) {
+    write(p.dir, { 'src/a.js': `${body}\n` });
+    assert.equal(stop(p).json.decision, undefined);
+  }
+  assert.equal(log(p), 'FSSFS', 'full first, two scoped, full again, then scoped');
+});
+
+test('stuck: the same failures after a change are named as such, once, with where to look', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  start(p);
+  write(p.dir, { 'src/a.js': 'b\n' });
+  const first = stop(p);
+  assert.equal(first.json.decision, 'block');
+  assert.doesNotMatch(first.json.reason, /exactly the failures/);
+  write(p.dir, { 'src/a.js': 'c\n' });
+  const second = stop(p);
+  assert.match(second.json.reason, /exactly the failures from before your last change/);
+  assert.match(second.json.reason, /git diff [0-9a-f]{10}/);
+  assert.match(second.json.reason, /attempt 2\/5/, 'the attempt budget is unchanged');
+  write(p.dir, { 'src/a.js': 'd\n' });
+  const third = stop(p);
+  assert.equal(third.json.decision, 'block');
+  assert.doesNotMatch(third.json.reason, /exactly the failures/, 'said once, not on every block after');
+});
+
+test('notes: changed expectations, hollow tests, deletions and debris are mentioned to the human once, and never block', () => {
+  const p = project({
+    'src/a.js': 'exports.f = () => 1;\n',
+    'src/old.js': 'exports.g = () => 2;\n',
+    'tests/a.test.js': "const assert = require('assert');\ntest('f', () => {\n  assert.equal(f(), 1);\n});\n",
+  });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+  start(p);
+  write(p.dir, {
+    'src/a.js': 'exports.f = () => {\n  debugger;\n  return 2;\n};\n',
+    'tests/a.test.js': "const assert = require('assert');\ntest('f', () => {\n  assert.equal(f(), 2);\n});\n",
+    'tests/b.test.js': "test('g runs', () => {\n  g();\n});\n",
+    'src/a.js.orig': 'exports.f = () => 1;\n',
+  });
+  fs.rmSync(path.join(p.dir, 'src/old.js'));
+  const r = stop(p);
+  assert.equal(r.json.decision, undefined);
+  const msg = say(r);
+  assert.match(msg, /assertions changed or removed in existing tests: tests\/a\.test\.js/);
+  assert.match(msg, /new tests with no assertion: tests\/b\.test\.js/);
+  assert.match(msg, /source files deleted: src\/old\.js/);
+  assert.match(msg, /left behind: src\/a\.js\.orig, debugger at src\/a\.js:2/);
+  write(p.dir, { 'src/a.js': 'exports.f = () => {\n  debugger;\n  return 3;\n};\n' });
+  assert.doesNotMatch(say(stop(p)), /assertions changed|no assertion|deleted/, 'a note repeated every turn stops being read');
+
+  // A test added beside untouched ones, and an ordinary edit, say nothing.
+  const quiet = project({ 'src/a.js': 'exports.f = () => 1;\n', 'tests/a.test.js': "test('f', () => {\n  assert.equal(f(), 1);\n});\n" });
+  config(quiet, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(quiet);
+  write(quiet.dir, { 'src/a.js': 'exports.f = () => 1; // same\n', 'tests/c.test.js': "test('f again', () => {\n  expect(f()).toBe(1);\n});\n" });
+  assert.doesNotMatch(say(stop(quiet)), /Worth your eye|left behind/);
+});
+
+test('compaction: the files changed, the gate result and open corrections come back from disk afterwards', () => {
+  const p = project({ 'src/a.js': 'a\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  const ctx = (r) => (r.json && r.json.hookSpecificOutput && r.json.hookSpecificOutput.additionalContext) || '';
+  assert.doesNotMatch(ctx(start(p)), /Carried across compaction/);
+  write(p.dir, { 'src/a.js': 'b\n', 'src/new.js': 'n\n' });
+  stop(p);
+  hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: 'carry on' });
+  hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: 'No, I already told you: never use a timer for that.' });
+
+  const before = hook(p, 'potato-compact.js', { hook_event_name: 'PreCompact', trigger: 'auto' });
+  assert.match(before.json.unparsed, /^Keep these facts in the summary/, 'plain text: PreCompact stdout is instructions for the summary');
+  assert.match(before.json.unparsed, /Changed this session: .*src\/a\.js.*src\/new\.js/);
+
+  const after = ctx(hook(p, 'potato-activate.js', { hook_event_name: 'SessionStart', source: 'compact' }));
+  assert.match(after, /Carried across compaction by potato/);
+  assert.match(after, /Changed this session: .*src\/a\.js/);
+  assert.match(after, /Last gate: green/);
+  assert.match(after, /Open correction c-\w+: "No, I already told you/);
+  assert.equal(after.split('Carried across compaction')[1].split('\n').length <= 6, true, 'a handful of lines, not a second summary');
+});
+
+test('rule gaps: useful lint rules that are switched off are found from the linter config', () => {
+  const rules = (list) => list.map((g) => g.rule);
+  assert.deepEqual(rules(lintgaps.ruffGaps('[lint]\nselect = ["E", "F"]\n', false)), ['BLE001', 'S110', 'T100']);
+  assert.deepEqual(rules(lintgaps.ruffGaps('line-length = 100\n', false)), ['BLE001', 'S110', 'T100'], 'the default selection is E4, E7, E9 and F');
+  assert.deepEqual(rules(lintgaps.ruffGaps('select = ["ALL"]\nignore = [\n  "E722",\n]\n', false)), ['E722']);
+  assert.deepEqual(rules(lintgaps.ruffGaps('select = ["F"]\nextend-select = ["E7", "BLE", "S", "T10"]\n', false)), []);
+  assert.deepEqual(
+    rules(lintgaps.ruffGaps('[tool.flake8]\nselect = ["ALL"]\n\n[tool.ruff.lint]\nselect = ["E", "F", "BLE", "S110"]\n', true)),
+    ['T100'],
+    'only the ruff tables of pyproject.toml are read'
+  );
+  assert.deepEqual(
+    rules(lintgaps.eslintGaps({ 'no-empty': [2], 'no-debugger': 'off', 'no-unused-vars': [0], '@typescript-eslint/no-unused-vars': ['error'], '@typescript-eslint/no-explicit-any': [0] })),
+    ['no-debugger', '@typescript-eslint/no-explicit-any']
+  );
+  assert.deepEqual(rules(lintgaps.eslintGaps({ 'no-empty': 2, 'no-debugger': 2, 'no-unused-vars': 1 })), [], 'TypeScript rules are not asked of a project without them');
+  assert.deepEqual(rules(lintgaps.golangciGaps('linters:\n  disable:\n    - govet\n    - errcheck\n')), ['errcheck']);
+  assert.deepEqual(rules(lintgaps.golangciGaps('linters:\n  disable-all: true\n  enable:\n    - errcheck\n')), []);
+  assert.deepEqual(rules(lintgaps.golangciGaps('run:\n  timeout: 5m\n')), []);
+
+  const p = project({ 'ruff.toml': 'select = ["E", "F"]\n', 'app.py': 'x = 1\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  const gaps = cli(p, ['doctor', '--rules']);
+  assert.equal(gaps.code, 0);
+  assert.match(gaps.out, /rule gap: ruff BLE001 is off \(/);
+  assert.match(gaps.out, /at no cost in context/);
+  assert.doesNotMatch(cli(p, ['doctor']).out, /rule gap/, 'an agent checking its work with doctor is not told about them every time');
+
+  // Both of these were slow enough to matter before review: one quadratic, one exponential.
+  const t0 = Date.now();
+  assert.deepEqual(rules(lintgaps.golangciGaps(`linters:\n  disable:\n${'    - govet\n\n'.repeat(40)}    - errcheck\n`)), ['errcheck']);
+  const blank = project({ 'tests/big.test.js': `${'\n'.repeat(150000)}test('x', () => {\n  f();\n});\n` });
+  config(blank, { checks: [{ name: 'unit', kind: 'test', run: PASS }], review: { suggestAtLines: 0 } });
+  start(blank);
+  write(blank.dir, { 'tests/new.test.js': `${'\n'.repeat(150000)}test('y', () => {\n  f();\n});\n` });
+  assert.match(say(stop(blank)), /new tests with no assertion: tests\/new\.test\.js/);
+  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
+});
+
+test('tokens: what potato hands the model is counted per session, reported by doctor --tokens and shown on the status line', () => {
+  const p = project({ 'src/a.ts': 'export const a = 1;\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  assert.match(cli(p, ['doctor', '--tokens']).out, /No session on record/);
+  start(p);
+  hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name: 'Write', tool_input: { file_path: path.join(p.dir, 'src/a.ts'), content: '// @ts-ignore\nexport const a = 1;\n' } });
+  const long = Array.from({ length: 900 }, (_, i) => `line ${i} of the output`).join('\n');
+  hook(p, 'potato-shrink.js', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'ls -R' }, tool_response: { stdout: long, stderr: '', interrupted: false, isImage: false } });
+
+  const report = cli(p, ['doctor', '--tokens']).out;
+  assert.match(report, /session s1/);
+  assert.match(report, /activate\s+\d+ chars {2}about [\d,]+ tokens {2}\(1 time\)/);
+  assert.match(report, /guard\s+\d+ chars/);
+  assert.match(report, /folded\s+\d+ chars {2}about [\d,]+ tokens kept out of context/);
+  assert.doesNotMatch(report, /unit/, 'the report does not run the checks');
+
+  const line = (args, input) =>
+    spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'potato-statusline.js'), ...args], {
+      cwd: p.dir,
+      input: JSON.stringify({ session_id: p.sid, cwd: p.dir, ...input }),
+      encoding: 'utf8',
+      env: { ...process.env, POTATO_STATE_DIR: p.state },
+    }).stdout;
+  const snap = JSON.parse(line(['--json'], {}));
+  assert.equal(snap.mode, 'gate');
+  assert.ok(snap.addedTokens > 100 && snap.foldedTokens > 1000);
+  const text = line([], { cost: { total_cost_usd: 4.126 }, context_window: { used_percentage: 41.4 } });
+  assert.match(text, /potato gate/);
+  assert.match(text, /\$4\.13/);
+  assert.match(text, /ctx 41%/);
+  assert.match(text, /potato \+\d+(\.\d)?k? −\d+(\.\d)?k folded tok/);
+  assert.doesNotMatch(line([], {}), /\$|ctx/, 'no cost segment when Claude Code sends no figures');
+});

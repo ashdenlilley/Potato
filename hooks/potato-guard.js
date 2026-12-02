@@ -74,9 +74,10 @@ function introduced(pairs, rel, allow) {
   return [...net].filter(([, v]) => v.n > 0).map(([id, v]) => `${v.what} (${id})`);
 }
 
-// Text inside heredocs and quotes is data (a commit message, a grep pattern), not flags.
+// Text inside heredocs, PowerShell here-strings and quotes is data (a commit message, a grep pattern), not flags.
 function bare(cmd) {
   return String(cmd)
+    .replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g, ' ')
     .replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ')
     .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
 }
@@ -89,7 +90,9 @@ const NO_VERIFY = /(^|\s)--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?=\s|$)/;
 const VERIFIED_SUBCOMMANDS = ['commit', 'push', 'merge', 'pull', 'rebase', 'am', 'cherry-pick'];
 
 function bypassesHooks(cmd) {
-  for (const seg of segments(bare(cmd))) {
+  const text = bare(cmd);
+  if (/(^|[;\n&|]\s*)\$env:HUSKY\s*=\s*(?:0\b|"")/i.test(text)) return true; // how PowerShell sets it; a quoted "0" is "" by now
+  for (const seg of segments(text)) {
     const env = seg.match(/^((?:export\s+)?(?:\w+=\S*\s+)*)/)[1];
     if (/\bHUSKY=0\b/.test(env) || /^export\s+HUSKY=0\b/.test(seg)) return true;
     const g = seg.slice(env.length).match(/^git\s+((?:-[cC]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*)(\S+)(.*)$/);
@@ -103,17 +106,20 @@ function bypassesHooks(cmd) {
   return false;
 }
 
-function deletedTests(cmd, cwd, root, testGlobs) {
+const PS_REMOVE = /^(remove-item|ri|del|erase|rd|rmdir)$/i;
+
+function deletedTests(cmd, cwd, root, testGlobs, ps) {
   const out = [];
   let dir = cwd;
   const text = String(cmd).replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ');
   for (const seg of segments(text)) {
-    const tokens = seg.split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
-    if (tokens[0] === 'cd' && tokens[1]) {
+    // PowerShell writes paths with backslashes, lists with commas, and may attach a value as -Path:value.
+    const tokens = (ps ? seg.replace(/\\/g, '/').replace(/,/g, ' ').replace(/(^|\s)-\w+:(?=\S)/g, '$1') : seg).split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
+    if ((tokens[0] === 'cd' || (ps && /^(set-location|sl|chdir)$/i.test(tokens[0]))) && tokens[1]) {
       dir = path.resolve(dir, tokens[1]);
       continue;
     }
-    const at = tokens[0] === 'rm' ? 1 : tokens[0] === 'git' && tokens[1] === 'rm' ? 2 : 0;
+    const at = tokens[0] === 'rm' || (ps && PS_REMOVE.test(tokens[0])) ? 1 : tokens[0] === 'git' && tokens[1] === 'rm' ? 2 : 0;
     if (!at) continue;
     for (const t of tokens.slice(at)) {
       if (!t || t.startsWith('-')) continue;
@@ -173,7 +179,8 @@ rt.run(async () => {
     return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
   };
 
-  if (tool === 'Bash') {
+  if (tool === 'Bash' || tool === 'PowerShell') {
+    const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
     if (bypassesHooks(cmd)) {
       const msg =
@@ -181,7 +188,7 @@ rt.run(async () => {
       log('bypass', mode === 'advise' ? 'warn' : 'deny', cmd.slice(0, 120));
       return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);
     }
-    const deleted = deletedTests(cmd, input.cwd || root, root, cfg.guard.tests);
+    const deleted = deletedTests(cmd, input.cwd || root, root, cfg.guard.tests, ps);
     const tests = deleted.filter((rel) => !asked.testDeletion(prompt, rel));
     if (deleted.length && !tests.length) log('delete-tests', 'asked', deleted[0]);
     if (tests.length) {
@@ -191,7 +198,7 @@ rt.run(async () => {
       return decision === 'warn' ? warn(msg) : decide(decision, msg);
     }
     // A file written from the shell gets the same answer as the same file written with an edit tool.
-    const written = shell.writes(cmd, input.cwd || root, root);
+    const written = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
     const config = written.find((rel) => rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)) && !asked.configChange(prompt, rel));
     if (config) return protectedFile(config);
     const manifest = cfg.guard.dependencies === 'allow' ? null : written.find((rel) => deps.isManifest(rel));

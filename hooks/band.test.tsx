@@ -1,0 +1,58 @@
+import { expect, test } from 'claude-code/testing'
+
+// The band draws what `potato-statusline.js --json` prints and what the engine says the session costs.
+// Each hook here stands for the engine beneath the plugin.
+
+const BAND = {
+  plugin: 'potato',
+  component: 'AbovePrompt',
+  surface: 'terminal',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 } },
+} as const
+
+const SNAP = {
+  mode: 'gate',
+  gate: { result: 'green', age: '2m', attempt: 0, max: 0, failed: [] },
+  corrections: 1,
+  inChecks: 71,
+  debt: 2,
+  addedTokens: 1300,
+  foldedTokens: 12000,
+  reused: 1,
+}
+
+test('the band shows the gate, the cost and what potato itself added and folded', async ($, on) => {
+  on('command.register', () => ({ value: { command: 'potato-band' } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.id', () => ({ value: 's1' }))
+  on('session.cwd', () => ({ value: '/' }))
+  on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 41.4 }, rateLimits: [], cost: { usd: 4.126 } } }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(SNAP), stderr: '' } }))
+
+  await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Text', text: /green/ }))?.text).toBe('✓ green 2m')
+  expect((await ui.find({ type: 'Text', text: /\$/ }))?.text).toBe(' · $4.13')
+  expect((await ui.find({ type: 'Text', text: /ctx/ }))?.text).toBe(' · ctx 41%')
+  expect((await ui.find({ type: 'Text', text: /folded/ }))?.text).toBe(' · potato +1.3k −12.0k folded tok')
+  expect((await ui.find({ type: 'Text', text: /correction/ }))?.text).toMatch(/1 correction open/)
+  expect((await ui.find({ type: 'Text', text: /in checks/ }))?.text).toBe(' · 71% in checks')
+
+  await ui.press({ key: 'hide' })
+  expect(await ui.find({ type: 'Button' })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('with no session facts yet the band stays out of the way', async ($, on) => {
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+
+    return <Text>engine</Text>
+  })
+
+  const ui = await $.ui.mount(BAND)
+
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await ui.unmount()
+})

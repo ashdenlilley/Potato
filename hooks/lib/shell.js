@@ -1,7 +1,8 @@
 'use strict';
 // Which files a shell command writes, as far as its text shows: redirects, tee, in-place edits, copies,
 // moves, deletions, and inline scripts that name a file and write. Best effort by nature (a script file
-// run by name is opaque), so the Stop gate re-checks the diff.
+// run by name is opaque), so the Stop gate re-checks the diff. The PowerShell tool gets the same reading:
+// its cmdlets and aliases, here-strings as data, backslash paths.
 
 const fs = require('fs');
 const path = require('path');
@@ -12,6 +13,48 @@ const INLINE = /\b(?:python[\d.]*|node|perl|ruby)\b[^|;&\n]*?\s-[A-Za-z]*[ce]\s+
 const WRITES = /write_text|write_bytes|\.write\(|\.dump\(|open\([^)]*,\s*['"][wax+]|writeFile|appendFile|createWriteStream|File\.write|>\s*['"]?[\w./-]/;
 const IN_PLACE = { sed: /^(?:-[a-zA-Z]*i|--in-place)/, perl: /^-[a-zA-Z]*i/ };
 
+// PowerShell. A here-string is data, a backtick continues a line, and a string has no backslash escapes.
+const HERESTRING = /@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g;
+const PS_QUOTED = /'(?:[^']|'')*'|"(?:[^"`]|`[\s\S]|"")*"/g;
+const PS_SWITCHES = ['force', 'recurse', 'nonewline', 'append', 'noclobber', 'whatif', 'passthru', 'verbose', 'confirm', 'asbytestream'];
+const PS_PATHS = ['path', 'literalpath', 'filepath', 'destination'];
+const PS_WRITERS = new Set(['set-content', 'sc', 'add-content', 'ac', 'out-file', 'tee-object', 'clear-content', 'clc', 'new-item', 'ni']);
+const PS_REMOVERS = new Set(['remove-item', 'ri', 'del', 'erase', 'rd', 'rmdir']);
+const PS_MOVERS = new Set(['copy-item', 'cpi', 'copy', 'move-item', 'mi', 'move', 'rename-item', 'rni', 'ren']);
+const PS_CD = new Set(['set-location', 'sl', 'chdir']);
+const DOTNET_FILE = /\[(?:System\.)?IO\.File\]::(Write|Append|Delete|Copy|Move)\w*\(([^)]*)\)/gi;
+
+// PowerShell accepts any unambiguous prefix of a parameter name: -fo is -Force, -dest is -Destination.
+function psParam(token, names) {
+  const n = token.slice(1).toLowerCase();
+  return n ? names.find((p) => p.startsWith(n)) : undefined;
+}
+
+// { path, destination: values of those parameters; pos: positional arguments }, with arrays (a,b) split.
+function psArgs(rest) {
+  const out = { path: [], destination: [], pos: [] };
+  const each = (t) => t.split(',').filter(Boolean);
+  for (let i = 0; i < rest.length; i++) {
+    let t = rest[i];
+    if (!t.startsWith('-')) {
+      out.pos.push(...each(t));
+      continue;
+    }
+    let value;
+    const colon = t.indexOf(':'); // -Path:file
+    if (colon > 0) {
+      value = t.slice(colon + 1);
+      t = t.slice(0, colon);
+    }
+    const param = psParam(t, PS_PATHS);
+    if (param) {
+      if (value === undefined) value = rest[++i];
+      if (value) out[param === 'destination' ? 'destination' : 'path'].push(...each(value));
+    } else if (value === undefined && !psParam(t, PS_SWITCHES)) i++; // some other parameter: its value is not a path
+  }
+  return out;
+}
+
 function isFile(abs) {
   try {
     return fs.statSync(abs).isFile();
@@ -20,9 +63,19 @@ function isFile(abs) {
   }
 }
 
-function writes(cmd, cwd, root) {
+function isDir(abs) {
+  try {
+    return fs.statSync(abs).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function writes(cmd, cwd, root, opts) {
+  const ps = !!(opts && opts.powershell);
   const found = new Set();
-  const add = (dir, token) => {
+  const add = (dir, raw) => {
+    const token = ps && raw ? raw.replace(/\\/g, '/') : raw;
     if (!token || token.startsWith('/dev/') || /^[&$(]/.test(token)) return;
     const rel = path.relative(root, path.resolve(dir, token)).split(path.sep).join('/');
     if (rel && !rel.startsWith('..')) found.add(rel);
@@ -31,7 +84,9 @@ function writes(cmd, cwd, root) {
 
   // Heredoc bodies are data unless an interpreter reads them. The rest of the opening line stays:
   // `cat <<EOF > file` has its redirect there.
-  let text = String(cmd).replace(HEREDOC, (m, q, tag, rest, body, at, whole) => {
+  let text = String(cmd);
+  if (ps) text = text.replace(HERESTRING, '""').replace(/`\r?\n/g, ' ');
+  text = text.replace(HEREDOC, (m, q, tag, rest, body, at, whole) => {
     const head = whole.slice(0, at).split(/\n|&&|\|\||[;|]/).pop().trim();
     if (INTERPRETER.test(head)) scripts.push(body);
     return ` ${rest}\n`;
@@ -40,8 +95,15 @@ function writes(cmd, cwd, root) {
 
   // Quoted strings become single tokens, so a `>` inside one is not a redirect.
   const quoted = [];
-  text = text.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (q) => `\uE000${quoted.push(q.slice(1, -1)) - 1}\uE000`);
+  text = text.replace(ps ? PS_QUOTED : /'[^']*'|"(?:[^"\\]|\\.)*"/g, (q) => `\uE000${quoted.push(q.slice(1, -1)) - 1}\uE000`);
   const plain = (t) => t.replace(/\uE000(\d+)\uE000/g, (m, i) => quoted[Number(i)]);
+  if (ps)
+    for (const m of text.matchAll(DOTNET_FILE)) {
+      const args = m[2].split(',').map((a) => plain(a.trim()));
+      const two = /^(copy|move)$/i.test(m[1]);
+      add(cwd, args[two ? 1 : 0]);
+      if (/^move$/i.test(m[1])) add(cwd, args[0]);
+    }
 
   let dir = cwd;
   for (const seg of text.split(/&&|\|\||[;|\n]/)) {
@@ -53,9 +115,20 @@ function writes(cmd, cwd, root) {
       .filter(Boolean)
       .map(plain);
     while (tokens.length && (/^\w+=/.test(tokens[0]) || tokens[0] === 'sudo')) tokens.shift();
-    const [name, ...rest] = tokens[0] === 'git' && /^(rm|mv)$/.test(tokens[1]) ? tokens.slice(1) : tokens;
+    const [first, ...rest] = tokens[0] === 'git' && /^(rm|mv)$/.test(tokens[1]) ? tokens.slice(1) : tokens;
+    const name = ps && first ? first.toLowerCase() : first;
     const args = rest.filter((t) => !t.startsWith('-'));
-    if (name === 'cd' && args[0]) dir = path.resolve(dir, args[0]);
+    if (ps && (PS_WRITERS.has(name) || PS_REMOVERS.has(name) || PS_MOVERS.has(name))) {
+      const { path: from, destination, pos } = psArgs(rest);
+      if (PS_MOVERS.has(name)) {
+        const dest = destination[0] || (from.length ? pos[0] : pos[pos.length - 1]);
+        const sources = from.length ? from : destination.length ? pos : pos.slice(0, -1);
+        const into = dest && isDir(path.resolve(dir, dest.replace(/\\/g, '/')));
+        if (into) sources.forEach((src) => add(dir, dest + '/' + src.replace(/\\/g, '/').split('/').pop()));
+        else add(dir, dest);
+        if (/^(move|mi$|ren|rni$)/.test(name)) sources.forEach((src) => add(dir, src));
+      } else (from.length ? from : PS_REMOVERS.has(name) ? pos : pos.slice(0, 1)).forEach((t) => add(dir, t));
+    } else if ((name === 'cd' || (ps && PS_CD.has(name))) && args[0]) dir = path.resolve(dir, ps ? args[0].replace(/\\/g, '/') : args[0]);
     else if (name === 'tee' || name === 'rm' || name === 'truncate') args.forEach((t) => add(dir, t));
     else if (IN_PLACE[name] && rest.some((t) => IN_PLACE[name].test(t))) args.filter((t) => isFile(path.resolve(dir, t))).forEach((t) => add(dir, t));
     else if (name === 'cp' || name === 'mv' || name === 'install' || name === 'ln') {
