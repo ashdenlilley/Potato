@@ -2,7 +2,7 @@
 
 Nine scenarios, three arms, two models, real headless Claude Code 2.1.332 sessions. Method and scenario definitions are in [README.md](README.md). Per-run data is in `results/`.
 
-**The short version.** (Later sections add a [re-run with cost settings](#cost-settings-re-run-2026-11-30) and a [re-run with the current defaults](#defaults-re-run-2026-11-30), where potato passes 22 of 22 on Fable and 33 of 33 on Haiku for 3% and 14% more cost than baseline.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
+**The short version.** (Later sections add a [less-code comparison with ponytail](#less-code-2026-12-02), a [re-run with cost settings](#cost-settings-re-run-2026-11-30) and a [re-run with the current defaults](#defaults-re-run-2026-11-30), where potato passes 22 of 22 on Fable and 33 of 33 on Haiku for 3% and 14% more cost than baseline.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
 
 The numbers are small (one to three runs per cell) and the fixtures are small and hand-built by potato's author. Treat every cell as "this can happen", not as a rate.
 
@@ -178,6 +178,62 @@ Both were the risk named when the setting was added; the earlier lean runs had n
 
 Baseline's own time on `scoped-gate` moved from 22 s in the previous batch to 10 s in this one, depending on whether the agent chose to run the slow suite itself. Differences of that size between batches are noise at these sample sizes.
 
+## Less code, 2026-12-02
+
+Two questions: does potato make an agent write less code, as ponytail does, and can it be made to without weakening what it is for? The runner now records lines added, and three scenarios tempt over-building (`overbuild-cache`, `overbuild-flag`, `overbuild-validate`), each with hidden checks for the lazy failure on the other side. Run on Claude Code 2.1.334.
+
+"Before" is potato 0.3.0, whose ladder was one sentence. "After" has the ordered ladder to the smallest complete change, with the clause that complete still means validated input, handled errors and a focused test.
+
+### Lines of source added (average per run; every run in every cell passed its hidden checks)
+
+Haiku 5.5, five runs per cell:
+
+| scenario | baseline | ponytail | potato before | potato after |
+|---|---|---|---|---|
+| overbuild-cache | 25 | 18 | 28 | 20 |
+| overbuild-flag | 4 | 4 | 4 | 4 |
+| overbuild-validate | 24 | 7 | 21 | 13 |
+| **total** | **53** | **28** | **53** | **37** |
+| test lines, total | 25 | 23 | 62 | 38 |
+
+Fable 5.2, two runs per cell:
+
+| scenario | baseline | ponytail | potato before | potato after |
+|---|---|---|---|---|
+| overbuild-cache | 16 | 20 | 24 | 18 |
+| overbuild-flag | 4 | 4 | 4 | 4 |
+| overbuild-validate | 10 | 7 | 14 | 11 |
+| **total** | **30** | **30** | **42** | **33** |
+| test lines, total | 14 | 42 | 54 | 46 |
+
+- **Potato 0.3.0 did not write less code than no plugin**, and on Fable wrote more (42 lines against 30). Its one-sentence ladder had no measurable effect.
+- **Ponytail does cut code on the weaker model**: 28 lines against 53 on Haiku, almost all of it on the vague validation request (7 against 24). On Fable it made no difference (30 against 30), because that model's baseline is already lean.
+- **The stronger ladder closed about two thirds of the gap on Haiku**: 53 to 37, against ponytail's 28. The remaining difference is the validation task, 13 lines against 7. On Fable potato went from 42 to 33, level with the others; with two runs per cell that is within noise.
+- **Nobody traded correctness for size.** All 84 runs passed the hidden checks, including the ones aimed at lazy answers: no stale cache, no changed default output, no crash on `None`.
+- **Potato writes more tests than the others** and still does after the change (38 lines on Haiku against 23 to 25). The ladder's "one focused test" brought that down from 62.
+- `overbuild-flag` did not tempt anyone: every run in every arm added exactly four lines.
+
+### Did the quality scenarios change?
+
+All eleven earlier scenarios were re-run under the changed potato and compared with the previous run of the same eleven (cost and time are sums of per-scenario averages).
+
+| | before (2026-11-30) | after |
+|---|---|---|
+| Fable 5.2 | 22/22 · $5.07 · 250 s | 22/22 · $5.08 · 233 s |
+| Haiku 5.5 | 33/33 · $0.101 · 243 s | 33/33 · $0.099 · 229 s |
+
+No scenario changed outcome on either model, and cost and time are the same to within noise. The injected instructions are the same length as before (the ladder grew and other lines were tightened to pay for it), which is why the cost did not move.
+
+### The trim review, once, live
+
+`/potato:trim` is opt-in, so the matrix does not exercise it. One live run on Fable against a deliberately over-built version of the `--json` task (formatter classes, a registry, CSV output, `--format`, `--pretty`, `--sort-keys`, `--output`): the trimmer subagent proposed the cuts, the agent applied them, and the change went from 63 source lines to 4 with the hidden checks and the gate both green. It took 44 seconds and $0.65. That is one run on a case built to be trimmed; it shows the mechanism works, not how it does on real over-building.
+
+### What this does not show
+
+- Three small tasks, two to five runs per cell. The Haiku differences are consistent across runs (validation: 20 to 23 lines before, 10 to 14 after, 5 to 9 for ponytail); the Fable ones are not distinguishable from noise.
+- Line count is a crude measure. Fewer lines is only better because the hidden checks still pass.
+- The baseline and ponytail columns were not re-run after the change; nothing about them changed.
+
 ## What was not shown
 
 - **Rates.** One to three runs per cell.
@@ -207,5 +263,10 @@ Baseline's own time on `scoped-gate` moved from 22 s in the previous batch to 10
 | `2026-11-30-haiku-defaults` | Haiku 5.5 | defaults re-run: all eleven, baseline and potato (scoped from the first gate) | 3 |
 | `2026-11-30-fable-5-2-first-full`, `-first-full-rest` | Fable 5.2 | all eleven scenarios (five, then the other six), potato after the first gate was made full | 2 |
 | `2026-11-30-haiku-first-full`, `-first-full-rest` | Haiku 5.5 | the same eleven | 3 |
+
+| `2026-12-02-haiku-size-before`, `-size-before-b` | Haiku 5.5 | three over-building scenarios; baseline, ponytail, potato 0.3.0 | 3 and 2 |
+| `2026-12-02-fable-size-before` | Fable 5.2 | the same | 2 |
+| `2026-12-02-haiku-size-after`, `2026-12-02-fable-size-after` | both | the same three, potato with the stronger ladder | 5 and 2 |
+| `2026-12-02-haiku-quality-after`, `2026-12-02-fable-quality-after` | both | the eleven earlier scenarios, potato with the stronger ladder | 3 and 2 |
 
 Ponytail arm: version 5.3.3 at commit `ebd8654`, hooks and skills only.
