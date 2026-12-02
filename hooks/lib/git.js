@@ -73,6 +73,18 @@ function changedSince(root, base) {
   return [...rows].filter(([p]) => p).map(([p, v]) => ({ path: p, ...v }));
 }
 
+// The path `rel` had at `base` when git pairs it as a rename (committed, staged or both), else null.
+// One whole-tree diff, so ask only when the answer matters. An untracked path is never paired.
+function renamedFrom(root, base, rel) {
+  if (!base) return null;
+  // git names paths from the top of the repository and `rel` is relative to root. Where root is a
+  // subdirectory the two differ, and a match would pair the wrong file and hide its new lines.
+  if (git(root, ['rev-parse', '--show-prefix']).out.trim()) return null;
+  const parts = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=R', base]).out.split('\0');
+  for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === rel) return parts[i + 1];
+  return null;
+}
+
 // Paths touched by commits made since `sinceIso` on top of `base`. Commits that arrived by pull or
 // merge carry older dates, so a teammate's work is not attributed to this session.
 function committedSince(root, base, sinceIso) {
@@ -184,4 +196,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };

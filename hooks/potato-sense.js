@@ -28,7 +28,13 @@ rt.run(async () => {
 
   const sections = [];
   const base = git.validBase(root, state && state.baseline ? state.baseline.head : null);
-  const scan = rules.scanFiles(root, [rel], { mode: 'added', base });
+  let scan = rules.scanFiles(root, [rel], { mode: 'added', base });
+  // A moved file's old lines are not new, as the Stop gate already knows. Asked only when something hit,
+  // so a clean edit pays nothing for it.
+  if (scan.hits.length) {
+    const from = git.renamedFrom(root, base, rel);
+    if (from) scan = rules.scanFiles(root, [rel], { mode: 'added', base, renames: { [rel]: from } });
+  }
   if (scan.hits.length) sections.push(`potato rules:\n${rules.formatHits(scan.hits, 15)}`);
 
   const failures = checks.runOnEdit(root, rel, detect.resolve(root, cfg).onEdit);

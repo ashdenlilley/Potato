@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.5 (2026-12-02)
+
+- A file moved with `git mv` no longer blocks the agent on every edit to it. Before, the check that runs after each edit read every line of a moved file as new, so a rule violation the file already had came back as "fails a check. Fix the root cause now", while the Stop gate on the same change was green. Now that check compares a moved file with the path it came from, as the Stop gate and the CI runner have since 0.6.2. It asks git about moves only when an edit already has a hit, so a clean edit costs nothing extra.
+- Still read as all new: a file moved with a plain `mv` and not yet added to git, a moved file edited so heavily that git no longer pairs it with the old path, and any moved file when `.potato` is set up in a subdirectory of the repository rather than at its top.
+
 ## 0.6.4 (2026-12-02)
 
 A `.potato/config.json` that cannot be used is now said out loud, instead of quietly replaced by the defaults.
