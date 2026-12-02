@@ -364,7 +364,7 @@ function cmdSize(root, flags) {
   const added = [];
   for (const c of changed) {
     if (!deps.isManifest(c.path)) continue;
-    const before = ref ? git.git(root, ['show', `${ref}:${c.from || c.path}`]).out : '';
+    const before = ref ? git.git(root, ['show', `${ref}:./${c.from || c.path}`]).out : '';
     let after;
     try {
       after = fs.readFileSync(path.join(root, c.path), 'utf8');

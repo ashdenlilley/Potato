@@ -105,7 +105,8 @@ function start(root, opts) {
   const cur = active(root);
   if (cur) return { error: `a ${cur.kind} loop is already running (cycle ${cur.cycle}, ${cur.phase}). End it with /potato loop off first.` };
   // Every cycle commits the whole tree, so anything already in it would be committed under the loop's name.
-  const dirty = git.status(root).map((c) => c.path);
+  // The whole repository, not just root: a commit takes everything staged, wherever it is.
+  const dirty = git.status(root, { whole: true }).map((c) => c.path);
   if (dirty.length) return { error: `commit or stash your changes first; each cycle commits the whole working tree (${dirty.slice(0, 5).join(', ')}${dirty.length > 5 ? ', …' : ''}).` };
   const branch = `potato/loop-${new Date().toISOString().replace(/[-:]/g, '').replace('T', '-').slice(0, 15)}`;
   const sw = spawnSync('git', ['switch', '-c', branch], { cwd: root, encoding: 'utf8' });

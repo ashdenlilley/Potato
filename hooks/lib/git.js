@@ -24,18 +24,38 @@ function head(root) {
 const CACHE_DIRS = ['__pycache__', '.pytest_cache', '.ruff_cache', '.mypy_cache', '.tox', '.venv', 'node_modules', '.next', '.turbo'];
 const CACHES = new RegExp(`(^|/)(${CACHE_DIRS.map((d) => d.replace(/\./g, '\\.')).join('|')})(/|$)`);
 
-// [{ code: 'M'|'A'|'D'|'R'|'?', path }] for the working tree vs HEAD.
-function status(root) {
+// Where root sits under the top of its repository ('' at the top, 'pkg/' below it). A hook's root does not
+// move while it runs, so it is asked once per root.
+const prefixes = new Map();
+function prefix(root) {
+  if (!prefixes.has(root)) prefixes.set(root, git(root, ['rev-parse', '--show-prefix']).out.trim());
+  return prefixes.get(root);
+}
+
+// [{ code: 'M'|'A'|'D'|'R'|'?', path }] for the working tree vs HEAD, relative to root and only under it,
+// like every path potato handles. git prints status from the top of the repository, which differs when
+// root is a subdirectory. opts.whole: the whole repository, paths from its top (what a commit would take).
+function status(root, opts) {
   const r = git(root, ['status', '--porcelain=v1', '-z', '-uall']);
   if (!r.ok) return [];
+  const pre = opts && opts.whole ? '' : prefix(root);
   const parts = r.out.split('\0');
   const rows = [];
   for (let i = 0; i < parts.length; i++) {
     const p = parts[i];
     if (p.length < 4) continue;
     const xy = p.slice(0, 2);
-    const file = p.slice(3);
-    if (xy[0] === 'R' || xy[0] === 'C') i++;
+    let file = p.slice(3);
+    const from = xy[0] === 'R' || xy[0] === 'C' ? parts[++i] : null;
+    if (pre) {
+      if (!file.startsWith(pre)) {
+        // Moved out from under root: seen from here, the file is gone.
+        const gone = xy[0] === 'R' && from && from.startsWith(pre) ? from.slice(pre.length) : null;
+        if (gone && !CACHES.test(gone)) rows.push({ code: 'D', path: gone });
+        continue;
+      }
+      file = file.slice(pre.length);
+    }
     if (CACHES.test(file)) continue;
     let code = 'M';
     if (xy === '??') code = '?';
@@ -52,12 +72,13 @@ function validBase(root, base) {
 }
 
 // Everything that differs from `base` (a commit), committed or not, plus untracked files.
+// --relative here and below: paths relative to root, leaving out what lies outside it.
 // Renames are followed, so a moved file is { code: 'R', path: new, from: old }, not a delete plus an add.
 function changedSince(root, base) {
   const rows = new Map();
   const b = validBase(root, base);
   if (b) {
-    const parts = git(root, ['diff', '--name-status', '-z', '-M', b]).out.split('\0');
+    const parts = git(root, ['diff', '--name-status', '-z', '-M', '--relative', b]).out.split('\0');
     for (let i = 0; i + 1 < parts.length; ) {
       const code = parts[i][0];
       if (code === 'R' || code === 'C') {
@@ -77,10 +98,7 @@ function changedSince(root, base) {
 // One whole-tree diff, so ask only when the answer matters. An untracked path is never paired.
 function renamedFrom(root, base, rel) {
   if (!base) return null;
-  // git names paths from the top of the repository and `rel` is relative to root. Where root is a
-  // subdirectory the two differ, and a match would pair the wrong file and hide its new lines.
-  if (git(root, ['rev-parse', '--show-prefix']).out.trim()) return null;
-  const parts = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=R', base]).out.split('\0');
+  const parts = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=R', '--relative', base]).out.split('\0');
   for (let i = 0; i + 2 < parts.length; i += 3) if (parts[i + 2] === rel) return parts[i + 1];
   return null;
 }
@@ -90,7 +108,7 @@ function renamedFrom(root, base, rel) {
 function committedSince(root, base, sinceIso) {
   const b = validBase(root, base);
   if (!b || b === head(root)) return new Set();
-  const args = ['log', '--no-merges', '--format=', '--name-only', '-z'];
+  const args = ['log', '--no-merges', '--format=', '--name-only', '-z', '--relative'];
   if (sinceIso) args.push(`--since=${sinceIso}`);
   const r = git(root, args.concat(`${b}..HEAD`));
   return new Set(r.out.split(/[\0\n]/).filter(Boolean));
@@ -148,7 +166,7 @@ function addedByKind(root, base, paths, kind) {
   };
   const b = validBase(root, base);
   if (b) {
-    for (const row of git(root, ['diff', '--numstat', '--no-renames', b, '--', ...list]).out.split('\n')) {
+    for (const row of git(root, ['diff', '--numstat', '--no-renames', '--relative', b, '--', ...list]).out.split('\n')) {
       const m = row.match(/^(\d+)\t\d+\t(.+)$/);
       if (m) add(m[2], Number(m[1]));
     }
@@ -174,9 +192,11 @@ function fingerprint(root, touched) {
     const at = head(root);
     h.update(at || 'no-head');
     if (at) h.update(git(root, ['diff', '--no-ext-diff', 'HEAD']).out);
-    for (const s of status(root)) {
+    // The whole repository, like the diff above: a check run from root can read files outside it.
+    const top = path.resolve(root, ...prefix(root).split('/').filter(Boolean).map(() => '..'));
+    for (const s of status(root, { whole: true })) {
       h.update(`${s.code} ${s.path}`);
-      if (s.code === '?' || !at) statInto(h, path.join(root, s.path));
+      if (s.code === '?' || !at) statInto(h, path.join(top, s.path));
     }
   } else {
     for (const rel of [...(touched || [])].sort()) {

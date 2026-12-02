@@ -235,6 +235,7 @@ function addedLines(root, rel, base, from) {
     '--no-ext-diff',
     '--src-prefix=a/',
     '--dst-prefix=b/',
+    '--relative', // the b/ header is then relative to root, as `rel` is
     ...(moved ? ['-M'] : []),
     base || 'HEAD',
     '--',
@@ -269,7 +270,7 @@ function newSuppressions(root, rel, opts) {
   const after = readText(root, rel);
   if (!after) return [];
   const baseRef = o.base || 'HEAD';
-  const shown = git(root, ['show', `${baseRef}:${o.from || rel}`]);
+  const shown = git(root, ['show', `${baseRef}:./${o.from || rel}`]);
   const before = shown.ok ? shown.out : '';
   const had = new Map(suppressionsIn(before, rel, o.allow).map((s) => [s.id, s.count]));
   const hits = [];
@@ -332,7 +333,7 @@ function main(argv) {
     }
     base = mb.out.trim();
     // -M so a moved file is compared with where it came from, not scanned as all new.
-    const d = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=AMRC', base]);
+    const d = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=AMRC', '--relative', base]);
     if (!d.ok) {
       console.error(`potato: git diff against ${base} failed.`);
       process.exit(2);

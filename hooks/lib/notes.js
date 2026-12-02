@@ -29,7 +29,7 @@ function changedExpectations(root, base, files) {
   if (!base || !files.length) return [];
   const out = new Set();
   let file = '';
-  for (const row of git.git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', base, '--', ...files.slice(0, 200)]).out.split('\n')) {
+  for (const row of git.git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', '--no-renames', '--relative', base, '--', ...files.slice(0, 200)]).out.split('\n')) {
     if (row.startsWith('+++ ')) file = row.slice(4).replace(/^b\//, '');
     else if (row.startsWith('-') && !row.startsWith('---') && EXPECTED.test(row)) out.add(file);
   }

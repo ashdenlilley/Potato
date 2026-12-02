@@ -51,7 +51,7 @@ function secs(ms) {
 
 // Adding potato rules only tightens. The file counts as weakened only if a rule that existed at base is gone or altered.
 function rulesOnlyAdded(root, base) {
-  const shown = base ? git.git(root, ['show', `${base}:.potato/rules.json`]) : { ok: false };
+  const shown = base ? git.git(root, ['show', `${base}:./.potato/rules.json`]) : { ok: false };
   if (!shown.ok) return true;
   let before;
   let after;
@@ -143,7 +143,7 @@ async function gate(input, root, sid, cfg, looping) {
       const added = [];
       for (const c of mine) {
         if (c.code === 'D' || !deps.isManifest(c.path)) continue;
-        const before = base ? git.git(root, ['show', `${base}:${c.from || c.path}`]).out : '';
+        const before = base ? git.git(root, ['show', `${base}:./${c.from || c.path}`]).out : '';
         for (const name of deps.added(c.path, before, readOr(path.join(root, c.path)))) added.push(`${name} (${c.path})`);
       }
       if (added.length) {

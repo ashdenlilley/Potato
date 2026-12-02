@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.6.6 (2026-12-02)
+
+potato set up in a subdirectory of a repository (`pkg/.potato`, with git one level up, as in a monorepo package) now checks what it says it checks.
+
+- **Before:** git names most paths from the top of the repository, and potato read them as relative to `pkg/`, so nothing matched and nothing said so.
+  - The Stop gate ran the checks but not the project's rules.
+  - `potato check` and the CI runner (`node .potato/check.js --base ...`) reported "clean" on a change that broke a rule.
+  - A strict session could change `.potato/config.json` or take a rule out of `.potato/rules.json` without being blocked.
+- **Now:** every path potato reads from git is relative to the directory that holds `.potato`, and changes outside it are left out, as they are not that setup's to check. A file moved into or out of that directory reads as new or deleted there, so a test file moved out counts as a deleted test in strict mode. A change anywhere in the repository still makes the gate run its checks again, since they can read files outside the directory. The loop still refuses to start while anything in the whole repository is uncommitted, since its commits take all of it.
+- Moved files under a subdirectory setup are now paired with their old path, which 0.6.5 left out.
+- Re-run `potato init` to refresh a vendored `.potato/check.js`. A setup at the top of the repository behaves exactly as before.
+
 ## 0.6.5 (2026-12-02)
 
 - A file moved with `git mv` no longer blocks the agent on every edit to it. Before, the check that runs after each edit read every line of a moved file as new, so a rule violation the file already had came back as "fails a check. Fix the root cause now", while the Stop gate on the same change was green. Now that check compares a moved file with the path it came from, as the Stop gate and the CI runner have since 0.6.2. It asks git about moves only when an edit already has a hit, so a clean edit costs nothing extra.
