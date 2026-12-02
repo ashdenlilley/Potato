@@ -215,6 +215,8 @@ npm test
 claude plugin validate .
 ```
 
+Releasing: set the new version in `package.json` and `.claude-plugin/plugin.json`, add a `## <version>` entry to `CHANGELOG.md`, and merge to `main`. Once the tests pass there, CI tags `v<version>` and publishes the release with that entry as its notes. A version that is already released is left alone. `node scripts/release-notes.js` prints the notes it would use.
+
 Layout, following ponytail:
 
 ```
@@ -225,6 +227,7 @@ agents/           reviewer and trimmer (both read-only), promoter (clears the co
 bin/              potato CLI
 tests/            node --test, including end-to-end runs of every hook
 evals/            live-session scenarios, graders and results
+scripts/          release-notes.js, used by the release job in CI
 ```
 
 ## Credits and sources

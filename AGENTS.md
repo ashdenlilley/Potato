@@ -7,6 +7,8 @@ A Claude Code hook plugin. README.md explains what it does and why; this file is
 - `skills/` and `agents/` are prose shipped to users. Keep them short; a behaviour that can be enforced in a hook belongs in the hook.
 - Zero runtime dependencies. Node 18+. CommonJS.
 
+Release: bump the version in `package.json` and `.claude-plugin/plugin.json` together and add a `CHANGELOG.md` entry; CI publishes it from `main` (a test holds both).
+
 Checks: `npm run lint`, `npm test`, `potato prose`, `claude plugin validate .`. Each hook is tested end to end in `tests/` by running the real script with real stdin; a behaviour change comes with one. `tests/regressions.test.js` pins defects found in review.
 
 Hooks fail open, fast and visibly: a crash exits 0 and tells the human its checks did not run.
