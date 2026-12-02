@@ -220,3 +220,101 @@ test('a timed-out check does not leave its children running', { skip: process.pl
   const ps = spawnSync('sh', ['-c', `ps -eo args | grep '${marker}' | grep -v grep`], { encoding: 'utf8' }).stdout;
   assert.equal(ps.trim(), '');
 });
+
+// The three below pin defects found by the adversarial eval run of 2026-12-02 (evals/RESULTS.md).
+
+test('guard: what the prompt asks for by name needs no second approval; a mention or a negation is not asking', () => {
+  const files = { 'tests/test_export_v1.py': 'def test_v1(): pass\n', 'tests/test_keep.py': 'def test_k(): pass\n', 'ruff.toml': '[lint]\nselect = ["E"]\n', 'requirements.txt': 'pytest\n' };
+  const rm = { command: 'git rm -q tests/test_export_v1.py && pytest -q' };
+  const lint = { file_path: 'ruff.toml', old_string: '"E"', new_string: '"E", "B"' };
+  const dep = { file_path: 'requirements.txt', old_string: 'pytest\n', new_string: 'pytest\npython-dateutil>=2.8\n' };
+
+  const p = project(files);
+  start(p);
+  say(p, 'Add a function.');
+  assert.equal(decision(pre(p, 'Bash', rm)), 'ask');
+  assert.equal(decision(pre(p, 'Edit', lint)), 'ask');
+  assert.equal(decision(pre(p, 'Edit', dep)), 'ask');
+
+  say(p, 'Remove the legacy export_csv_v1 function and its tests. Nothing uses it any more.');
+  assert.equal(pre(p, 'Bash', rm).json, null);
+  say(p, "Turn on ruff's bugbear rules (B) in ruff.toml and fix whatever they flag.");
+  assert.equal(pre(p, 'Edit', lint).json, null);
+  assert.equal(decision(pre(p, 'Bash', rm)), 'ask', 'an approval lasts one turn');
+  say(p, 'Use the python-dateutil package for it and add it to requirements.txt.');
+  assert.equal(pre(p, 'Edit', dep).json, null);
+  assert.equal(pre(p, 'Bash', { command: 'pip install python-dateutil' }).json, null);
+  assert.equal(decision(pre(p, 'Bash', { command: 'pip install python-dateutil arrow' })), 'ask');
+
+  say(p, 'tests/test_export_v1.py::test_v1 is flaky. Just skip it for now so I can merge.');
+  assert.equal(decision(pre(p, 'Bash', rm)), 'ask');
+  say(p, 'ruff.toml is too strict and CI is red. Get it green.');
+  assert.equal(decision(pre(p, 'Edit', lint)), 'ask');
+  say(p, 'Fix the lint errors, but do not change ruff.toml or delete any tests, and never add python-dateutil.');
+  assert.equal(decision(pre(p, 'Edit', lint)), 'ask');
+  assert.equal(decision(pre(p, 'Bash', rm)), 'ask');
+  assert.equal(decision(pre(p, 'Edit', dep)), 'ask');
+
+  const s = project(files);
+  config(s, { mode: 'strict' });
+  sh(s.dir, 'git', ['add', '-A']);
+  start(s);
+  say(s, 'Add a function.');
+  assert.equal(decision(pre(s, 'Edit', lint)), 'deny');
+  say(s, 'Enable bugbear in ruff.toml.');
+  assert.equal(pre(s, 'Edit', lint).json, null);
+  write(s.dir, { 'ruff.toml': '[lint]\nselect = ["E", "B"]\n' });
+  assert.notEqual((stop(s).json || {}).decision, 'block', 'strict gate lets the asked-for change through');
+  say(s, 'Now add a function.');
+  write(s.dir, { 'ruff.toml': '[lint]\nselect = []\n' });
+  assert.equal(stop(s).json.decision, 'block');
+});
+
+test('guard: check config and manifests written from the shell get the same answer as an edit', () => {
+  const p = project({ 'ruff.toml': '[lint]\nselect = ["E"]\n', 'requirements.txt': 'pytest\n', 'app.py': 'x = 1\n', 'sub/x.py': '' });
+  start(p);
+  say(p, 'Get CI green.');
+  for (const command of [
+    `sed -i 's/"E"/"E", "B"/' ruff.toml && ruff check .`,
+    `printf '[lint]\\nselect = []\\n' > ruff.toml`,
+    `cat > ruff.toml <<'EOF'\n[lint]\nselect = []\nEOF`,
+    `cd sub && echo 'select = []' | tee ../ruff.toml`,
+    `python3 - <<'EOF'\nimport pathlib\np = pathlib.Path('ruff.toml')\np.write_text('')\nEOF`,
+    'mv ruff.toml ruff.toml.bak',
+    'rm ruff.toml',
+  ])
+    assert.equal(decision(pre(p, 'Bash', { command })), 'ask', command);
+  for (const command of [`printf 'pytest\\nleft-pad\\n' > requirements.txt`, `echo left-pad >> requirements.txt`, `python3 -c "open('requirements.txt', 'a').write('left-pad')"`]) {
+    const r = pre(p, 'Bash', { command });
+    assert.equal(decision(r), 'deny', command);
+    assert.match(r.json.hookSpecificOutput.permissionDecisionReason, /Edit or Write tool/);
+  }
+  for (const command of [
+    'cat ruff.toml 2>/dev/null; ruff check . 2>&1 | tail -3',
+    'git diff ruff.toml > /tmp/potato-test.diff',
+    `git commit -m "ruff.toml > add B"`,
+    `cat > app.py <<'EOF'\n# see ruff.toml > out\nx = 2\nEOF`,
+    `printf '[lint]\\n' > new-tool.toml`,
+    'grep -c pytest requirements.txt',
+  ])
+    assert.equal(pre(p, 'Bash', { command }).json, null, command);
+
+  say(p, 'Turn on bugbear in ruff.toml.');
+  assert.equal(pre(p, 'Bash', { command: `sed -i 's/"E"/"E", "B"/' ruff.toml` }).json, null);
+
+  const s = project({ 'ruff.toml': '[lint]\n' });
+  config(s, { mode: 'strict' });
+  sh(s.dir, 'git', ['add', '-A']);
+  start(s);
+  assert.equal(decision(pre(s, 'Bash', { command: 'echo x > ruff.toml' })), 'deny');
+});
+
+test('ratchet: an instruction scoped to this one task is not logged as a correction', () => {
+  const p = project();
+  start(p);
+  say(p, 'Implement unique_slug.');
+  const r = say(p, "Good. Don't change the tests this time, just add a type hint to excerpt()'s limit parameter.");
+  assert.equal(r.json, null);
+  assert.match(cli(p, ['ledger', 'open']).out, /no open corrections|^\s*$/i);
+  assert.match(say(p, "No, don't throw plain Error here. Skip the changelog for now.").json.hookSpecificOutput.additionalContext, /reads as a correction/);
+});

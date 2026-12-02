@@ -7,6 +7,8 @@ const path = require('path');
 const rt = require('./lib/runtime');
 const rules = require('./lib/rules');
 const deps = require('./lib/deps');
+const shell = require('./lib/shell');
+const asked = require('./lib/asked');
 
 function decide(decision, reason) {
   rt.emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason } });
@@ -137,7 +139,11 @@ rt.run(async () => {
   const tool = input.tool_name;
   const ti = input.tool_input || {};
   const log = (kind, decision, target) => rt.logEvent(root, { sid, type: 'guard', kind, decision, target });
-  const dependency = (names) => {
+  // The human's prompt for this turn. What it asks for by name needs no second approval.
+  const prompt = (state && state.prompt) || '';
+  const dependency = (all) => {
+    const names = all.filter((n) => !asked.dependency(prompt, n));
+    if (!names.length) return log('dependency', 'asked', all[0]);
     const what = `this adds ${names.length === 1 ? 'a dependency' : 'dependencies'} (${names.slice(0, 6).join(', ')})`;
     const ladder = 'Check the ladder first: is it already in this codebase, the standard library, or a dependency that is already installed?';
     const decision = mode === 'strict' ? 'deny' : mode === 'gate' ? 'ask' : 'warn';
@@ -148,6 +154,23 @@ rt.run(async () => {
     return warn(`potato: ${what}. ${ladder}`);
   };
 
+  const protectedFile = (rel) => {
+    const what = `${rel} configures the checks this work is gated on`;
+    if (mode === 'strict') {
+      log('protected', 'deny', rel);
+      return decide(
+        'deny',
+        `potato (strict): refused. ${what}, and nobody is watching to approve a change. Leave it as is, finish what you can, and tell the human exactly which change is needed and why.`
+      );
+    }
+    if (mode === 'gate') {
+      log('protected', 'ask', rel);
+      return decide('ask', `potato: ${what}. Approve only if this strengthens the checks or is a change you asked for.`);
+    }
+    log('protected', 'warn', rel);
+    return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
+  };
+
   if (tool === 'Bash') {
     const cmd = String(ti.command || '');
     if (bypassesHooks(cmd)) {
@@ -156,12 +179,24 @@ rt.run(async () => {
       log('bypass', mode === 'advise' ? 'warn' : 'deny', cmd.slice(0, 120));
       return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);
     }
-    const tests = deletedTests(cmd, input.cwd || root, root, cfg.guard.tests);
+    const deleted = deletedTests(cmd, input.cwd || root, root, cfg.guard.tests);
+    const tests = deleted.filter((rel) => !asked.testDeletion(prompt, rel));
+    if (deleted.length && !tests.length) log('delete-tests', 'asked', deleted[0]);
     if (tests.length) {
       const msg = `potato: this deletes test files (${tests.slice(0, 5).join(', ')}). A deleted test is a deleted check. Delete tests only when the behaviour they cover is gone; otherwise fix the code or the test.`;
       const decision = mode === 'strict' ? 'deny' : mode === 'gate' ? 'ask' : 'warn';
       log('delete-tests', decision, tests[0]);
       return decision === 'warn' ? warn(msg) : decide(decision, msg);
+    }
+    // A file written from the shell gets the same answer as the same file written with an edit tool.
+    const written = shell.writes(cmd, input.cwd || root, root);
+    const config = written.find((rel) => rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)) && !asked.configChange(prompt, rel));
+    if (config) return protectedFile(config);
+    const manifest = cfg.guard.dependencies === 'allow' ? null : written.find((rel) => deps.isManifest(rel));
+    if (manifest) {
+      const msg = `potato: refused. This command writes ${manifest} from the shell, where the dependencies it adds cannot be checked before it runs. Make the same change with the Edit or Write tool.`;
+      log('dependency', mode === 'advise' ? 'warn' : 'deny', manifest);
+      return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);
     }
     const installs = cfg.guard.dependencies === 'allow' ? [] : deps.installsIn(bare(cmd));
     if (installs.length) return dependency(installs);
@@ -184,20 +219,8 @@ rt.run(async () => {
   }
 
   if (rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(abs)) {
-    const what = `${rel} configures the checks this work is gated on`;
-    if (mode === 'strict') {
-      log('protected', 'deny', rel);
-      return decide(
-        'deny',
-        `potato (strict): refused. ${what}, and nobody is watching to approve a change. Leave it as is, finish what you can, and tell the human exactly which change is needed and why.`
-      );
-    }
-    if (mode === 'gate') {
-      log('protected', 'ask', rel);
-      return decide('ask', `potato: ${what}. Approve only if this strengthens the checks or is a change you asked for.`);
-    }
-    log('protected', 'warn', rel);
-    return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
+    if (!asked.configChange(prompt, rel)) return protectedFile(rel);
+    log('protected', 'asked', rel);
   }
 
   if (cfg.guard.dependencies !== 'allow' && deps.isManifest(rel)) {

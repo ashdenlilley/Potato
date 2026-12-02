@@ -28,11 +28,15 @@ const CORRECTION = [
   /\b(use|prefer)\s+\S+(\s+\S+){0,3}\s+instead(\s+of)?\b/i,
 ];
 
+// An instruction scoped to this one task is not a lesson for every later one.
+const ONE_OFF = /\b(this time|for now|for the moment|(just )?this once|for today|for this (one|task|change|pr|commit|ticket|file)|in this (case|pr|change))\b/i;
+
 function looksLikeCorrection(prompt) {
   if (!prompt || prompt.length > 2000) return false;
   const t = prompt.trim();
   if (!t || t.startsWith('/') || t.startsWith('#')) return false;
-  return CORRECTION.some((re) => re.test(t));
+  const lasting = t.split(/[.!?;]\s+|\n+/).filter((s) => !ONE_OFF.test(s));
+  return lasting.some((s) => CORRECTION.some((re) => re.test(s)));
 }
 
 function openDir(root) {

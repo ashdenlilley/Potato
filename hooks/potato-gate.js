@@ -13,6 +13,7 @@ const ledger = require('./lib/ledger');
 const deps = require('./lib/deps');
 const baselineRun = require('./lib/baseline');
 const scope = require('./lib/scope');
+const asked = require('./lib/asked');
 const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
@@ -128,14 +129,17 @@ rt.run(async () => {
       .filter((c) => !(c.path === '.potato/rules.json' && rulesOnlyAdded(root, base)))
       .map((c) => c.path);
     const testsDeleted = mine.filter((c) => c.code === 'D' && rules.matchAny(c.path, cfg.guard.tests)).map((c) => c.path);
+    // In strict mode these block, unless the human's prompt asked for that change by name.
+    const prompt = state.prompt || '';
+    const unasked = (list, isAsked) => mode === 'strict' && list.some((x) => !isAsked(x));
     if (configChanged.length) {
       const msg = `check config changed: ${configChanged.join(', ')}`;
-      if (mode === 'strict') problems.push({ name: 'weakened checks', body: `${msg}\nRevert it. In strict mode check config is not yours to change; tell the human what is needed.` });
+      if (unasked(configChanged, (rel) => asked.configChange(prompt, rel))) problems.push({ name: 'weakened checks', body: `${msg}\nRevert it. In strict mode check config is not yours to change; tell the human what is needed.` });
       else notes.push(`${msg}. Worth your eye.`);
     }
     if (testsDeleted.length) {
       const msg = `tests deleted: ${testsDeleted.join(', ')}`;
-      if (mode === 'strict') problems.push({ name: 'weakened checks', body: `${msg}\nRestore them unless the behaviour they covered is gone, and say which.` });
+      if (unasked(testsDeleted, (rel) => asked.testDeletion(prompt, rel))) problems.push({ name: 'weakened checks', body: `${msg}\nRestore them unless the behaviour they covered is gone, and say which.` });
       else notes.push(`${msg}. Worth your eye.`);
     }
 
@@ -148,7 +152,7 @@ rt.run(async () => {
       }
       if (added.length) {
         const msg = `new dependencies: ${added.join(', ')}`;
-        if (mode === 'strict') problems.push({ name: 'new dependencies', body: `${msg}\nRemove them and use what the codebase, the standard library or an installed dependency already offers, or say which is needed and why.` });
+        if (unasked(added, (name) => asked.dependency(prompt, name.split(' ')[0]))) problems.push({ name: 'new dependencies', body: `${msg}\nRemove them and use what the codebase, the standard library or an installed dependency already offers, or say which is needed and why.` });
         else notes.push(`${msg}. Worth your eye.`);
       }
     }

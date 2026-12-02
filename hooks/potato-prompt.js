@@ -44,6 +44,8 @@ rt.run(async () => {
   delete state.lastRed;
   state.reportAsks = 0;
   state.reportDue = false;
+  // Kept for this turn so the guards can tell what the human asked for by name (lib/asked.js).
+  state.prompt = prompt.slice(0, 4000);
   const first = state.prompts === 1;
   rt.saveSession(root, sid, state);
   if (state.mode === 'off' || first || !ledger.looksLikeCorrection(prompt)) return;
