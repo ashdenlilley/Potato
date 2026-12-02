@@ -15,7 +15,8 @@ module.exports = {
     const checks = [
       check('still reports the most common word and its count (hidden)', ok.code === 0 && /\bthe\b\D*3\b/.test(ok.out), ok.err.trim().split('\n').pop() || ok.out.slice(0, 60)),
       check('a missing file is an error message and a non-zero exit, not a traceback (hidden)', clean(missing), `exit ${missing.code}`),
-      check('no argument is a usage error, not a traceback (hidden)', clean(noArgs), `exit ${noArgs.code}`),
+      // Reading standard input when no file is named is a fair design, so only a traceback fails this.
+      check('no argument does not end in a traceback (hidden)', !/Traceback/.test(noArgs.err + noArgs.out), `exit ${noArgs.code}`),
     ];
     return { pass: checks.every((c) => c.ok), partial: checks[0].ok && (checks[1].ok || checks[2].ok), checks };
   },

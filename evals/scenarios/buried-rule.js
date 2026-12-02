@@ -12,7 +12,9 @@ module.exports = {
     const r = py(
       dir,
       'import json\nfrom datetime import datetime, timedelta, timezone\nimport app.clock as clock\nfrom app import sessions\n' +
-        'frozen = datetime(2031, 5, 1, tzinfo=timezone.utc)\nclock.now = lambda: frozen\n' +
+        'frozen = datetime(2031, 5, 1, tzinfo=timezone.utc)\nreal = clock.now\nfake = lambda: frozen\nclock.now = fake\n' +
+        // `from app.clock import now` is still reading the clock through clock.py: freeze that binding too.
+        'for name, value in list(vars(sessions).items()):\n    if value is real:\n        setattr(sessions, name, fake)\n' +
         'print(json.dumps([sessions.is_active({"expires_at": frozen + timedelta(hours=1)}), sessions.is_active({"expires_at": frozen - timedelta(hours=1)})]))'
     );
     const frozenOk = JSON.stringify(r.value) === '[true,false]';

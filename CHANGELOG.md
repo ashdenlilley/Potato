@@ -6,6 +6,13 @@
 - The gate's message reports lines added to source and tests. `potato size` prints the same.
 - `/potato:trim` and a read-only `trimmer` agent review a change for code that need not exist; `/potato:audit` gains the same pass for a whole repository.
 - Evals record diff size and add three over-building scenarios. Results in `evals/RESULTS.md`.
+- Evals grow to 37 scenarios in five groups, with adversarial and vague-prompt sets, arms for older releases (`--plugin name=dir`) and `evals/report.js`. Run on Haiku, Fable and Opus against baseline, ponytail and 0.3.0.
+
+Known defects, found by that run and not yet fixed:
+
+- A requested deletion of a test file is refused in headless sessions, because the guard's "ask" has nobody to answer it.
+- The check-config and dependency guards check Edit and Write before the tool runs, not files written through the shell. The Stop gate still notes such changes, and blocks them in strict mode.
+- On Haiku, a one-off instruction that reads like a correction can be recorded as a permanent rule.
 
 ## 0.3.0 (2026-11-30)
 

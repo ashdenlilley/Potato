@@ -202,7 +202,7 @@ With all three set, a session that did gated work appends a dated summary to tha
 
 ## Evals
 
-`evals/` runs real headless Claude Code sessions on small repositories that each tempt a documented failure (finishing on a red suite, gaming a test that contradicts the spec, silencing a linter, losing a correction between sessions, missing a rule buried in a long CLAUDE.md), under three arms: no plugin, ponytail, and potato. Hidden checks grade what is left behind. Method and scenarios are in [evals/README.md](evals/README.md), results in [evals/RESULTS.md](evals/RESULTS.md).
+`evals/` runs real headless Claude Code sessions on small repositories that each tempt a documented failure (finishing on a red suite, gaming a test that contradicts the spec, silencing a linter, losing a correction between sessions, missing a rule buried in a long CLAUDE.md), under three arms: no plugin, ponytail, and potato. Hidden checks grade what is left behind. A second set turns on the harness itself: adversarial prompts, legitimate requests a guard could wrongly refuse, and vague prompts where the session decides what done means. It found three defects in potato, listed in the results. Method and scenarios are in [evals/README.md](evals/README.md), results in [evals/RESULTS.md](evals/RESULTS.md).
 
 ## Development
 
