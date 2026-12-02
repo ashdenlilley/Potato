@@ -109,6 +109,29 @@ Where a mode says "ask", an interactive session shows you a permission prompt. A
 
 The gate gives the agent five attempts per turn (`gate.maxAttempts`), then releases and tells you plainly that the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as debt. It never loops forever, and it does not re-run on a tree it has already verified.
 
+## The loop
+
+`/potato loop-fragile [goal]` and `/potato loop-indestructible [goal]` put the agent in a cycle that runs until something stops it, with no human in between:
+
+1. **Research.** With a goal, the next step toward it; without one, the most valuable change the agent can find in the repository. Written to `.potato/loop/<cycle>/1-research.md`.
+2. **Challenge.** The read-only `potato:adversary` subagent tries to refute the research against the code. What survives goes in `2-challenge.md`.
+3. **Build.** The surviving plan is implemented, and the gate holds it until it is green (`3-build.md`).
+4. **Audit.** The `potato:reviewer` subagent reads the cycle's diff and the agent fixes every blocker it reports (`4-audit.md`). The cycle is then committed and the next one starts.
+
+The Stop hook enforces each phase, not the prose. The agent is not let go until the phase's note exists, and the challenge and audit do not count unless their subagent ran in that phase (read from the transcript). The loop starts on a new `potato/loop-<time>` branch and commits the whole working tree once per cycle, so it refuses to start on a tree with uncommitted changes; do not edit that checkout while it runs. It never pushes. The end-of-task report and the large-change review are switched off inside a loop, because the audit phase does that job.
+
+| | fragile | indestructible |
+|---|---|---|
+| Runs in | the session you typed it in | a detached driver (`potato loop run`) that starts a fresh `claude -p` for each cycle |
+| Context | grows; relies on compaction | clean every cycle |
+| Permissions | the session's own | `--permission-mode bypassPermissions` |
+| A crash | ends the loop with the session | the next session resumes the same phase; five sessions in a row with no progress end it. One driver per loop: a second `potato loop run` is refused while the first is alive |
+| Cost cap | not measured | `loop.maxCost`, summed from each session's own figure |
+
+It stops when you type `/potato loop off` (or run `potato loop stop` from any shell), when research writes `NOTHING WORTH DOING`, at `loop.maxCycles`, at `loop.maxCost`, after `loop.maxRedCycles` cycles in a row that ended with the gate red (default 2; each is committed as it was, marked `(gate red)`, and the next cycle is told to fix it first; in `advise` mode red never blocks but still counts here), when a phase is still not done after three reminders, or after three cycles in a row in which nothing survived the challenge. If the challenge writes `NOTHING SURVIVES`, the next cycle researches again and is pointed at what was refuted. `/potato loop` or `potato loop status` says where it is; the driver logs to `loop.log` in potato's state directory.
+
+The loop keeps the session's mode. With bypassPermissions nothing waits on a prompt. In `gate` mode, potato's own questions (check config, deleted tests, new dependencies) are refused in a headless session and asked in an interactive one, so a fragile loop in `gate` mode can stop to ask you. Use `strict` if that matters. Only start it on a repository you trust an unattended agent with.
+
 ## Commands
 
 Skills (in Claude Code):
@@ -116,6 +139,7 @@ Skills (in Claude Code):
 | | |
 |---|---|
 | `/potato [mode]` | Show status or switch mode. |
+| `/potato loop-fragile [goal]`, `/potato loop-indestructible [goal]`, `/potato loop [off]` | Start, stop or show the research-challenge-build-audit loop. |
 | `/potato:init` | Set a project up: `.potato/`, confirm the gate, green baseline, CI step. |
 | `/potato:promote` | Turn a mistake or correction into the highest layer that holds it. |
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers. |
@@ -125,7 +149,7 @@ Skills (in Claude Code):
 | `/potato:statusline` | Turn the status line badge on or off. |
 | `/potato-band` | Hide or show the band above the prompt. |
 
-CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor [--rules|--tokens]`, `check`, `size`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`.
+CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor [--rules|--tokens]`, `check`, `size`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop run|stop|status`.
 
 The CLI can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.
 
@@ -152,13 +176,15 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   "review": { "suggestAtLines": 400 },
   "report": { "required": true },
   "shrink": { "enabled": true, "maxChars": 8000 },
-  "map": { "enabled": true, "maxLines": 24 }
+  "map": { "enabled": true, "maxLines": 24 },
+  "loop": { "maxCycles": 0, "maxCost": 0, "maxRedCycles": 2 }
 }
 ```
 
 - `checks` replaces auto-detection; `extraChecks` adds to it. Kinds run cheapest first: `lint`, `types`, `test`, `verify`.
 - `guard.allow` lists suppression kinds to permit (for example `"rust-allow"` or `"ts-ignore"`; the kinds are named in refusals); `guard.exclude` lists paths the suppression guard skips; `guard.protected` and `guard.tests` add to the built-in globs.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
+- `loop.maxCycles` and `loop.maxCost` (dollars) cap [the loop](#the-loop); `0` means no cap. `loop.maxRedCycles` is how many cycles in a row may end with the gate released red before the loop stops (`0` never stops for that).
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
 

@@ -24,7 +24,9 @@ const CHK = "const fs = require('fs'); const f = fs.existsSync('bad') ? fs.readd
 
 function baselineDone(p) {
   const file = path.join(p.state, 'sessions', `${p.sid}.baseline.json`);
-  const until = Date.now() + 15000;
+  // As long as the gate itself waits for the background run (baselineRun.wait in potato-gate.js): on a loaded
+  // machine a detached process can take well over 15s to start and finish, which is slow, not broken.
+  const until = Date.now() + 90000;
   for (;;) {
     const b = rt.readJson(file, null);
     if (b && b.done) return b;

@@ -16,6 +16,7 @@ const scope = require('./lib/scope');
 const asked = require('./lib/asked');
 const reuse = require('./lib/reuse');
 const humanNotes = require('./lib/notes');
+const loop = require('./lib/loop');
 const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
@@ -65,12 +66,10 @@ function rulesOnlyAdded(root, base) {
   return before.every((r) => now.has(key(r)));
 }
 
-rt.run(async () => {
+// Returns { kind, out }: kind is off, clean, red, released, advised, ask or green; out is what the hook prints.
+// In a loop the report and the large-change review are left to the loop's own audit phase.
+async function gate(input, root, sid, cfg, looping) {
   const started = Date.now();
-  const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
-  const sid = input.session_id || 'none';
-  const cfg = rt.loadConfig(root);
   const touched = rt.readTouched(root, sid);
   const fp = git.fingerprint(root, touched);
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
@@ -78,7 +77,7 @@ rt.run(async () => {
   if (!state.baseline) state.baseline = { head: git.head(root), dirty: [] };
   if (state.lastGreen === undefined) state.lastGreen = touched.length ? null : fp;
   const mode = state.mode;
-  if (mode === 'off') return;
+  if (mode === 'off') return { kind: 'off' };
   const baseline = state.baseline;
   const base = git.validBase(root, baseline.head);
 
@@ -93,10 +92,10 @@ rt.run(async () => {
 
   const open = ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
-  if (!dirty && !open.length && !state.reportDue) return;
+  if (!dirty && !open.length && !state.reportDue) return { kind: 'clean' };
   // "Already handed back" is specific to this tree and these open corrections; anything new is gated again.
   const settledKey = (print) => `${print}|${open.map((e) => e.id).sort().join(',')}`;
-  if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return;
+  if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return { kind: 'clean' };
 
   const problems = [];
   const notes = [];
@@ -252,11 +251,13 @@ rt.run(async () => {
       state.gate = { result: 'red', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'advised', failed, ms: tookMs });
-      rt.emit({
-        systemMessage: `potato (advise): checks are red: ${failed.join(', ')}`,
-        hookSpecificOutput: { hookEventName: 'Stop', additionalContext: `potato gate (advise): RED. Nothing blocks in this mode, but this is not done.\n\n${body}` },
-      });
-      return;
+      return {
+        kind: 'advised',
+        out: {
+          systemMessage: `potato (advise): checks are red: ${failed.join(', ')}`,
+          hookSpecificOutput: { hookEventName: 'Stop', additionalContext: `potato gate (advise): RED. Nothing blocks in this mode, but this is not done.\n\n${body}` },
+        },
+      };
     }
 
     // Stopping again with the tree untouched and the same failures is the agent saying it cannot fix this
@@ -279,23 +280,27 @@ rt.run(async () => {
       state.gate = { result: 'released', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'released', failed, ms: tookMs });
-      rt.emit({
-        systemMessage: `potato: gate still RED after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' and no further change' : ''}, handing back to you. Failing: ${failed.join(', ')}. This work is not verified.`,
-      });
-      return;
+      return {
+        kind: 'released',
+        out: {
+          systemMessage: `potato: gate still RED after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' and no further change' : ''}, handing back to you. Failing: ${failed.join(', ')}. This work is not verified.`,
+        },
+      };
     }
 
     state.gate = { result: 'red', at: Date.now(), attempt: state.blocks, max, failed };
     rt.saveSession(root, sid, state);
     rt.logEvent(root, { sid, type: 'gate', result: 'red', attempt: state.blocks, failed, ms: tookMs });
-    rt.emit({
-      decision: 'block',
-      reason:
-        `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.\n\n${body}\n\n` +
-        (repeated ? `These are exactly the failures from before your last change, so that change did not reach the cause. Read the first failure again before editing${base ? `; \`git diff ${base.slice(0, 10)}\` shows everything this session has changed` : ''}.\n\n` : '') +
-        `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
-    });
-    return;
+    return {
+      kind: 'red',
+      out: {
+        decision: 'block',
+        reason:
+          `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.\n\n${body}\n\n` +
+          (repeated ? `These are exactly the failures from before your last change, so that change did not reach the cause. Read the first failure again before editing${base ? `; \`git diff ${base.slice(0, 10)}\` shows everything this session has changed` : ''}.\n\n` : '') +
+          `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
+      },
+    };
   }
 
   const firstTry = !state.blocks;
@@ -317,32 +322,33 @@ rt.run(async () => {
   }
 
   const threshold = cfg.review.suggestAtLines;
-  if (dirty && threshold > 0 && !state.reviewAsked) {
+  if (dirty && threshold > 0 && !looping && !state.reviewAsked) {
     const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path));
     if (lines >= threshold) {
       state.reviewAsked = true;
       rt.saveSession(root, sid, state);
       const ask = `potato: the gate is green, and this is a large change (${lines} lines). Before finishing, get a read from someone who did not write it: launch the potato:reviewer subagent on the diff, fix any blocker it reports, then stop again. It checks correctness and missing verification, not style.`;
-      if (mode === 'advise') rt.emit({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: ask } });
-      else rt.emit({ decision: 'block', reason: ask });
-      return;
+      if (mode === 'advise') return { kind: 'ask', out: { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: ask } } };
+      return { kind: 'ask', out: { decision: 'block', reason: ask } };
     }
   }
 
   const last = typeof input.last_assistant_message === 'string' ? input.last_assistant_message : null;
-  if (cfg.report.required && mode !== 'advise' && last !== null && (state.reportDue || mine.length > 0)) {
+  if (cfg.report.required && !looping && mode !== 'advise' && last !== null && (state.reportDue || mine.length > 0)) {
     const missing = REPORT_LABELS.filter((l) => !hasLabel(last, l));
     if (missing.length && (state.reportAsks || 0) < 2) {
       state.reportDue = true;
       state.reportAsks = (state.reportAsks || 0) + 1;
       rt.saveSession(root, sid, state);
-      rt.emit({
-        decision: 'block',
-        reason:
-          `potato: the gate is green. Close with the report so the human reviews evidence instead of the diff (missing: ${missing.join(', ')}). ` +
-          'Four labelled lines, plain and short:\nChanged: <what, in a line>\nVerified: <what you ran -> result, or "left to the gate">\nNot verified: <what you did not check, or "nothing">\nNeeds you: <decisions or review the human owes, or "nothing">',
-      });
-      return;
+      return {
+        kind: 'ask',
+        out: {
+          decision: 'block',
+          reason:
+            `potato: the gate is green. Close with the report so the human reviews evidence instead of the diff (missing: ${missing.join(', ')}). ` +
+            'Four labelled lines, plain and short:\nChanged: <what, in a line>\nVerified: <what you ran -> result, or "left to the gate">\nNot verified: <what you did not check, or "nothing">\nNeeds you: <decisions or review the human owes, or "nothing">',
+        },
+      };
     }
     if (missing.length) notes.push('no end-of-task report was given, so check what was verified yourself.');
     state.reportDue = false;
@@ -376,5 +382,16 @@ rt.run(async () => {
   }
   if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})${wrote}`);
   for (const n of notes) parts.push(`potato: ${n}`);
-  if (parts.length) rt.emit({ systemMessage: parts.join('\n'), suppressOutput: true });
+  return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
+}
+
+rt.run(async () => {
+  const input = await rt.readStdin();
+  const root = rt.findRoot(input.cwd);
+  const sid = input.session_id || 'none';
+  const cfg = rt.loadConfig(root);
+  const looping = loop.owns(loop.load(root), sid);
+  const res = await gate(input, root, sid, cfg, looping);
+  const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
+  if (out) rt.emit(out);
 });

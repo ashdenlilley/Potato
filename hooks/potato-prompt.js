@@ -5,8 +5,10 @@ const rt = require('./lib/runtime');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
 const ledger = require('./lib/ledger');
+const loop = require('./lib/loop');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
+const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
 
 rt.run(async () => {
   const input = await rt.readStdin();
@@ -15,6 +17,36 @@ rt.run(async () => {
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+
+  // The loop's commands answer the human directly and never reach the model, except a fragile start,
+  // whose first phase is this turn's work.
+  const lp = prompt.trim().match(LOOP);
+  if (lp) {
+    const kind = (lp[1] || '').toLowerCase();
+    const arg = (lp[2] || '').trim();
+    const tell = (reason) => rt.emit({ decision: 'block', reason });
+    if (!kind) {
+      const cur = loop.active(root);
+      if (/^(off|stop)$/i.test(arg)) {
+        if (!cur) return tell('potato loop: none is running.');
+        loop.end(root, cur, 'stopped by the human');
+        return tell(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). ${cur.kind === 'indestructible' ? 'The session it is running finishes its turn and is not continued. ' : ''}The work is on branch ${cur.branch}.`);
+      }
+      if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(root)));
+      return tell('potato loop: use /potato loop-fragile [goal], /potato loop-indestructible [goal], /potato loop off or /potato loop status.');
+    }
+    const r = loop.start(root, { kind, goal: arg, sid, input });
+    if (r.error) return tell(`potato loop not started: ${r.error}`);
+    if (kind === 'indestructible') {
+      const pid = loop.spawnDriver(root);
+      return tell(
+        `potato loop (indestructible) started on branch ${r.loop.branch}, driver pid ${pid}. Each cycle runs in a fresh headless session with bypassPermissions. ` +
+          `Log: ${loop.logFile(root)}. Stop it with /potato loop off or \`potato loop stop\`.`
+      );
+    }
+    rt.emitContext('UserPromptSubmit', `POTATO LOOP STARTED (fragile) on branch ${r.loop.branch}. Tell the human in one line that it runs until /potato loop off, then begin.\n\n${loop.prompt(r.loop)}`);
+    return;
+  }
 
   const cmd = prompt.trim().match(COMMAND);
   if (cmd) {

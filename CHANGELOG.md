@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.6.0 (2026-12-02)
+
+The loop: research, challenge, build, audit, commit, and round again, with nobody in between.
+
+- `/potato loop-fragile [goal]` runs it in the current session. The Stop hook hands the agent one phase at a time and does not let it go until that phase's note is in `.potato/loop/<cycle>/`. The challenge and the audit count only if their subagent ran in that phase, which is read from the transcript. Without a goal, research picks the most valuable change it can find in the repository.
+- `/potato loop-indestructible [goal]` (or `potato loop run` from a shell) starts a detached driver that runs each cycle in a fresh `claude -p` with `bypassPermissions`, so context never fills. A crashed session is resumed at the same phase, with backoff.
+- New read-only `potato:adversary` subagent for the challenge phase. The audit uses `potato:reviewer`.
+- Every cycle is committed on a new `potato/loop-<time>` branch. Nothing is pushed. A loop will not start on a tree with uncommitted changes, which the first cycle would otherwise commit as its own.
+- It stops on `/potato loop off` or `potato loop stop`, when research finds `NOTHING WORTH DOING`, at `loop.maxCycles`, at `loop.maxCost` (indestructible only), after `loop.maxRedCycles` (default 2) cycles in a row that ended red (in `advise` mode too), when a phase is still undone after three reminders, after three cycles in a row in which nothing survived the challenge, and after five driver sessions in a row with no progress. A fragile loop also ends with its session. A stop that lands while the hook is committing is not overwritten.
+- One driver per loop. The driver hands `claude` its prompt on stdin and goes through the shell on Windows, so npm's `claude.cmd` works.
+- Inside a loop the end-of-task report and the large-change review prompt are skipped, because the audit phase does that job.
+- The gate now returns its outcome instead of printing it, so the loop can act on it. Its behaviour outside a loop is unchanged.
+
 ## 0.5.0 (2026-12-02)
 
 Chosen from a review of twenty techniques for agent code quality and cost. Most were rejected: the failures they target did not occur in the 740-run suite, and every defect that suite did find was a guard refusing legitimate work. What follows closes gaps in checks potato already had, stops work being done twice, and adds no new refusals beyond three skip markers.
