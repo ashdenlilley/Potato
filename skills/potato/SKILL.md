@@ -1,7 +1,7 @@
 ---
 name: potato
-description: Work the potato way. Every fix goes as high up the pyramid as it will hold (codebase, static analysis, verification, prose, human review), checks are never weakened to get green, and a human correction becomes a check instead of another line of instructions. Use when the user says potato, asks how to trust agents more, or switches mode with /potato off|advise|gate|strict.
-argument-hint: "[off|advise|gate|strict|status]"
+description: Work the potato way. Every fix goes as high up the pyramid as it will hold (codebase, static analysis, verification, prose, human review), checks are never weakened to get green, and a human correction becomes a check instead of another line of instructions. Use when the user says potato, asks how to trust agents more, or switches mode with /potato off|advise|gate|strict. Starts or stops the loop with /potato loop-fragile|loop-indestructible [goal] and /potato loop off.
+argument-hint: "[off|advise|gate|strict|status|loop-fragile [goal]|loop-indestructible [goal]|loop [off]]"
 license: MIT
 ---
 
@@ -49,8 +49,7 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## Commands
 
-`potato status`, `potato doctor` (`--tokens` for what potato has put into context), `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`. Run `potato help` for flags.
-
+`potato status`, `potato doctor` (`--tokens` for what potato has put into context), `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`, `potato loop run|stop|status`. Run `potato help` for flags.
 Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
 
 Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff for correctness), `potato:trim` (independent read for code that need not exist), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).

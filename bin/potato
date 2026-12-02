@@ -18,6 +18,7 @@ const prose = require(path.join(lib, 'prose'));
 const deps = require(path.join(lib, 'deps'));
 const lintgaps = require(path.join(lib, 'lintgaps'));
 const reuse = require(path.join(lib, 'reuse'));
+const loop = require(path.join(lib, 'loop'));
 
 const HELP = `potato: push every fix up the pyramid.
 
@@ -49,6 +50,11 @@ const HELP = `potato: push every fix up the pyramid.
   potato size [--base <ref>]            how much the current change adds: source and test lines, files, new dependencies
 
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
+
+  potato loop run [--goal "<goal>"]     the indestructible loop: research, challenge, build, audit, commit, repeat,
+                                        each cycle in a fresh \`claude -p\` with bypassPermissions, on a new branch.
+                                        Resumes a loop that is already running. /potato loop-indestructible starts it too
+  potato loop stop | status             end the running loop (fragile or indestructible) | where it is
 `;
 
 const SWITCHES = new Set(['all', 'publish', 'help', 'tokens', 'rules']);
@@ -381,6 +387,29 @@ async function cmdSummary(root, flags) {
   else fail(`not published: ${r.reason}. With the Notion connector, append the markdown above to the project page instead.`);
 }
 
+async function cmdLoop(root, sub, flags) {
+  if (sub === 'stop') {
+    const cur = loop.active(root);
+    if (!cur) return console.log('potato loop: none is running.');
+    loop.end(root, cur, 'stopped by the human');
+    return console.log(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). The work is on branch ${cur.branch}.`);
+  }
+  if (sub === 'run') {
+    const cur = loop.active(root);
+    if (cur && cur.kind !== 'indestructible') fail(`a ${cur.kind} loop is running in a session; end it with \`potato loop stop\` first.`);
+    if (!cur) {
+      const r = loop.start(root, { kind: 'indestructible', goal: typeof flags.goal === 'string' ? flags.goal : '' });
+      if (r.error) fail(r.error);
+      console.log(`potato loop started on branch ${r.loop.branch}.`);
+    }
+    const error = await loop.drive(root, (msg) => console.log(`${new Date().toISOString()} ${msg}`));
+    if (error) fail(error);
+    return;
+  }
+  if (sub && sub !== 'status') fail('usage: potato loop run [--goal "<goal>"] | stop | status');
+  console.log(loop.describe(loop.load(root)));
+}
+
 async function main() {
   const { pos, flags } = parse(process.argv.slice(2));
   const cmd = pos.shift();
@@ -396,6 +425,7 @@ async function main() {
   if (cmd === 'prose') return cmdProse(root);
   if (cmd === 'size') return cmdSize(root, flags);
   if (cmd === 'summary') return cmdSummary(root, flags);
+  if (cmd === 'loop') return cmdLoop(root, pos.shift(), flags);
   fail(`unknown command "${cmd}". Run \`potato help\`.`);
 }
 

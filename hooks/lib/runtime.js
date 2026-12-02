@@ -28,6 +28,8 @@ const DEFAULTS = {
   report: { required: true },
   shrink: { enabled: true, maxChars: 8000 },
   map: { enabled: true, maxLines: 24 },
+  // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible driver only.
+  loop: { maxCycles: 0, maxCost: 0, maxRedCycles: 2 },
 };
 
 const PROTECTED = [
@@ -176,7 +178,7 @@ function loadConfig(root) {
     }
   }
   const cfg = { ...DEFAULTS, ...user };
-  for (const k of ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
+  for (const k of ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
   cfg.guard.protected = PROTECTED.concat(cfg.guard.protected || []);
   cfg.guard.tests = TESTS.concat(cfg.guard.tests || []);
   cfg.gate.nonCode = NON_CODE.concat(cfg.gate.nonCode || []);

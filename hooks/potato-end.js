@@ -5,11 +5,15 @@
 const path = require('path');
 const { spawn } = require('child_process');
 const rt = require('./lib/runtime');
+const loop = require('./lib/loop');
 
 rt.run(async () => {
   const input = await rt.readStdin(500);
   const root = rt.findRoot(input.cwd);
   const sid = input.session_id || 'none';
+  // A fragile loop lives in its session; once that ends (or is cleared) nothing would ever continue it.
+  const lp = loop.active(root);
+  if (lp && lp.kind === 'fragile' && lp.owner === sid) loop.end(root, lp, `its session ended (${input.reason || 'exit'})`);
   const enabled = /^(true|1|yes|on)$/i.test(rt.userOption('notion_summaries'));
   if (!enabled || !rt.userOption('notion_token') || !rt.userOption('notion_page')) return;
   const worked = rt.readEvents(root).some((e) => e.sid === sid && (e.type === 'gate' || e.type === 'correction'));

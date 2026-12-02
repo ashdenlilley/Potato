@@ -1,0 +1,269 @@
+'use strict';
+// The loop end to end: the real prompt and Stop hooks on a real repository, and the driver with a stand-in claude.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const path = require('path');
+const { ROOT, project, write, hook, cli, config, sh, FAIL } = require('./helpers');
+
+// Commits are made by the hook, so they need an identity on any machine.
+const GIT = {
+  GIT_AUTHOR_NAME: 't',
+  GIT_AUTHOR_EMAIL: 't@example.com',
+  GIT_COMMITTER_NAME: 't',
+  GIT_COMMITTER_EMAIL: 't@example.com',
+  GIT_CONFIG_COUNT: '1',
+  GIT_CONFIG_KEY_0: 'commit.gpgsign',
+  GIT_CONFIG_VALUE_0: 'false',
+};
+
+function setup(cfg) {
+  const p = project();
+  if (cfg) {
+    config(p, cfg);
+    sh(p.dir, 'git', ['add', '-A']);
+    sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+  }
+  p.transcript = path.join(p.state, 'transcript.jsonl');
+  fs.writeFileSync(p.transcript, '');
+  return p;
+}
+const say = (p, prompt) => hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt, transcript_path: p.transcript }, GIT);
+const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop', stop_hook_active: false, transcript_path: p.transcript }, GIT);
+const note = (p, cycle, n, phase, text) => write(p.dir, { [`.potato/loop/${String(cycle).padStart(3, '0')}/${n}-${phase}.md`]: text });
+const subagent = (p, name) => fs.appendFileSync(p.transcript, JSON.stringify({ type: 'tool_use', name: 'Agent', input: { subagent_type: name } }) + '\n');
+const state = (p) => JSON.parse(fs.readFileSync(path.join(p.state, 'loop.json'), 'utf8'));
+const log = (p) => sh(p.dir, 'git', ['log', '--format=%s']);
+// Every phase done as asked; returns the last Stop.
+function cycle(p, n, challenge) {
+  note(p, n, 1, 'research', `# Idea ${n}\n`);
+  stop(p);
+  note(p, n, 2, 'challenge', challenge || 'holds\n');
+  subagent(p, 'adversary');
+  const after = stop(p);
+  if (challenge) return after;
+  note(p, n, 3, 'build', 'ok\n');
+  stop(p);
+  note(p, n, 4, 'audit', 'ok\n');
+  subagent(p, 'reviewer');
+  return stop(p);
+}
+
+test('loop fragile: each phase needs its note and its subagent, then the cycle is committed and the next begins', () => {
+  const p = setup();
+  const started = say(p, '/potato loop-fragile make the README friendlier');
+  assert.match(started.json.hookSpecificOutput.additionalContext, /cycle 1, phase 1 of 4: research[\s\S]*Goal: make the README friendlier/);
+  assert.match(sh(p.dir, 'git', ['branch', '--show-current']), /^potato\/loop-/);
+
+  assert.match(stop(p).json.reason, /research phase is not done: \.potato\/loop\/001\/1-research\.md is missing/);
+  note(p, 1, 1, 'research', '# Greet the reader\nREADME.md:1 says only "fixture".\n');
+  assert.match(stop(p).json.reason, /phase 2 of 4: challenge[\s\S]*potato:adversary/);
+
+  note(p, 1, 2, 'challenge', 'It holds.\n');
+  assert.match(stop(p).json.reason, /potato:adversary subagent has not run in this phase/);
+  subagent(p, 'potato:adversary');
+  subagent(p, 'potato:reviewer'); // run in the wrong phase, so it must not count for the audit
+  assert.match(stop(p).json.reason, /phase 3 of 4: build/);
+
+  write(p.dir, { 'README.md': 'fixture, hello\n' });
+  note(p, 1, 3, 'build', 'Changed README.md.\n');
+  const audit = stop(p).json.reason;
+  assert.match(audit, /phase 4 of 4: audit[\s\S]*potato:reviewer/);
+  assert.doesNotMatch(audit, /Close with the report/, 'the loop replaces the end-of-task report');
+
+  note(p, 1, 4, 'audit', 'No blockers.\n');
+  assert.match(stop(p).json.reason, /potato:reviewer subagent has not run in this phase/);
+  subagent(p, 'potato:reviewer');
+  assert.match(stop(p).json.reason, /cycle 2, phase 1 of 4: research[\s\S]*Read the notes of earlier cycles in \.potato\/loop\//);
+  assert.match(log(p), /^potato loop cycle 1: Greet the reader\n/);
+  assert.equal(sh(p.dir, 'git', ['status', '--porcelain']), '');
+  assert.equal(state(p).cycle, 2);
+});
+
+test('loop fragile: research that finds nothing worth doing ends the loop and lets the agent stop', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  note(p, 1, 1, 'research', 'NOTHING WORTH DOING\nThe repository is a fixture.\n');
+  const r = stop(p);
+  assert.notEqual(r.json && r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /potato loop ended in cycle 1: research found nothing worth doing/);
+  assert.match(say(p, '/potato loop').json.reason, /not running.*nothing worth doing/);
+});
+
+test('loop fragile: nothing survives the challenge, so the next cycle researches again', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  note(p, 1, 1, 'research', '# Idea\n');
+  stop(p);
+  note(p, 1, 2, 'challenge', 'NOTHING SURVIVES\nrefuted\n');
+  subagent(p, 'adversary');
+  assert.match(stop(p).json.reason, /cycle 2, phase 1 of 4: research/);
+  assert.match(log(p), /cycle 1 \(nothing survived the challenge\)/);
+});
+
+test('loop off ends it at once; it only ever drove its own session', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  assert.equal(hook(p, 'potato-gate.js', { hook_event_name: 'Stop', session_id: 'other' }).json, null, 'another session is not held');
+  assert.match(say(p, '/potato loop-fragile again').json.reason, /not started: a fragile loop is already running/);
+  assert.match(say(p, '/potato loop off').json.reason, /potato loop stopped in cycle 1 \(research\)/);
+  assert.notEqual((stop(p).json || {}).decision, 'block');
+});
+
+test('loop fragile: a phase left undone after three reminders ends the loop instead of hammering forever', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  for (let i = 0; i < 3; i++) assert.equal(stop(p).json.decision, 'block');
+  const r = stop(p);
+  assert.notEqual(r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /research phase was still not done after 3 reminders/);
+});
+
+test('loop: maxCycles ends it after the cycle is committed', () => {
+  const p = setup({ loop: { maxCycles: 1 } });
+  say(p, '/potato loop-fragile');
+  const r = cycle(p, 1);
+  assert.notEqual(r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /reached loop\.maxCycles \(1\)/);
+  assert.match(log(p), /^potato loop cycle 1: Idea 1\n/);
+});
+
+test('loop: it will not start on a dirty tree, whose changes the first cycle would commit as its own', () => {
+  const p = setup();
+  write(p.dir, { '.env': 'SECRET=1\n' });
+  assert.match(say(p, '/potato loop-fragile').json.reason, /not started: commit or stash your changes first.*\.env/);
+  assert.match(sh(p.dir, 'git', ['branch', '--show-current']), /^(main|master)\n/);
+});
+
+const edit = (p, rel) => {
+  write(p.dir, { [rel]: `${Date.now()}\n` });
+  hook(p, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: { file_path: path.join(p.dir, rel) } });
+};
+
+test('loop: a gate released red is committed as it was, the next cycle is told to fix it, and too many in a row end the loop', () => {
+  const p = setup({ checks: [{ name: 'test', kind: 'test', run: FAIL }], gate: { maxAttempts: 1 } });
+  say(p, '/potato loop-fragile');
+  edit(p, 'a.js');
+  assert.match(stop(p).json.reason, /potato gate: RED/, 'red holds the phase like any session');
+  const next = stop(p);
+  assert.match(next.json.reason, /cycle 2, phase 1 of 4: research[\s\S]*released red in the last cycle[\s\S]*green comes before anything else/);
+  assert.match(log(p), /^potato loop cycle 1 \(gate red\)/);
+  edit(p, 'b.js');
+  stop(p);
+  const r = stop(p);
+  assert.notEqual(r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /gate was red at the end of 2 cycle\(s\) in a row/);
+});
+
+test('loop in advise mode: red never blocks, but a cycle that ends red is marked and counted as red', () => {
+  const p = setup({ mode: 'advise', checks: [{ name: 'test', kind: 'test', run: FAIL }] });
+  say(p, '/potato loop-fragile');
+  edit(p, 'a.js');
+  const r = cycle(p, 1);
+  assert.match(r.json.reason, /cycle 2, phase 1 of 4[\s\S]*advise mode/);
+  assert.match(log(p), /^potato loop cycle 1 \(gate red\): Idea 1/);
+});
+
+test('loop: research is pointed at what earlier challenges refuted, and three empty cycles in a row end the loop', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  assert.match(cycle(p, 1, 'NOTHING SURVIVES\n').json.reason, /cycle 2[\s\S]*Do not propose a refuted idea again/);
+  cycle(p, 2, 'NOTHING SURVIVES\n');
+  const r = cycle(p, 3, 'NOTHING SURVIVES\n');
+  assert.notEqual(r.json.decision, 'block');
+  assert.match(r.json.systemMessage, /nothing survived the challenge in 3 cycles in a row/);
+});
+
+test('loop: a fragile loop ends with its session, an indestructible one does not; potato loop stop ends either', () => {
+  const p = setup();
+  say(p, '/potato loop-fragile');
+  hook(p, 'potato-end.js', { hook_event_name: 'SessionEnd', reason: 'clear' });
+  assert.match(state(p).ended.reason, /its session ended \(clear\)/);
+
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 3, phase: 'build', branch: 'b' }));
+  hook(p, 'potato-end.js', { hook_event_name: 'SessionEnd', reason: 'other' });
+  assert.equal(state(p).active, true);
+  assert.match(cli(p, ['loop', 'stop']).out, /potato loop stopped in cycle 3 \(build\)/);
+  assert.equal(state(p).active, false);
+});
+
+// Stands in for `claude -p`: does whatever phase the loop is in and stops, through the real Stop hook, until let go.
+const FAKE = `
+const fs = require('fs'), path = require('path'), { spawnSync } = require('child_process');
+const sid = 'fake-' + process.pid + '-' + Date.now();
+const t = path.join(process.env.POTATO_STATE_DIR, sid + '.jsonl');
+fs.writeFileSync(t, '');
+for (let i = 0; i < 20 && process.env.FAKE_WORK; i++) {
+  const loop = JSON.parse(fs.readFileSync(path.join(process.env.POTATO_STATE_DIR, 'loop.json'), 'utf8'));
+  if (!loop.active) break;
+  const n = ['research', 'challenge', 'build', 'audit'].indexOf(loop.phase) + 1;
+  const rel = '.potato/loop/' + String(loop.cycle).padStart(3, '0') + '/' + n + '-' + loop.phase + '.md';
+  fs.mkdirSync(path.dirname(rel), { recursive: true });
+  fs.writeFileSync(rel, '# cycle ' + loop.cycle + ' ' + loop.phase + '\\n');
+  if (loop.phase === 'build') fs.writeFileSync('src' + loop.cycle + '.txt', 'x\\n');
+  if (n === 2 || n === 4) fs.appendFileSync(t, JSON.stringify({ subagent_type: n === 2 ? 'potato:adversary' : 'potato:reviewer' }) + '\\n');
+  const r = spawnSync(process.execPath, [process.env.FAKE_HOOK], { input: JSON.stringify({ session_id: sid, cwd: process.cwd(), hook_event_name: 'Stop', transcript_path: t }), encoding: 'utf8' });
+  if (!r.stdout.trim() || JSON.parse(r.stdout).decision !== 'block') break;
+}
+console.log(JSON.stringify({ type: 'result', total_cost_usd: 0.25 }));
+`;
+
+function driverEnv(p, extra) {
+  const fake = path.join(p.state, 'fake-claude.js');
+  fs.writeFileSync(fake, FAKE);
+  return { ...GIT, POTATO_CLAUDE: fake, FAKE_HOOK: path.join(ROOT, 'hooks', 'potato-gate.js'), FAKE_WORK: '1', POTATO_LOOP_BACKOFF_MS: '1', ...(extra || {}) };
+}
+
+test('loop indestructible: the driver runs one fresh session per cycle, adds up the cost, and honours maxCycles', () => {
+  const p = setup({ loop: { maxCycles: 2 } });
+  const r = cli(p, ['loop', 'run', '--goal', 'tidy up'], driverEnv(p));
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /loop ended: reached loop\.maxCycles \(2\)/);
+  assert.match(log(p), /^potato loop cycle 2: cycle 2 research\npotato loop cycle 1: cycle 1 research\n/);
+  const s = state(p);
+  assert.equal(s.costUsd, 0.5);
+  assert.equal(s.goal, 'tidy up');
+  assert.match(cli(p, ['loop', 'status']).out, /not running.*maxCycles.*\$0\.50 spent/);
+});
+
+test('loop indestructible: maxCost is checked after every session', () => {
+  const p = setup({ loop: { maxCost: 0.2 } });
+  const r = cli(p, ['loop', 'run'], driverEnv(p));
+  assert.match(r.out, /loop ended: spent \$0\.25 of loop\.maxCost/);
+  assert.equal(state(p).cycle, 2);
+  assert.doesNotMatch(log(p), /cycle 2/, 'no session is started once the cap is spent');
+});
+
+test('loop indestructible: a second driver on the same loop is refused', () => {
+  const p = setup();
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: 'b', driverPid: process.pid }));
+  const r = cli(p, ['loop', 'run'], driverEnv(p));
+  assert.equal(r.code, 1);
+  assert.match(r.err, /a driver is already running this loop \(pid \d+\)/);
+});
+
+test('loop indestructible: claude is started through the shell on Windows (npm installs it as a .cmd) with the prompt on stdin', () => {
+  const p = setup({ loop: { maxCycles: 1 } });
+  const e = driverEnv(p);
+  const shim = path.join(p.state, process.platform === 'win32' ? 'fake claude.cmd' : 'fake-claude');
+  fs.writeFileSync(shim, process.platform === 'win32' ? `@"${process.execPath}" "${e.POTATO_CLAUDE}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${e.POTATO_CLAUDE}" "$@"\n`, { mode: 0o755 });
+  const r = cli(p, ['loop', 'run'], { ...e, POTATO_CLAUDE: shim });
+  assert.match(r.out, /loop ended: reached loop\.maxCycles \(1\)/, r.out + r.err);
+});
+
+test('loop indestructible: sessions that make no progress end the loop instead of retrying forever', () => {
+  const p = setup();
+  const r = cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '' }));
+  assert.match(r.out, /loop ended: 5 sessions in a row made no progress/);
+});
+
+test('loop indestructible from the prompt: the driver is started detached and the prompt never reaches the model', () => {
+  const p = setup();
+  const r = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: '/potato loop-indestructible' }, driverEnv(p, { FAKE_WORK: '' }));
+  assert.equal(r.json.decision, 'block');
+  assert.match(r.json.reason, /indestructible\) started on branch potato\/loop-.*driver pid \d+/);
+  const until = Date.now() + 20000;
+  while (state(p).active && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
+  assert.match(state(p).ended.reason, /made no progress/);
+  assert.match(fs.readFileSync(path.join(p.state, 'loop.log'), 'utf8'), /cycle 1, research: starting a session/);
+});
