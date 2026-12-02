@@ -108,7 +108,7 @@ function renamedFrom(root, base, rel) {
 function committedSince(root, base, sinceIso) {
   const b = validBase(root, base);
   if (!b || b === head(root)) return new Set();
-  const args = ['log', '--no-merges', '--format=', '--name-only', '-z', '--relative'];
+  const args = ['log', '--no-merges', '--no-show-signature', '--format=', '--name-only', '-z', '--relative'];
   if (sinceIso) args.push(`--since=${sinceIso}`);
   const r = git(root, args.concat(`${b}..HEAD`));
   return new Set(r.out.split(/[\0\n]/).filter(Boolean));
@@ -184,6 +184,12 @@ function addedByKind(root, base, paths, kind) {
   return out;
 }
 
+// Every uncommitted change to tracked files, across the whole repository whatever diff.relative says:
+// a check run from root can read files outside it.
+function trackedDiff(root) {
+  return git(root, ['-c', 'diff.relative=false', 'diff', '--no-ext-diff', 'HEAD']).out;
+}
+
 // Changes whenever the tree's content changes. Untracked files contribute size + mtime;
 // before the first commit there is no HEAD to diff against, so every file does.
 function fingerprint(root, touched) {
@@ -191,7 +197,7 @@ function fingerprint(root, touched) {
   if (isRepo(root)) {
     const at = head(root);
     h.update(at || 'no-head');
-    if (at) h.update(git(root, ['diff', '--no-ext-diff', 'HEAD']).out);
+    if (at) h.update(trackedDiff(root));
     // The whole repository, like the diff above: a check run from root can read files outside it.
     const top = path.resolve(root, ...prefix(root).split('/').filter(Boolean).map(() => '..'));
     for (const s of status(root, { whole: true })) {
@@ -216,4 +222,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, committedSince, sessionChanges, changedLineCount, addedByKind, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };

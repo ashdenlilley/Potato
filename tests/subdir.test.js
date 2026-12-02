@@ -79,6 +79,23 @@ test('subdir: a change outside the root still makes the gate run again, since ch
   assert.match(stop(p).json.reason, /✗ unit/, 'the same untracked file with new content: not reused either');
 });
 
+test('subdir: an edit to a tracked file outside the root makes the gate run again, whatever diff.relative says', () => {
+  // The check reads a file the repository tracks, outside pkg/. The setting is the repository's own here,
+  // so the test holds whatever the suite-wide settings in helpers.js are.
+  const RUN = 'node -e "process.exit(/bad/.test(require(\'fs\').readFileSync(\'../shared/x.js\', \'utf8\')) ? 1 : 0)"';
+  const p = pkg({}, { checks: [{ name: 'unit', kind: 'test', run: RUN }] });
+  sh(p.top, 'git', ['config', 'diff.relative', 'true']);
+  write(p.top, { 'shared/x.js': 'ok\n' });
+  sh(p.top, 'git', ['add', '-A']);
+  commit(p.top, 'shared');
+  start(p);
+  write(p.dir, { 'src/a.js': 'const a = 2;\n' });
+  write(p.top, { 'shared/x.js': 'fine\n' });
+  assert.match(stop(p).json.systemMessage, /✓ unit/);
+  write(p.top, { 'shared/x.js': 'bad\n' });
+  assert.match(stop(p).json.reason, /✗ unit/, 'the same tracked file, changed again: the green run is not reused');
+});
+
 test('subdir: a test moved out from under the root, staged or committed, is a deleted test there', () => {
   for (const committed of [false, true]) {
     const p = pkg({ 'tests/a.test.js': 'assert.equal(a(), 1);\n' }, { mode: 'strict' });

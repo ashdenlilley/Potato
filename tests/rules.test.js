@@ -5,7 +5,7 @@ const rules = require('../hooks/lib/rules');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { ROOT, project, write, sh, cli } = require('./helpers');
+const { ROOT, project, write, sh, cli, gitConfig } = require('./helpers');
 
 test('globs: **, *, braces, and bare names match by basename', () => {
   assert.ok(rules.matchGlob('src/a/b.tsx', 'src/**/*.tsx'));
@@ -79,7 +79,7 @@ test('CI runner: a moved file is compared with where it came from, so only its n
   sh(p.dir, 'git', ['mv', 'src/a.js', 'src/b.js']);
   commit(p.dir);
   // With diff.renames off, as some people configure it, the rename is still found.
-  const env = { ...process.env, GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'diff.renames', GIT_CONFIG_VALUE_0: 'false' };
+  const env = gitConfig(process.env, { 'diff.renames': 'false' });
   const run = () => spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'lib', 'rules.js'), '--base', base], { cwd: p.dir, encoding: 'utf8', env });
   const clean = run();
   assert.equal(clean.status, 0, clean.stderr);

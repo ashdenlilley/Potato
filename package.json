@@ -1,6 +1,6 @@
 {
   "name": "potato-claude-plugin",
-  "version": "0.6.6",
+  "version": "0.6.7",
   "private": true,
   "description": "Claude Code hook plugin: feedback loops that push every fix up the pyramid.",
   "license": "MIT",

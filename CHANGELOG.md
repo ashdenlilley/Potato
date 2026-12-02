@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.7 (2026-12-02)
+
+Your own git settings no longer change what potato reads from git.
+
+- **`diff.relative = true`, with potato set up in a subdirectory:** a further edit to a tracked file outside that directory, one already changed since the last commit, did not make the Stop gate run its checks again, so a check that read that file could stay green on a stale run. The first edit to such a file was seen. 0.6.6 said a change anywhere in the repository re-runs the checks; with this setting that was not true until now.
+- **`diff.mnemonicPrefix = true`:** the Stop gate's note about changed test assertions named the file as `w/tests/...`. It now names it as it is.
+- Signed commits shown under `log.showSignature = true` are no longer read as file names.
+- For maintainers: the eval graders and size counts are no longer thrown off by `diff.noprefix`, `diff.mnemonicPrefix`, `diff.external` (difftastic), `color.ui = always` or `status.showUntrackedFiles = no`, and the test suite now runs under a set of such settings, so code that assumes git's defaults fails in tests first.
+
 ## 0.6.6 (2026-12-02)
 
 potato set up in a subdirectory of a repository (`pkg/.potato`, with git one level up, as in a monorepo package) now checks what it says it checks.

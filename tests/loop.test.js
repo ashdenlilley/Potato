@@ -77,7 +77,7 @@ test('loop fragile: each phase needs its note and its subagent, then the cycle i
   subagent(p, 'potato:reviewer');
   assert.match(stop(p).json.reason, /cycle 2, phase 1 of 4: research[\s\S]*Read the notes of earlier cycles in \.potato\/loop\//);
   assert.match(log(p), /^potato loop cycle 1: Greet the reader\n/);
-  assert.equal(sh(p.dir, 'git', ['status', '--porcelain']), '');
+  assert.equal(sh(p.dir, 'git', ['status', '--porcelain', '-uall']), '');
   assert.equal(state(p).cycle, 2);
 });
 
@@ -131,9 +131,11 @@ test('loop: maxCycles ends it after the cycle is committed', () => {
 
 test('loop: it will not start on a dirty tree, whose changes the first cycle would commit as its own', () => {
   const p = setup();
+  const branch = () => sh(p.dir, 'git', ['branch', '--show-current']);
+  const before = branch();
   write(p.dir, { '.env': 'SECRET=1\n' });
   assert.match(say(p, '/potato loop-fragile').json.reason, /not started: commit or stash your changes first.*\.env/);
-  assert.match(sh(p.dir, 'git', ['branch', '--show-current']), /^(main|master)\n/);
+  assert.equal(branch(), before, 'no loop branch was made');
 });
 
 const edit = (p, rel) => {
