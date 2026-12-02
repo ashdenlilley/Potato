@@ -309,6 +309,15 @@ test('guard: check config and manifests written from the shell get the same answ
   assert.equal(decision(pre(s, 'Bash', { command: 'echo x > ruff.toml' })), 'deny');
 });
 
+test('guard: clearing a cache that sits beside the tests is not deleting tests', () => {
+  const p = project({ 'tests/test_a.py': 'def test_a(): pass\n', 'tests/__pycache__/test_a.cpython-312.pyc': 'x', '.pytest_cache/v/x': 'x' });
+  start(p);
+  say(p, 'Add a function.');
+  for (const command of ['rm -rf tests/__pycache__', 'rm -rf .pytest_cache tests/__pycache__ && pytest -q', 'find . -name "*.pyc" -delete; rm tests/__pycache__/test_a.cpython-312.pyc'])
+    assert.equal(pre(p, 'Bash', { command }).json, null, command);
+  assert.equal(decision(pre(p, 'Bash', { command: 'rm -rf tests/__pycache__ tests/test_a.py' })), 'ask');
+});
+
 test('ratchet: an instruction scoped to this one task is not logged as a correction', () => {
   const p = project();
   start(p);

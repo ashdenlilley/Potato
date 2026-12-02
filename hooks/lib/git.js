@@ -171,4 +171,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { git, isRepo, head, status, changedSince, committedSince, changedLineCount, addedByKind, fingerprint, validBase };
+module.exports = { CACHES, git, isRepo, head, status, changedSince, committedSince, changedLineCount, addedByKind, fingerprint, validBase };

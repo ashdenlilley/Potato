@@ -7,6 +7,7 @@ const path = require('path');
 const rt = require('./lib/runtime');
 const rules = require('./lib/rules');
 const deps = require('./lib/deps');
+const git = require('./lib/git');
 const shell = require('./lib/shell');
 const asked = require('./lib/asked');
 
@@ -122,6 +123,7 @@ function deletedTests(cmd, cwd, root, testGlobs) {
       const globbed = /[*?[]/.test(t);
       if (!globbed && !fs.existsSync(abs)) continue;
       const probe = rel.replace(/[*?]+|\[[^\]]*\]/g, 'x');
+      if (git.CACHES.test(probe) || /\.pyc$/.test(probe)) continue; // a cache beside the tests is not a test
       if (rules.matchAny(probe, testGlobs) || rules.matchAny(probe + '/x', testGlobs)) out.push(rel);
     }
   }
