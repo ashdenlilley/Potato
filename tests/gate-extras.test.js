@@ -244,3 +244,51 @@ test('tokens: what potato hands the model is counted per session, reported by do
   assert.match(text, /potato \+\d+(\.\d)?k? −\d+(\.\d)?k folded tok/);
   assert.doesNotMatch(line([], {}), /\$|ctx/, 'no cost segment when Claude Code sends no figures');
 });
+
+test('gate: rules that cannot be read are told to the human once per session, whatever the result, and never crash it', () => {
+  for (const [content, mode, check] of [
+    ['null', 'gate', PASS],
+    ['{"rule":[]}', 'advise', FAIL],
+  ]) {
+    const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': content });
+    config(p, { mode, checks: [{ name: 'unit', kind: 'test', run: check }] });
+    sh(p.dir, 'git', ['add', '-A']);
+    sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+    start(p);
+    write(p.dir, { 'src/a.js': 'b\n' });
+    const first = stop(p);
+    assert.doesNotMatch(first.stderr, /crashed/, content);
+    assert.match(say(first), /potato: \.potato\/rules\.json: must be an object with a "rules" array\. Those rules are not being checked/, content);
+    if (mode === 'gate') assert.match(say(first), /✓ unit/, 'the rest of the gate still ran');
+    else assert.match(JSON.stringify(first.json), /RED/, 'the advise-mode red result carries it too');
+    write(p.dir, { 'src/a.js': 'c\n' });
+    assert.doesNotMatch(say(stop(p)), /rules\.json/, 'said once per session');
+  }
+});
+
+test('gate: the unreadable-rules note holds "once" without a SessionStart, and says nothing when potato is off', () => {
+  const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': '{"rule":[]}' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  const says = [stop(p), stop(p), stop(p)].map((r) => /rules\.json/.test(say(r)));
+  assert.deepEqual(says, [true, false, false]);
+
+  const off = project({ 'src/a.js': 'a\n', '.potato/rules.json': '{"rule":[]}' });
+  config(off, { mode: 'off', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(off);
+  write(off.dir, { 'src/a.js': 'b\n' });
+  assert.equal(stop(off).json, null);
+});
+
+test('gate: rule add on a rules file with a byte-order mark only tightens, so strict mode stays green', () => {
+  const RULE = { id: 'no-timer', pattern: 'setTimeout[(]', message: 'Await the event instead of a timer.' };
+  const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': String.fromCharCode(0xfeff) + JSON.stringify({ rules: [RULE] }) });
+  config(p, { mode: 'strict', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+  start(p);
+  const add = cli(p, ['rule', 'add', '--id', 'no-x', '--pattern', 'xyz', '--message', 'Use the helper instead of xyz here.', '--bad', 'xyz()']);
+  assert.equal(add.code, 0, add.err);
+  const r = stop(p);
+  assert.notEqual(r.json && r.json.decision, 'block', r.json && r.json.reason);
+  assert.doesNotMatch(say(r), /check config changed/);
+});

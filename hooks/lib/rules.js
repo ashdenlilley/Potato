@@ -111,22 +111,47 @@ function rulesPath(root) {
   return path.join(root, '.potato', 'rules.json');
 }
 
+// The compiled regex of one rule, or { problem } saying why it cannot be used.
+function compileRule(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return { problem: 'not an object' };
+  if (typeof r.pattern !== 'string') return { problem: 'no "pattern" string' };
+  for (const k of ['paths', 'except'])
+    if (r[k] !== undefined && !(Array.isArray(r[k]) && r[k].every((g) => typeof g === 'string'))) return { problem: `"${k}" is not a list of globs` };
+  let re;
+  try {
+    re = new RegExp(r.pattern, (typeof r.flags === 'string' ? r.flags : '').replace(/[gy]/g, ''));
+  } catch (e) {
+    return { problem: e.message };
+  }
+  if (re.test('')) return { problem: 'the pattern matches the empty string, so it would flag lines with nothing wrong on them' };
+  return { re };
+}
+
+// The one way to read the rules file's text: a byte-order mark from a Windows editor is not part of the JSON.
+const BOM = String.fromCharCode(0xfeff);
+function parseRules(text) {
+  const s = String(text);
+  return JSON.parse(s.startsWith(BOM) ? s.slice(1) : s);
+}
+
+// { rules, error }. Never throws. A missing file is no rules and no error; anything else that keeps a rule from
+// running is an error, and every rule that can run still does. Callers answering to a human must surface `error`:
+// a rule that silently does not run is a check that silently passes.
 function loadRules(root) {
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(rulesPath(root), 'utf8'));
+    raw = parseRules(fs.readFileSync(rulesPath(root), 'utf8'));
   } catch (e) {
     return { rules: [], error: e.code === 'ENOENT' ? null : `.potato/rules.json: ${e.message}` };
   }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.rules)) return { rules: [], error: '.potato/rules.json: must be an object with a "rules" array' };
   const rules = [];
   const bad = [];
-  for (const r of Array.isArray(raw.rules) ? raw.rules : []) {
-    try {
-      rules.push({ ...r, re: new RegExp(r.pattern, (r.flags || '').replace(/[gy]/g, '')) });
-    } catch (e) {
-      bad.push(`${r.id || '?'}: ${e.message}`);
-    }
-  }
+  raw.rules.forEach((r, i) => {
+    const c = compileRule(r);
+    if (c.re) rules.push({ ...r, re: c.re });
+    else bad.push(`${r && typeof r.id === 'string' ? r.id : `rule ${i + 1}`}: ${c.problem}`);
+  });
   return { rules, error: bad.length ? `.potato/rules.json: ${bad.join('; ')}` : null };
 }
 
@@ -341,12 +366,16 @@ function main(argv) {
     guard = {};
   }
   const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude, renames });
-  if (res.error) console.error(res.error);
   if (res.hits.length) {
     console.error(formatHits(res.hits, 200));
     console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'this change' : 'tracked files'}.`);
-    process.exit(1);
   }
+  // Rules that cannot be read did not run, and a check that did not run must not pass.
+  if (res.error) {
+    console.error(`${res.hits.length ? '\n' : ''}${res.error}\npotato: the rules above did not run. Fix .potato/rules.json.`);
+    process.exit(2);
+  }
+  if (res.hits.length) process.exit(1);
   console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
 }
 
@@ -360,6 +389,8 @@ module.exports = {
   matchAny,
   rulesPath,
   loadRules,
+  parseRules,
+  compileRule,
   ruleApplies,
   scanRules,
   suppressionsIn,

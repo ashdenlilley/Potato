@@ -184,11 +184,10 @@ function cmdCheck(root, flags) {
     opts = { mode: 'added', base: git.validBase(root, base), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames };
   }
   const res = rules.scanFiles(root, files, opts);
-  if (res.error) console.error(res.error);
-  if (res.hits.length) {
-    console.error(rules.formatHits(res.hits, 200));
-    fail(`${res.hits.length} violation(s) in ${flags.all ? 'tracked files' : 'changed lines'}.`);
-  }
+  if (res.hits.length) console.error(rules.formatHits(res.hits, 200));
+  // Rules that cannot be read did not run, so this cannot say "clean".
+  if (res.error) fail(`${res.error}\nThose rules did not run. Fix .potato/rules.json.`);
+  if (res.hits.length) fail(`${res.hits.length} violation(s) in ${flags.all ? 'tracked files' : 'changed lines'}.`);
   console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
 }
 
@@ -222,21 +221,18 @@ function cmdInit(root) {
 
 function cmdRule(root, sub, flags) {
   const file = rules.rulesPath(root);
-  let data = { rules: [] };
-  if (fs.existsSync(file)) {
-    try {
-      data = JSON.parse(fs.readFileSync(file, 'utf8'));
-    } catch (e) {
-      fail(`.potato/rules.json does not parse (${e.message}). Fix it by hand first; it will not be overwritten.`);
-    }
-  }
-  if (!data || typeof data !== 'object' || !Array.isArray(data.rules)) fail('.potato/rules.json must be an object with a "rules" array.');
+  const loaded = rules.loadRules(root);
   if (sub === 'list') {
-    if (!data.rules.length) return console.log('No potato rules yet.');
-    for (const r of data.rules) console.log(`${r.id}  /${r.pattern}/${r.flags || ''}  ${(r.paths || ['**']).join(',')}\n    ${r.message}`);
+    // Read-only, so it shows what can run and then says what cannot.
+    if (!loaded.rules.length && !loaded.error) return console.log('No potato rules yet.');
+    for (const r of loaded.rules) console.log(`${r.id}  /${r.pattern}/${r.flags || ''}  ${(r.paths || ['**']).join(',')}\n    ${r.message}`);
+    if (loaded.error) fail(`${loaded.error}\nThose rules do not run.`);
     return;
   }
   if (sub !== 'add') fail('usage: potato rule add|list (rules are removed by a human editing .potato/rules.json)');
+  if (loaded.error) fail(`.potato/rules.json does not parse into rules that can all run (${loaded.error.replace(/^\.potato\/rules\.json: /, '')}). Fix it by hand first; it will not be overwritten.`);
+  // loadRules has read and checked it, so it parses.
+  const data = fs.existsSync(file) ? rules.parseRules(fs.readFileSync(file, 'utf8')) : { rules: [] };
   for (const k of ['id', 'pattern', 'message']) if (typeof flags[k] !== 'string') fail(`--${k} is required.`);  if (!/^[a-z0-9][a-z0-9-]*$/.test(flags.id)) fail('--id must be kebab-case.');
   if (data.rules.some((r) => r.id === flags.id)) fail(`rule "${flags.id}" already exists.`);
   if (flags.message.trim().length < 20)

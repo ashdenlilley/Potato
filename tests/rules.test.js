@@ -148,3 +148,81 @@ test('a broken rules file is reported, not fatal', () => {
   assert.equal(r.rules.length, 0);
   assert.match(r.error, /bad/);
 });
+
+const GOOD = { id: 'no-timer', pattern: 'setTimeout\\(', message: 'Do not paper over ordering with timers.' };
+
+test('loadRules never throws, reports every shape that keeps a rule from running, and keeps the rules that can run', () => {
+  const load = (content) => {
+    const p = project({ '.potato/rules.json': typeof content === 'string' ? content : JSON.stringify(content) });
+    return rules.loadRules(p.dir);
+  };
+  for (const [content, why] of [
+    ['null', /"rules" array/],
+    [{}, /"rules" array/],
+    [{ rule: [GOOD] }, /"rules" array/],
+    [{ rules: { a: GOOD } }, /"rules" array/],
+    ['{"rules":[\n<<<<<<< HEAD\n]}', /rules\.json: /],
+  ]) {
+    const r = load(content);
+    assert.deepEqual(r.rules, [], JSON.stringify(content));
+    assert.match(r.error, why, JSON.stringify(content));
+  }
+  const mixed = load({
+    rules: [null, { id: 'no-pattern', message: 'x' }, { id: 'all', pattern: 'x*' }, { id: 'odd-flags', pattern: 'a', flags: 3 }, { id: 'str-paths', pattern: 'a', paths: '*.js' }, GOOD],
+  });
+  assert.match(mixed.error, /str-paths: "paths" is not a list of globs/, 'a rule whose paths match nothing is a rule that never runs');
+  assert.deepEqual(mixed.rules.map((r) => r.id), ['odd-flags', 'no-timer']);
+  assert.match(mixed.error, /rule 1: not an object/);
+  assert.match(mixed.error, /no-pattern: no "pattern"/);
+  assert.match(mixed.error, /all: the pattern matches the empty string/);
+
+  const bom = load(`\uFEFF${JSON.stringify({ rules: [GOOD] })}`);
+  assert.equal(bom.error, null, 'a byte-order mark from a Windows editor is not an error');
+  assert.equal(bom.rules.length, 1);
+  assert.deepEqual(rules.loadRules(project().dir), { rules: [], error: null }, 'no rules file is no rules, not an error');
+});
+
+test('CI runner: rules that cannot be read fail the run with exit 2, even when nothing else is wrong', () => {
+  const run = (content) => {
+    const p = project({ 'a.js': 'const a = 1;\n', '.potato/rules.json': content });
+    const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();
+    write(p.dir, { 'a.js': 'const a = 1;\nconst b = 2;\n' });
+    commit(p.dir);
+    return spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'lib', 'rules.js'), '--base', base], { cwd: p.dir, encoding: 'utf8' });
+  };
+  const conflict = run('{"rules":[\n<<<<<<< HEAD\n]}');
+  assert.equal(conflict.status, 2, conflict.stdout);
+  assert.match(conflict.stderr, /^\.potato\/rules\.json: [\s\S]*\npotato: the rules above did not run/);
+  assert.equal(run(JSON.stringify({ rule: [GOOD] })).status, 2, 'a misspelt key is not "no rules"');
+  assert.equal(run(JSON.stringify({ rules: [GOOD, { id: 'bad', pattern: '(' }] })).status, 2, 'one bad rule beside a good one');
+  const both = run(JSON.stringify({ rules: [{ ...GOOD, pattern: 'const b' }, { id: 'bad', pattern: '(' }] }));
+  assert.equal(both.status, 2, 'a hit does not hide that other rules did not run');
+  assert.match(both.stderr, /a\.js:2 {2}\[no-timer\][\s\S]*bad: [\s\S]*did not run/);
+  const ok = run(JSON.stringify({ rules: [GOOD] }));
+  assert.equal(ok.status, 0, ok.stderr);
+});
+
+test('potato check and rule add refuse a rules file that cannot be read', () => {
+  const p = project({ 'a.js': 'const a = 1;\n', '.potato/rules.json': JSON.stringify({ rule: [GOOD] }) });
+  write(p.dir, { 'a.js': 'const a = 1;\nconst b = 2;\n' });
+  const check = cli(p, ['check']);
+  assert.notEqual(check.code, 0);
+  assert.match(check.err, /\.potato\/rules\.json: must be an object with a "rules" array\nThose rules did not run/);
+  const refused = cli(p, ['rule', 'add', '--id', 'no-x', '--pattern', 'xyz', '--message', 'Use the helper instead of xyz here.', '--bad', 'xyz()']);
+  assert.notEqual(refused.code, 0);
+  assert.match(refused.err, /will not be overwritten/);
+  assert.match(fs.readFileSync(path.join(p.dir, '.potato/rules.json'), 'utf8'), /"rule":/, 'the file was left as it was');
+
+  // Listing is read-only: it shows what runs, then says what does not.
+  write(p.dir, { '.potato/rules.json': JSON.stringify({ rules: [GOOD, { id: 'bad', pattern: '(' }] }) });
+  const list = cli(p, ['rule', 'list']);
+  assert.match(list.out, /no-timer/);
+  assert.match(list.err, /bad: [\s\S]*Those rules do not run/);
+  assert.notEqual(list.code, 0);
+
+  // A byte-order mark is read past, and the file stays one the gate and CI can read.
+  write(p.dir, { '.potato/rules.json': String.fromCharCode(0xfeff) + JSON.stringify({ rules: [GOOD] }) });
+  const add = cli(p, ['rule', 'add', '--id', 'no-x', '--pattern', 'xyz', '--message', 'Use the helper instead of xyz here.', '--bad', 'xyz()']);
+  assert.equal(add.code, 0, add.err);
+  assert.deepEqual(rules.loadRules(p.dir).rules.map((r) => r.id), ['no-timer', 'no-x']);
+});

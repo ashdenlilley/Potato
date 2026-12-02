@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.6.3 (2026-12-02)
+
+A `.potato/rules.json` that cannot be read no longer passes as clean.
+
+- Before, a merge-conflict marker, a JSON typo or a misspelt `"rules"` key turned every project rule off. A bad regex turned that one rule off. Nothing a human looks at said so. The CI runner printed the error to stderr and exited 0 with "clean". `potato check` did the same. The Stop gate said nothing.
+- Now the CI runner exits 2 and `potato check` fails, naming the problem. The Stop gate tells you once per session, whatever its result, without blocking the agent.
+- Reading the file never throws. Before, a file holding `null` crashed the Stop gate, so lint, types and tests did not run either.
+- Every shape problem is reported: no `rules` array, a rule that is not an object, a rule with no `pattern`, a `paths` or `except` that is not a list of globs, a pattern that does not compile, and a pattern that matches the empty string. The rules that can run still do. A leading byte-order mark is accepted, by the gate too.
+- `potato rule add` refuses to write to a file it cannot read. `potato rule list` shows the rules that run, then says which do not.
+- Re-run `potato init` to refresh a vendored `.potato/check.js`.
+
 ## 0.6.2 (2026-12-02)
 
 - A moved or renamed file no longer fails the rule runner. Before, `node .potato/check.js --base origin/main` read every line of a file moved with `git mv` as new, so a suppression or a rule violation it already had failed CI. Custom rules in `potato check` and the Stop gate did the same. Now a moved file is compared with the path it came from, and only lines the change adds are checked. Re-run `potato init` to refresh a vendored `.potato/check.js`.

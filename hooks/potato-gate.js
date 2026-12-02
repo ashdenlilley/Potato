@@ -56,8 +56,8 @@ function rulesOnlyAdded(root, base) {
   let before;
   let after;
   try {
-    before = JSON.parse(shown.out).rules || [];
-    after = JSON.parse(readOr(path.join(root, '.potato', 'rules.json'))).rules || [];
+    before = rules.parseRules(shown.out).rules || [];
+    after = rules.parseRules(readOr(path.join(root, '.potato', 'rules.json'))).rules || [];
   } catch {
     return false;
   }
@@ -385,6 +385,22 @@ async function gate(input, root, sid, cfg, looping) {
   return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
 }
 
+// Rules that cannot be read are not being checked. The human hears it once per session, whatever the gate
+// decided; it never blocks, because the file is protected and may be broken from before the session.
+function unreadRules(root, sid, cfg, res) {
+  if (res.kind === 'off') return;
+  const { error } = rules.loadRules(root);
+  if (!error) return;
+  // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
+  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  state.noted = state.noted || [];
+  if (state.noted.includes(error)) return;
+  state.noted.push(error);
+  rt.saveSession(root, sid, state);
+  const msg = `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`;
+  res.out = { ...(res.out || {}), systemMessage: [res.out && res.out.systemMessage, msg].filter(Boolean).join('\n') };
+}
+
 rt.run(async () => {
   const input = await rt.readStdin();
   const root = rt.findRoot(input.cwd);
@@ -392,6 +408,7 @@ rt.run(async () => {
   const cfg = rt.loadConfig(root);
   const looping = loop.owns(loop.load(root), sid);
   const res = await gate(input, root, sid, cfg, looping);
+  unreadRules(root, sid, cfg, res);
   const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
   if (out) rt.emit(out);
 });
