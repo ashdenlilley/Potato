@@ -56,6 +56,42 @@ test('init vendors a runner that enforces the same rules in CI without the plugi
   assert.match(ci.stderr, /\[no-new-suppression\]/);
 });
 
+test('init and doctor: an older vendored runner is named and refreshed; a newer or reformatted one is never downgraded', () => {
+  const src = fs.readFileSync(path.join(ROOT, 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '');
+  const version = require('../hooks/lib/rules').RUNNER;
+  const p = project({ 'src/a.js': 'ok\n' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  const runner = path.join(p.dir, '.potato', 'check.js');
+  const STALE = /gap: \.potato\/check\.js is the rule runner from/;
+  const doctor = () => cli(p, ['doctor']);
+
+  assert.equal(cli(p, ['init']).code, 0);
+  assert.doesNotMatch(doctor().out, STALE, 'just vendored');
+
+  // A copy from before versions were marked, as every copy vendored up to 0.6.12 is.
+  fs.writeFileSync(runner, src.replace(/^const RUNNER = .*\n/m, ''));
+  assert.doesNotMatch(fs.readFileSync(runner, 'utf8'), /RUNNER = '[0-9]/, 'the fixture really is unmarked');
+  const old = doctor();
+  assert.equal(old.code, 0, 'a green baseline stays green');
+  assert.match(old.out, new RegExp(`${STALE.source} a potato from before 0\\.6\\.13; this plugin's is ${version.replace(/\./g, '\\.')}[\\s\\S]*run \`potato init\``));
+  // An older marked copy, with Windows line endings.
+  fs.writeFileSync(runner, src.replace(/^const RUNNER = .*$/m, "const RUNNER = '0.0.1';").split('\n').join('\r\n'));
+  assert.match(doctor().out, /from potato 0\.0\.1;/);
+  assert.match(cli(p, ['init']).out, /Wrote \.potato\/check\.js/);
+  assert.doesNotMatch(doctor().out, STALE, 'refreshed');
+
+  // A newer copy, as a teammate on a newer potato commits it: never reported, never overwritten.
+  const newer = src.replace(/^const RUNNER = .*$/m, "const RUNNER = '999.0.0';\n// changed upstream");
+  fs.writeFileSync(runner, newer);
+  assert.doesNotMatch(doctor().out, STALE);
+  assert.match(cli(p, ['init']).out, /Kept \.potato\/check\.js: it is the rule runner from potato 999\.0\.0, newer than this plugin's/);
+  assert.equal(fs.readFileSync(runner, 'utf8'), newer);
+
+  // The same version reformatted (double quotes, CRLF): not stale.
+  fs.writeFileSync(runner, src.replace(/^const RUNNER = '([^']*)';/m, 'const RUNNER = "$1";').split('\n').join('\r\n'));
+  assert.doesNotMatch(doctor().out, STALE);
+});
+
 test('doctor runs the gate once and fails loudly on a red baseline', () => {
   const p = project();
   config(p, { checks: [{ name: 'lint', kind: 'lint', run: PASS }, { name: 'unit', kind: 'test', run: FAIL }] });

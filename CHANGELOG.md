@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.13 (2026-12-03)
+
+- **An out-of-date `.potato/check.js` is now named.** The rule runner vendored by `potato init` was never compared with the plugin again, so CI kept an old runner, missing the fixes in 0.6.2 to 0.6.12, while the hooks ran the new one.
+  - The runner now carries the release its code last changed in. A release that leaves the runner alone does not move it, so users are told only when CI really runs different rules.
+  - `potato doctor` prints a `gap:` line when `.potato/check.js` is older than the plugin's, and the Stop gate tells the human once per session. It never blocks and is never sent to the agent.
+  - A copy vendored before 0.6.13 has no release mark and counts as older. Re-run `potato init` and commit `.potato/check.js`.
+- **`potato init` no longer downgrades the runner.** When `.potato/check.js` comes from a newer potato, for example committed by a teammate on a newer plugin, `init` keeps it and says to update the plugin instead. A newer or reformatted copy is never reported as out of date.
+
 ## 0.6.12 (2026-12-03)
 
 - **A `package.json` that starts with a byte-order mark is now read.** Windows PowerShell 5.1's `Set-Content -Encoding UTF8` and some Windows editors write that mark, and npm reads past it. potato did not:

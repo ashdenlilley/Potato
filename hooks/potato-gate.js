@@ -395,9 +395,9 @@ async function gate(input, root, sid, cfg, looping) {
   return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
 }
 
-// Settings or rules that cannot be read mean the checks in force are not the ones the project asked for. The
-// human hears each problem once per session, whatever the gate decided; it never blocks, because both files are
-// protected and may be broken from before the session.
+// Settings or rules that cannot be read mean the checks in force are not the ones the project asked for, and an
+// older vendored runner means CI's are not the hooks'. The human hears each problem once per session, whatever the
+// gate decided; it never blocks, because these files are protected and may be wrong from before the session.
 function unreadConfig(root, sid, cfg, res) {
   if (res.kind === 'off') return;
   const said = [];
@@ -407,6 +407,8 @@ function unreadConfig(root, sid, cfg, res) {
   }
   const { error } = rules.loadRules(root);
   if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
+  const stale = rules.staleRunner(root);
+  if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message}`]);
   if (!said.length) return;
   // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };

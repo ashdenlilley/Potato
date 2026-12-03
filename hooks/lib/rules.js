@@ -9,6 +9,42 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const VERSION = 2;
+// The potato release this runner's code last changed in; tests/release.test.js makes every change bump it. A vendored copy keeps it,
+// so an older .potato/check.js can be told from a newer one whatever else (formatting, line endings) differs.
+const RUNNER = '0.6.13';
+
+// [major, minor, patch] of the RUNNER a runner's text carries, or null for a copy from before it was marked.
+function runnerVersion(text) {
+  const m = /\bRUNNER\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/.exec(String(text));
+  return m ? m.slice(1).map(Number) : null;
+}
+
+// Negative when a is older than b. An unmarked copy is older than any marked one.
+function compareRunners(a, b) {
+  if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+// { have, want } when root's .potato/check.js is an older runner than this one (have is null for an unmarked
+// copy); null when it is this one, a newer one, or not there at all. Only ever older: telling a teammate on an
+// older plugin to refresh a newer copy would downgrade CI.
+function staleRunner(root) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(root, '.potato', 'check.js'), 'utf8');
+  } catch {
+    return null;
+  }
+  const have = runnerVersion(text);
+  if (compareRunners(have, RUNNER.split('.').map(Number)) >= 0) return null;
+  const from = have ? `potato ${have.join('.')}` : 'a potato from before 0.6.13';
+  return {
+    have: have && have.join('.'),
+    want: RUNNER,
+    message: `.potato/check.js is the rule runner from ${from}; this plugin's is ${RUNNER}, so CI checks rules differently from the hooks. For the human: run \`potato init\` and commit .potato/check.js to bring CI up to date.`,
+  };
+}
 
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro'];
 const PY = ['.py', '.pyi', '.ipynb'];
@@ -388,6 +424,10 @@ function main(argv) {
 
 module.exports = {
   VERSION,
+  RUNNER,
+  runnerVersion,
+  compareRunners,
+  staleRunner,
   SUPPRESSIONS,
   unquote,
   parseJson,

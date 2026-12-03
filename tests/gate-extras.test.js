@@ -286,6 +286,43 @@ test('gate: the unreadable-rules note holds "once" without a SessionStart, and s
   assert.equal(stop(off).json, null);
 });
 
+test('gate: an older vendored runner is told to the human once per session, and nothing is said without one', () => {
+  // \r first: this file may be checked out with CRLF, and . does not match \r.
+  const unmarked = fs.readFileSync(path.join(ROOT, 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '').replace(/^const RUNNER = .*\n/m, '');
+  assert.doesNotMatch(unmarked, /RUNNER = '[0-9]/, 'the fixture really is unmarked');
+  const STALE = /potato: \.potato\/check\.js is the rule runner from a potato from before 0\.6\.13; this plugin's is [\d.]+, so CI checks rules differently from the hooks\. For the human: run `potato init`/;
+  const p = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(p);
+  write(p.dir, { 'src/a.js': 'b\n' });
+  const first = stop(p);
+  assert.match(say(first), STALE);
+  write(p.dir, { 'src/a.js': 'c\n' });
+  assert.doesNotMatch(say(stop(p)), /check\.js/, 'once per session');
+
+  // On a red Stop the human hears it, and the reason the model reads says nothing of it.
+  const red = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(red, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  start(red);
+  write(red.dir, { 'src/a.js': 'b\n' });
+  const blocked = stop(red);
+  assert.equal(blocked.json.decision, 'block');
+  assert.match(say(blocked), STALE);
+  assert.doesNotMatch(blocked.json.reason, /check\.js|potato init/, 'never handed to the model');
+
+  const off = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(off, { mode: 'off', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(off);
+  write(off.dir, { 'src/a.js': 'b\n' });
+  assert.equal(stop(off).json, null);
+
+  const none = project({ 'src/a.js': 'a\n' });
+  config(none, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(none);
+  write(none.dir, { 'src/a.js': 'b\n' });
+  assert.doesNotMatch(say(stop(none)), /check\.js/);
+});
+
 test('gate: rule add on a rules file with a byte-order mark only tightens, so strict mode stays green', () => {
   const RULE = { id: 'no-timer', pattern: 'setTimeout[(]', message: 'Await the event instead of a timer.' };
   const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': String.fromCharCode(0xfeff) + JSON.stringify({ rules: [RULE] }) });

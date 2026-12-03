@@ -112,6 +112,9 @@ function cmdDoctor(root) {
   const cfg = rt.loadConfig(root);
   // Said first: whatever runs below runs on defaults where the file could not be used.
   if (cfg.error) console.error(`potato: ${cfg.error}. The checks below use potato's defaults for those settings.`);
+  // Said before the checks run: it holds whether or not there are any.
+  const stale = rules.staleRunner(root);
+  if (stale) console.log(`gap: ${stale.message}`);
   const plan = detect.resolve(root, cfg);
   if (!plan.checks.length) fail('no checks detected. Add them under "checks" in .potato/config.json (potato init creates it).');
   let red = 0;
@@ -208,7 +211,12 @@ function cmdInit(root) {
   write('rules.json', JSON.stringify({ rules: [] }, null, 2) + '\n');
   const runner = path.join(dir, 'check.js');
   const src = fs.readFileSync(path.join(lib, 'rules.js'), 'utf8');
-  if (!fs.existsSync(runner) || fs.readFileSync(runner, 'utf8') !== src) {
+  const had = fs.existsSync(runner) ? fs.readFileSync(runner, 'utf8') : null;
+  // Never a downgrade: a teammate on a newer potato may have committed a newer runner, and CI would lose its fixes.
+  const newer = had !== null && rules.compareRunners(rules.runnerVersion(had), rules.runnerVersion(src)) > 0;
+  if (newer) {
+    console.log(`Kept .potato/check.js: it is the rule runner from potato ${rules.runnerVersion(had).join('.')}, newer than this plugin's ${rules.RUNNER}. Update the plugin instead.`);
+  } else if (had !== src) {
     fs.writeFileSync(runner, src);
     made.push('.potato/check.js');
   }
