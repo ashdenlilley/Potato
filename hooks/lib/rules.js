@@ -9,6 +9,42 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const VERSION = 2;
+// The potato release this runner's code last changed in; tests/release.test.js makes every change bump it. A vendored copy keeps it,
+// so an older .potato/check.js can be told from a newer one whatever else (formatting, line endings) differs.
+const RUNNER = '0.6.13';
+
+// [major, minor, patch] of the RUNNER a runner's text carries, or null for a copy from before it was marked.
+function runnerVersion(text) {
+  const m = /\bRUNNER\s*=\s*['"](\d+)\.(\d+)\.(\d+)['"]/.exec(String(text));
+  return m ? m.slice(1).map(Number) : null;
+}
+
+// Negative when a is older than b. An unmarked copy is older than any marked one.
+function compareRunners(a, b) {
+  if (!a || !b) return (a ? 1 : 0) - (b ? 1 : 0);
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return 0;
+}
+
+// { have, want } when root's .potato/check.js is an older runner than this one (have is null for an unmarked
+// copy); null when it is this one, a newer one, or not there at all. Only ever older: telling a teammate on an
+// older plugin to refresh a newer copy would downgrade CI.
+function staleRunner(root) {
+  let text;
+  try {
+    text = fs.readFileSync(path.join(root, '.potato', 'check.js'), 'utf8');
+  } catch {
+    return null;
+  }
+  const have = runnerVersion(text);
+  if (compareRunners(have, RUNNER.split('.').map(Number)) >= 0) return null;
+  const from = have ? `potato ${have.join('.')}` : 'a potato from before 0.6.13';
+  return {
+    have: have && have.join('.'),
+    want: RUNNER,
+    message: `.potato/check.js is the rule runner from ${from}; this plugin's is ${RUNNER}, so CI checks rules differently from the hooks. For the human: run \`potato init\` and commit .potato/check.js to bring CI up to date.`,
+  };
+}
 
 const JS = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte', '.astro'];
 const PY = ['.py', '.pyi', '.ipynb'];
@@ -111,22 +147,49 @@ function rulesPath(root) {
   return path.join(root, '.potato', 'rules.json');
 }
 
+// The compiled regex of one rule, or { problem } saying why it cannot be used.
+function compileRule(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return { problem: 'not an object' };
+  if (typeof r.pattern !== 'string') return { problem: 'no "pattern" string' };
+  for (const k of ['paths', 'except'])
+    if (r[k] !== undefined && !(Array.isArray(r[k]) && r[k].every((g) => typeof g === 'string'))) return { problem: `"${k}" is not a list of globs` };
+  let re;
+  try {
+    re = new RegExp(r.pattern, (typeof r.flags === 'string' ? r.flags : '').replace(/[gy]/g, ''));
+  } catch (e) {
+    return { problem: e.message };
+  }
+  if (re.test('')) return { problem: 'the pattern matches the empty string, so it would flag lines with nothing wrong on them' };
+  return { re };
+}
+
+// The one way to read JSON that a person or an editor wrote (package.json, potato's own config and rules):
+// a byte-order mark from a Windows editor is not part of the JSON, and npm reads such a file without complaint.
+const BOM = String.fromCharCode(0xfeff);
+function parseJson(text) {
+  const s = String(text);
+  return JSON.parse(s.startsWith(BOM) ? s.slice(1) : s);
+}
+const parseRules = parseJson;
+
+// { rules, error }. Never throws. A missing file is no rules and no error; anything else that keeps a rule from
+// running is an error, and every rule that can run still does. Callers answering to a human must surface `error`:
+// a rule that silently does not run is a check that silently passes.
 function loadRules(root) {
   let raw;
   try {
-    raw = JSON.parse(fs.readFileSync(rulesPath(root), 'utf8'));
+    raw = parseRules(fs.readFileSync(rulesPath(root), 'utf8'));
   } catch (e) {
     return { rules: [], error: e.code === 'ENOENT' ? null : `.potato/rules.json: ${e.message}` };
   }
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.rules)) return { rules: [], error: '.potato/rules.json: must be an object with a "rules" array' };
   const rules = [];
   const bad = [];
-  for (const r of Array.isArray(raw.rules) ? raw.rules : []) {
-    try {
-      rules.push({ ...r, re: new RegExp(r.pattern, (r.flags || '').replace(/[gy]/g, '')) });
-    } catch (e) {
-      bad.push(`${r.id || '?'}: ${e.message}`);
-    }
-  }
+  raw.rules.forEach((r, i) => {
+    const c = compileRule(r);
+    if (c.re) rules.push({ ...r, re: c.re });
+    else bad.push(`${r && typeof r.id === 'string' ? r.id : `rule ${i + 1}`}: ${c.problem}`);
+  });
   return { rules, error: bad.length ? `.potato/rules.json: ${bad.join('; ')}` : null };
 }
 
@@ -159,8 +222,9 @@ function suppressionsIn(text, rel, allow) {
   return found;
 }
 
-function git(root, args) {
-  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+// env: the caller's temporary index (git.withMoveIndex), passed to the calls that read the moved file.
+function git(root, args, env) {
+  const r = spawnSync('git', args, { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, ...(env ? { env } : {}) });
   return { ok: r.status === 0, out: r.stdout || '' };
 }
 
@@ -179,18 +243,61 @@ function allLines(root, rel) {
   return text ? text.split('\n').map((t, i) => ({ n: i + 1, text: t })) : [];
 }
 
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13 };
+
+// A path as git prints it in a diff header: as is, or in C-style quotes with octal bytes for anything unusual.
+function unquote(header) {
+  const name = header.replace(/\t$/, ''); // git ends a name that has a space with a tab, quoted or not
+  if (!name.startsWith('"')) return name;
+  const bytes = [];
+  for (let i = 1; i < name.length - 1; i++) {
+    if (name[i] !== '\\') bytes.push(...Buffer.from(name[i]));
+    else if (/[0-7]/.test(name[++i])) bytes.push(parseInt(name.slice(i, (i += 2) + 1), 8));
+    else bytes.push(ESCAPES[name[i]] || name.charCodeAt(i));
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 // Lines added to `rel` relative to `base`. Untracked files and non-git trees count as fully added.
-function addedLines(root, rel, base) {
-  const tracked = git(root, ['ls-files', '--error-unmatch', '--', rel]);
+// `from` is the path `rel` had at base: diffing the pair lets git see the move, so a moved line is not new.
+// Paths are literal (a name such as pages/[id].js is not a pattern), and only the diff whose new side is
+// `rel` counts: when git does not pair the two (a rewrite), the output also holds the deletion of `from`.
+// env: a temporary index in which an untracked `rel` is intent-to-add, so a plain mv is diffed as a move.
+function addedLines(root, rel, base, from, env) {
+  const tracked = git(root, ['--literal-pathspecs', 'ls-files', '--error-unmatch', '--', rel], env);
   if (!tracked.ok) return allLines(root, rel);
-  const d = git(root, ['diff', '-U0', '--no-color', '--no-ext-diff', base || 'HEAD', '--', rel]);
+  const moved = from && from !== rel;
+  const d = git(root, [
+    '--literal-pathspecs',
+    'diff',
+    '-U0',
+    '--no-color',
+    '--no-ext-diff',
+    '--src-prefix=a/',
+    '--dst-prefix=b/',
+    '--relative', // the b/ header is then relative to root, as `rel` is
+    ...(moved ? ['-M'] : []),
+    base || 'HEAD',
+    '--',
+    ...(moved ? [from] : []),
+    rel,
+  ], env);
   if (!d.ok) return allLines(root, rel);
   const lines = [];
   let n = 0;
+  let mine = false;
   for (const row of d.out.split('\n')) {
+    if (row.startsWith('diff --git ')) {
+      n = 0;
+      mine = false;
+      continue;
+    }
     const h = row.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (h) n = Number(h[1]);
-    else if (n && row.startsWith('+')) lines.push({ n: n++, text: row.slice(1) }); // n is 0 until the first hunk, so the +++ header never lands here
+    if (h) n = mine ? Number(h[1]) : 0;
+    // One literal file path gives one diff. With two, the name decides; a rename's paths come from git, so they
+    // are spelled as git spells them (an edited file's path may differ in case on Windows, so it is not compared).
+    else if (!n && row.startsWith('+++ ')) mine = moved ? unquote(row.slice(4)) === `b/${rel}` : row !== '+++ /dev/null';
+    else if (n && row.startsWith('+')) lines.push({ n: n++, text: row.slice(1) }); // n is 0 outside a hunk, so a +++ header never lands here
   }
   return lines;
 }
@@ -203,7 +310,7 @@ function newSuppressions(root, rel, opts) {
   const after = readText(root, rel);
   if (!after) return [];
   const baseRef = o.base || 'HEAD';
-  const shown = git(root, ['show', `${baseRef}:${o.from || rel}`]);
+  const shown = git(root, ['show', `${baseRef}:./${o.from || rel}`]);
   const before = shown.ok ? shown.out : '';
   const had = new Map(suppressionsIn(before, rel, o.allow).map((s) => [s.id, s.count]));
   const hits = [];
@@ -211,7 +318,7 @@ function newSuppressions(root, rel, opts) {
   for (const s of suppressionsIn(after, rel, o.allow)) {
     const extra = s.count - (had.get(s.id) || 0);
     if (extra <= 0) continue;
-    if (!added) added = shown.ok ? addedLines(root, rel, baseRef) : allLines(root, rel);
+    if (!added) added = shown.ok ? addedLines(root, rel, baseRef, o.from, o.env) : allLines(root, rel);
     const marker = SUPPRESSIONS.find((m) => m.id === s.id);
     const where = added.filter((l) => marker.re.test(l.text)).slice(-extra);
     for (const l of where.length ? where : [{ n: 1, text: `(${extra} more than before)` }])
@@ -228,7 +335,8 @@ function formatHits(hits, limit) {
 }
 
 // Scan a set of files. mode 'added' = only what changed since base (the ratchet); 'all' = whole files.
-// opts.renames maps a new path to the path it had at base. opts.notes is a second set of rules
+// opts.renames maps a new path to the path it had at base; opts.env carries the temporary index under which
+// a plainly moved (untracked) file was paired, for reading its lines. opts.notes is a second set of rules
 // ({ id, re, paths, message }) whose matches come back as `noted`: things to mention, never failures.
 function scanFiles(root, files, opts) {
   const o = opts || {};
@@ -237,11 +345,12 @@ function scanFiles(root, files, opts) {
   const noted = [];
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
-    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base);
+    const from = o.renames && o.renames[rel];
+    const env = from ? o.env : undefined; // a new file that is not a move reads as all new, without a diff
+    const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base, from, env);
     if (lines.length) hits.push(...scanRules(lines, rel, rules));
     if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes));
-    if (o.suppressions && !matchAny(rel, o.exclude))
-      hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from: o.renames && o.renames[rel] }));
+    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from, env }));
   }
   return { hits, noted, error, ruleCount: rules.length };
 }
@@ -257,6 +366,7 @@ function main(argv) {
   let base = baseAt >= 0 ? argv[baseAt + 1] : null;
   let files;
   let mode = 'all';
+  const renames = {};
   if (base) {
     const mb = git(root, ['merge-base', base, 'HEAD']);
     if (!mb.ok) {
@@ -264,12 +374,26 @@ function main(argv) {
       process.exit(2);
     }
     base = mb.out.trim();
-    const d = git(root, ['diff', '--name-only', '-z', '--no-renames', '--diff-filter=AM', base]);
+    // -M so a moved file is compared with where it came from, not scanned as all new.
+    const d = git(root, ['diff', '--name-status', '-z', '-M', '--diff-filter=AMRC', '--relative', base]);
     if (!d.ok) {
       console.error(`potato: git diff against ${base} failed.`);
       process.exit(2);
     }
-    files = d.out.split('\0').filter(Boolean);
+    files = [];
+    // Entries are "A\0path\0" and "M\0path\0", or "R<score>\0old\0new\0" (and the same for C).
+    const parts = d.out.split('\0');
+    for (let i = 0; i + 1 < parts.length; ) {
+      const status = parts[i++];
+      if (!/^[RC]/.test(status)) {
+        files.push(parts[i++]);
+        continue;
+      }
+      const from = parts[i++];
+      const to = parts[i++];
+      files.push(to);
+      if (status[0] === 'R') renames[to] = from; // a copy's lines are new where they now are
+    }
     mode = 'added';
   } else {
     files = listTracked(root);
@@ -280,23 +404,33 @@ function main(argv) {
   }
   let guard;
   try {
-    guard = JSON.parse(fs.readFileSync(path.join(root, '.potato', 'config.json'), 'utf8')).guard || {};
+    guard = parseJson(fs.readFileSync(path.join(root, '.potato', 'config.json'), 'utf8')).guard || {};
   } catch {
     guard = {};
   }
-  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude });
-  if (res.error) console.error(res.error);
+  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude, renames });
   if (res.hits.length) {
     console.error(formatHits(res.hits, 200));
     console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'this change' : 'tracked files'}.`);
-    process.exit(1);
   }
+  // Rules that cannot be read did not run, and a check that did not run must not pass.
+  if (res.error) {
+    console.error(`${res.hits.length ? '\n' : ''}${res.error}\npotato: the rules above did not run. Fix .potato/rules.json.`);
+    process.exit(2);
+  }
+  if (res.hits.length) process.exit(1);
   console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
 }
 
 module.exports = {
   VERSION,
+  RUNNER,
+  runnerVersion,
+  compareRunners,
+  staleRunner,
   SUPPRESSIONS,
+  unquote,
+  parseJson,
   isCode,
   toPosix,
   globToRegExp,
@@ -304,6 +438,8 @@ module.exports = {
   matchAny,
   rulesPath,
   loadRules,
+  parseRules,
+  compileRule,
   ruleApplies,
   scanRules,
   suppressionsIn,

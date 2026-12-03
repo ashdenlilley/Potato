@@ -6,6 +6,35 @@ const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 
+// Adds git settings ({ key: value } or [[key, value], ...]) to an environment, after any it already
+// carries (GIT_CONFIG_COUNT, _KEY_n, _VALUE_n).
+function gitConfig(env, settings) {
+  const out = { ...env };
+  let n = Number(out.GIT_CONFIG_COUNT) || 0;
+  for (const [key, value] of Array.isArray(settings) ? settings : Object.entries(settings)) {
+    if (typeof key !== 'string' || typeof value !== 'string') throw new Error(`git setting ${key}=${value}: key and value must both be given`);
+    out[`GIT_CONFIG_KEY_${n}`] = key;
+    out[`GIT_CONFIG_VALUE_${n}`] = value;
+    n++;
+  }
+  out.GIT_CONFIG_COUNT = String(n);
+  return out;
+}
+
+// Settings people keep in ~/.gitconfig that change what git prints. Every git call the tests make or
+// cause runs under them, so code that parses git output assuming git's defaults fails here, not on a
+// user's machine. Each one broke a parser once.
+const HOSTILE_GIT = {
+  'diff.mnemonicPrefix': 'true', // +++ w/path instead of +++ b/path
+  'diff.relative': 'true', // diffs from a subdirectory leave out the rest of the repository
+  'diff.external': 'echo', // a diff tool such as difftastic replaces the patch text
+  'color.ui': 'always', // colour codes in output that is parsed
+  'status.showUntrackedFiles': 'no', // git status leaves out new files unless asked with -uall
+  'init.defaultBranch': 'trunk', // a branch is not always main or master
+  'log.showSignature': 'true', // signature lines among a log's output, for signed commits
+};
+Object.assign(process.env, gitConfig(process.env, HOSTILE_GIT));
+
 function sh(cwd, cmd, args) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`${cmd} ${args.join(' ')} failed: ${r.stderr}`);
@@ -32,10 +61,17 @@ function write(dir, files) {
 }
 
 function env(p, extra) {
-  const e = { ...process.env, POTATO_STATE_DIR: p.state, ...(extra || {}) };
+  // The developer's own settings are dropped; what a test sets on purpose is kept.
+  const e = { ...process.env };
   delete e.CLAUDE_PROJECT_DIR;
   delete e.POTATO_MODE;
-  return e;
+  // A test's own git settings are added after the hostile ones above, not put in their place.
+  // Only the numbered entries move; GIT_CONFIG_GLOBAL and the like pass through as given.
+  const rest = { ...(extra || {}) };
+  const own = [];
+  for (let i = 0; i < (Number(rest.GIT_CONFIG_COUNT) || 0); i++) own.push([rest[`GIT_CONFIG_KEY_${i}`], rest[`GIT_CONFIG_VALUE_${i}`]]);
+  for (const k of Object.keys(rest)) if (/^GIT_CONFIG_(COUNT|KEY_\d+|VALUE_\d+)$/.test(k)) delete rest[k];
+  return gitConfig({ ...e, POTATO_STATE_DIR: p.state, ...rest }, own);
 }
 
 function hook(p, script, input, extraEnv) {
@@ -64,4 +100,4 @@ const config = (p, cfg) => write(p.dir, { '.potato/config.json': JSON.stringify(
 const PASS = `node -e "process.exit(0)"`;
 const FAIL = `node -e "console.error('boom: expected 1 got 2'); process.exit(1)"`;
 
-module.exports = { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL };
+module.exports = { ROOT, project, write, hook, cli, start, config, sh, gitConfig, PASS, FAIL };

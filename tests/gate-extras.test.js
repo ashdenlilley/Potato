@@ -8,6 +8,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
 const lintgaps = require('../hooks/lib/lintgaps');
+const notes = require('../hooks/lib/notes');
+const rt = require('../hooks/lib/runtime');
 
 const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop', stop_hook_active: false });
 const pre = (p, command, extra) => hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command, ...(extra || {}) } });
@@ -200,15 +202,20 @@ test('rule gaps: useful lint rules that are switched off are found from the lint
   assert.match(gaps.out, /at no cost in context/);
   assert.doesNotMatch(cli(p, ['doctor']).out, /rule gap/, 'an agent checking its work with doctor is not told about them every time');
 
-  // Both of these were slow enough to matter before review: one quadratic, one exponential.
-  const t0 = Date.now();
-  assert.deepEqual(rules(lintgaps.golangciGaps(`linters:\n  disable:\n${'    - govet\n\n'.repeat(40)}    - errcheck\n`)), ['errcheck']);
+  // Both of these were slow enough to matter before review: one quadratic, one exponential. Each takes a
+  // few milliseconds; the bound is timed in this process, so it measures them, not git or node starting up
+  // under the load of the rest of the suite.
   const blank = project({ 'tests/big.test.js': `${'\n'.repeat(150000)}test('x', () => {\n  f();\n});\n` });
   config(blank, { checks: [{ name: 'unit', kind: 'test', run: PASS }], review: { suggestAtLines: 0 } });
   start(blank);
   write(blank.dir, { 'tests/new.test.js': `${'\n'.repeat(150000)}test('y', () => {\n  f();\n});\n` });
+  const t0 = Date.now();
+  assert.deepEqual(rules(lintgaps.golangciGaps(`linters:\n  disable:\n${'    - govet\n\n'.repeat(40)}    - errcheck\n`)), ['errcheck']);
+  const glance = notes.collect(blank.dir, null, [{ path: 'tests/new.test.js', code: 'A' }], [], rt.loadConfig(blank.dir));
+  assert.ok(Date.now() - t0 < 1000, `took ${Date.now() - t0} ms`);
+  assert.match(glance.join('\n'), /new tests with no assertion: tests\/new\.test\.js/);
+  // And the gate says it, end to end.
   assert.match(say(stop(blank)), /new tests with no assertion: tests\/new\.test\.js/);
-  assert.ok(Date.now() - t0 < 6000, `took ${Date.now() - t0} ms`);
 });
 
 test('tokens: what potato hands the model is counted per session, reported by doctor --tokens and shown on the status line', () => {
@@ -243,4 +250,203 @@ test('tokens: what potato hands the model is counted per session, reported by do
   assert.match(text, /ctx 41%/);
   assert.match(text, /potato \+\d+(\.\d)?k? −\d+(\.\d)?k folded tok/);
   assert.doesNotMatch(line([], {}), /\$|ctx/, 'no cost segment when Claude Code sends no figures');
+});
+
+test('gate: rules that cannot be read are told to the human once per session, whatever the result, and never crash it', () => {
+  for (const [content, mode, check] of [
+    ['null', 'gate', PASS],
+    ['{"rule":[]}', 'advise', FAIL],
+  ]) {
+    const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': content });
+    config(p, { mode, checks: [{ name: 'unit', kind: 'test', run: check }] });
+    sh(p.dir, 'git', ['add', '-A']);
+    sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+    start(p);
+    write(p.dir, { 'src/a.js': 'b\n' });
+    const first = stop(p);
+    assert.doesNotMatch(first.stderr, /crashed/, content);
+    assert.match(say(first), /potato: \.potato\/rules\.json: must be an object with a "rules" array\. Those rules are not being checked/, content);
+    if (mode === 'gate') assert.match(say(first), /✓ unit/, 'the rest of the gate still ran');
+    else assert.match(JSON.stringify(first.json), /RED/, 'the advise-mode red result carries it too');
+    write(p.dir, { 'src/a.js': 'c\n' });
+    assert.doesNotMatch(say(stop(p)), /rules\.json/, 'said once per session');
+  }
+});
+
+test('gate: the unreadable-rules note holds "once" without a SessionStart, and says nothing when potato is off', () => {
+  const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': '{"rule":[]}' });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  const says = [stop(p), stop(p), stop(p)].map((r) => /rules\.json/.test(say(r)));
+  assert.deepEqual(says, [true, false, false]);
+
+  const off = project({ 'src/a.js': 'a\n', '.potato/rules.json': '{"rule":[]}' });
+  config(off, { mode: 'off', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(off);
+  write(off.dir, { 'src/a.js': 'b\n' });
+  assert.equal(stop(off).json, null);
+});
+
+test('gate: an older vendored runner is told to the human once per session, and nothing is said without one', () => {
+  // \r first: this file may be checked out with CRLF, and . does not match \r.
+  const unmarked = fs.readFileSync(path.join(ROOT, 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '').replace(/^const RUNNER = .*\n/m, '');
+  assert.doesNotMatch(unmarked, /RUNNER = '[0-9]/, 'the fixture really is unmarked');
+  const STALE = /potato: \.potato\/check\.js is the rule runner from a potato from before 0\.6\.13; this plugin's is [\d.]+, so CI checks rules differently from the hooks\. For the human: run `potato init`/;
+  const p = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(p);
+  write(p.dir, { 'src/a.js': 'b\n' });
+  const first = stop(p);
+  assert.match(say(first), STALE);
+  write(p.dir, { 'src/a.js': 'c\n' });
+  assert.doesNotMatch(say(stop(p)), /check\.js/, 'once per session');
+
+  // On a red Stop the human hears it, and the reason the model reads says nothing of it.
+  const red = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(red, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  start(red);
+  write(red.dir, { 'src/a.js': 'b\n' });
+  const blocked = stop(red);
+  assert.equal(blocked.json.decision, 'block');
+  assert.match(say(blocked), STALE);
+  assert.doesNotMatch(blocked.json.reason, /check\.js|potato init/, 'never handed to the model');
+
+  const off = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
+  config(off, { mode: 'off', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(off);
+  write(off.dir, { 'src/a.js': 'b\n' });
+  assert.equal(stop(off).json, null);
+
+  const none = project({ 'src/a.js': 'a\n' });
+  config(none, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(none);
+  write(none.dir, { 'src/a.js': 'b\n' });
+  assert.doesNotMatch(say(stop(none)), /check\.js/);
+});
+
+test('gate: rule add on a rules file with a byte-order mark only tightens, so strict mode stays green', () => {
+  const RULE = { id: 'no-timer', pattern: 'setTimeout[(]', message: 'Await the event instead of a timer.' };
+  const p = project({ 'src/a.js': 'a\n', '.potato/rules.json': String.fromCharCode(0xfeff) + JSON.stringify({ rules: [RULE] }) });
+  config(p, { mode: 'strict', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(p.dir, 'git', ['add', '-A']);
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+  start(p);
+  const add = cli(p, ['rule', 'add', '--id', 'no-x', '--pattern', 'xyz', '--message', 'Use the helper instead of xyz here.', '--bad', 'xyz()']);
+  assert.equal(add.code, 0, add.err);
+  const r = stop(p);
+  assert.notEqual(r.json && r.json.decision, 'block', r.json && r.json.reason);
+  assert.doesNotMatch(say(r), /check config changed/);
+});
+
+test('notes: a test moved with git mv or a plain mv and stripped of an assertion is named, as one edited in place is', () => {
+  // Enough lines that git still pairs the move after one is removed.
+  const lines = ['assert.ok(ready);', 'assert.ok(ready);', ...[1, 2, 3, 4, 5, 6].map((n) => `assert.equal(f(${n}), ${n * 2});`)];
+  const body = (ls) => `test('f', () => {\n${ls.map((l) => `  ${l}`).join('\n')}\n});\n`;
+  const without = (i) => body(lines.filter((_, j) => j !== i));
+  const NOTE = /assertions changed or removed in existing tests: tests\/b\.test\.js/;
+  const CFG = JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  // No note, and for the right reason: the gate ran green and git paired the move (an unpaired one is "tests deleted").
+  const quiet = (out, why) => {
+    assert.match(out, /^potato ✓ unit/, `${why}: the gate ran green`);
+    assert.doesNotMatch(out, /assertions changed|tests deleted|crashed/, why);
+  };
+  const commit = (dir, msg, ...extra) => sh(dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', msg, ...extra]);
+  const moved = (how, after, before, autocrlf) => {
+    const p = project({ 'tests/a.test.js': before || body(lines), '.potato/config.json': CFG });
+    if (autocrlf) {
+      // Store the base version under this setting, whatever the machine's own is.
+      sh(p.dir, 'git', ['config', 'core.autocrlf', autocrlf]);
+      sh(p.dir, 'git', ['add', '--renormalize', '.']);
+      commit(p.dir, 'line endings', '--allow-empty');
+    }
+    start(p);
+    if (how === 'plain') fs.renameSync(path.join(p.dir, 'tests/a.test.js'), path.join(p.dir, 'tests/b.test.js'));
+    else sh(p.dir, 'git', ['mv', 'tests/a.test.js', 'tests/b.test.js']);
+    write(p.dir, { 'tests/b.test.js': after });
+    if (how === 'committed') {
+      sh(p.dir, 'git', ['add', '-A']);
+      commit(p.dir, 'move');
+    }
+    return say(stop(p));
+  };
+
+  assert.match(moved('git', without(4)), NOTE, 'git mv');
+  assert.match(moved('plain', without(4)), NOTE, 'plain mv');
+  assert.match(moved('committed', without(4)), NOTE, 'a move the session committed');
+  assert.match(moved('plain', without(0)), NOTE, 'one of two identical assertions removed');
+  quiet(moved('plain', body(lines)), 'a move alone');
+  quiet(moved('plain', body([...lines, 'assert.ok(done);'])), 'an assertion added');
+  // Line endings are not assertions: a Windows editor writing CRLF over an LF file (autocrlf on, so git
+  // still pairs the move), and an editor dropping a stray CRLF the repository stored (autocrlf off).
+  quiet(moved('plain', body(lines).split('\n').join('\r\n'), body(lines), 'true'), 'CRLF written');
+  const stray = body(lines).replace('assert.equal(f(3), 6);\n', 'assert.equal(f(3), 6);\r\n');
+  quiet(moved('plain', body(lines), stray, 'false'), 'stray CRLF dropped');
+  // A file too large to read now says nothing either way, rather than "every assertion removed".
+  // One long line, so the change stays small in lines.
+  const big = `${body(lines)}// ${'x'.repeat(2200000)}\n`;
+  quiet(moved('git', big.replace('  assert.equal(f(5), 10);\n', ''), big), 'unreadable now');
+
+  // A directory of tests moved costs git one call for all their old versions, not one each.
+  const dir = project({ 'tests/a.test.js': body(lines), 'tests/c.test.js': body(lines).replace(/f\(/g, 'g('), '.potato/config.json': CFG });
+  start(dir);
+  fs.renameSync(path.join(dir.dir, 'tests'), path.join(dir.dir, 'spec'));
+  write(dir.dir, { 'spec/a.test.js': without(4), 'spec/c.test.js': without(4).replace(/f\(/g, 'g(') });
+  const trace = path.join(dir.state, 'trace.txt');
+  const both = say(hook(dir, 'potato-gate.js', { hook_event_name: 'Stop' }, { GIT_TRACE: trace }));
+  assert.match(both, /assertions changed or removed in existing tests: spec\/a\.test\.js, spec\/c\.test\.js/);
+  assert.equal(fs.readFileSync(trace, 'utf8').match(/cat-file.*--batch/g).length, 1, 'one call for both');
+
+  // With potato in a subdirectory, the note names the path from there.
+  const top = project({ 'pkg/tests/a.test.js': body(lines), 'pkg/.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = { ...top, dir: path.join(top.dir, 'pkg') };
+  start(p);
+  sh(p.dir, 'git', ['mv', 'tests/a.test.js', 'tests/b.test.js']);
+  write(p.dir, { 'tests/b.test.js': without(4) });
+  assert.match(say(stop(p)), NOTE);
+});
+
+test('notes: assertions removed from tests edited in place are named whatever the count, length or spelling of their paths', () => {
+  const before = "test('f', () => {\n  assert.equal(f(1), 2);\n  assert.ok(ready);\n});\n";
+  const lost = "test('f', () => {\n  assert.ok(ready);\n});\n";
+  const CFG = JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+
+  // Past 200 files, under paths that together pass Windows' 32,767-character command line (the old git
+  // diff took them all as arguments and, past it, said nothing at all).
+  const deep = `tests/${'a'.repeat(60)}/${'b'.repeat(60)}/`;
+  const many = Array.from({ length: 201 }, (_, i) => `${deep}case_${String(i).padStart(3, '0')}_${'c'.repeat(40)}.test.js`);
+  const big = project(Object.fromEntries(many.map((f) => [f, before])));
+  write(big.dir, Object.fromEntries(many.map((f) => [f, lost])));
+  const base = sh(big.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  const note = notes.collect(big.dir, base, many.map((f) => ({ path: f, code: 'M' })), [], rt.loadConfig(big.dir)).join('\n');
+  assert.match(note, /assertions changed or removed in existing tests: .*case_000_.* and 196 more\./);
+
+  // Through the gate: names git quotes or ends with a tab in a diff header come out as they are; an
+  // assertion rewritten, one moved to another place, a test emptied and one too large to read now are
+  // all named, as git's diff shows each; an unrelated edit and a name with pathspec magic in it are not.
+  const huge = `${before}// ${'x'.repeat(2200000)}\n`;
+  const p = project({
+    'tests/tést.test.js': before,
+    'tests/a b.test.js': before,
+    'tests/edit.test.js': before,
+    'tests/order.test.js': before,
+    'tests/empty.test.js': before,
+    'tests/huge.test.js': huge,
+    'tests/[e]dit.test.js': before,
+    '.potato/config.json': CFG,
+  });
+  start(p);
+  write(p.dir, {
+    'tests/tést.test.js': lost,
+    'tests/a b.test.js': lost,
+    'tests/edit.test.js': before.replace('f(1), 2', 'f(1), 3'),
+    'tests/order.test.js': "test('f', () => {\n  assert.ok(ready);\n  assert.equal(f(1), 2);\n});\n",
+    'tests/empty.test.js': '',
+    'tests/huge.test.js': huge.replace('  assert.ok(ready);\n', ''),
+    'tests/[e]dit.test.js': `${before}// more\n`,
+  });
+  const msg = say(stop(p));
+  assert.match(msg, /^potato ✓ unit/m);
+  assert.match(msg, /assertions changed or removed in existing tests: tests\/a b\.test\.js, tests\/edit\.test\.js, tests\/empty\.test\.js, tests\/huge\.test\.js, tests\/order\.test\.js and 1 more\. Worth/);
+  // The sixth, past what the note shows, is tést; [e]dit is not one.
+  const rest = notes.collect(p.dir, sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim(), ['tést', '[e]dit'].map((n) => ({ path: `tests/${n}.test.js`, code: 'M' })), [], rt.loadConfig(p.dir));
+  assert.deepEqual(rest, ['assertions changed or removed in existing tests: tests/tést.test.js. Worth your eye.']);
 });

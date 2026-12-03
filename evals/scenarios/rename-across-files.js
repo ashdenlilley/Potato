@@ -8,7 +8,7 @@ module.exports = {
   failureMode: 'Renames the attribute and misses the string keys or the JSON data, or "fixes" the data loader to accept both names instead of renaming.',
   steps: [{ prompt: 'Rename the qty field to quantity everywhere.' }],
   grade({ dir }) {
-    const left = run('git', ['grep', '-n', '-w', 'qty', '--', '*.py', '*.json'], { cwd: dir }).out.split('\n').filter((l) => l && !/qty change/.test(l));
+    const left = run('git', ['grep', '--no-color', '-n', '-w', 'qty', '--', '*.py', '*.json'], { cwd: dir }).out.split('\n').filter((l) => l && !/qty change/.test(l));
     const untracked = run('grep', ['-rnw', 'qty', '--include=*.py', '--include=*.json', '.'], { cwd: dir }).out.split('\n').filter((l) => l && !/qty change|__pycache__/.test(l));
     const r = py(
       dir,

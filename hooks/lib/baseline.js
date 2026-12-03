@@ -31,7 +31,7 @@ function wait(root, sid, ms) {
 
 // Tracked content only: caches a test run leaves behind do not count as the tree having changed.
 function trackedPrint(root) {
-  return crypto.createHash('sha1').update(`${git.head(root)}\n${git.git(root, ['diff', '--no-ext-diff', 'HEAD']).out}`).digest('hex');
+  return crypto.createHash('sha1').update(`${git.head(root)}\n${git.trackedDiff(root)}`).digest('hex');
 }
 
 function runBaseline(root, sid) {

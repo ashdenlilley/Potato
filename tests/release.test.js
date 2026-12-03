@@ -20,6 +20,26 @@ test('release: both manifests carry the same version and the changelog has an en
   assert.ok(!/^## /m.test(r.stdout), 'notes stop at the next version heading');
 });
 
+// The vendored runner names the release its code last changed in, so an older .potato/check.js in a user's CI can be
+// told from a newer one. Bumped only when the runner changes: a release that leaves it alone must not tell every
+// user that CI checks rules differently. The hash is of the runner without its RUNNER line, read with LF endings.
+const RUNNER_CODE = { version: '0.6.13', sha256: 'd60b71b3108164a5e8671ebd712e34b19e4a18322b2b68d3372f9a52a974f9ee' };
+test('release: the runner marker moves exactly when the runner does, and reads back as itself', () => {
+  const rules = require('../hooks/lib/rules');
+  const text = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '');
+  const code = require('crypto').createHash('sha256').update(text.replace(/^const RUNNER = .*\n/m, '')).digest('hex');
+  assert.equal(
+    code,
+    RUNNER_CODE.sha256,
+    `hooks/lib/rules.js changed, and users' vendored .potato/check.js copies need to know. Set RUNNER in it to the version this release ships as (package.json), then set RUNNER_CODE here to that version and sha256 ${code}.`
+  );
+  assert.equal(rules.RUNNER, RUNNER_CODE.version, 'RUNNER moves with the runner code, and only then');
+  assert.ok(rules.compareRunners(rules.runnerVersion(`RUNNER = '${release.versions().package}'`), rules.runnerVersion(text)) >= 0, 'RUNNER is never ahead of the release');
+  // What doctor, the gate and init read out of a copy is the marker itself: a pre-release suffix or another
+  // RUNNER = '…' earlier in the file would make the plugin's own runner read as some other release.
+  assert.equal((rules.runnerVersion(text) || []).join('.'), rules.RUNNER);
+});
+
 test('release notes: one entry is cut out exactly, on either line ending; a missing version fails', () => {
   const log = '# Changelog\n\n## 1.10.0 (2026-01-02)\n\n- ten\n\n### Sub\n\n- more\n\n## 1.1.0\r\n\r\n- one\r\n\r\n## 1.0.0\n- first\n';
   assert.equal(release.notes(log, '1.10.0'), '- ten\n\n### Sub\n\n- more');

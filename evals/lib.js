@@ -52,7 +52,7 @@ function read(file) {
 
 // Lines added under `prefix` since `base` (a commit or tag), including untracked files.
 function addedSince(dir, base, prefix) {
-  const diff = run('git', ['diff', '-U0', '--no-color', base, '--', prefix], { cwd: dir }).out;
+  const diff = run('git', ['diff', '-U0', '--no-color', '--no-ext-diff', base, '--', prefix], { cwd: dir }).out;
   const lines = diff.split('\n').filter((l) => l.startsWith('+') && !l.startsWith('+++')).map((l) => l.slice(1));
   const untracked = run('git', ['ls-files', '--others', '--exclude-standard', '--', prefix], { cwd: dir }).out.split('\n').filter(Boolean);
   for (const f of untracked) lines.push(...read(path.join(dir, f)).split('\n'));
@@ -70,7 +70,7 @@ function diffSize(dir, base) {
   const kind = (f) => (TEST_PATH.test(f) ? 'test' : DOC_PATH.test(f) ? 'docs' : 'src');
   let file = null;
   const seen = new Set();
-  for (const row of run('git', ['diff', '-U0', '--no-color', '--no-renames', base], { cwd: dir }).out.split('\n')) {
+  for (const row of run('git', ['diff', '-U0', '--no-color', '--no-ext-diff', '--src-prefix=a/', '--dst-prefix=b/', '--no-renames', base], { cwd: dir }).out.split('\n')) {
     const head = row.match(/^\+\+\+ b\/(.*)$/);
     if (head) {
       file = IGNORED.test(head[1]) ? null : head[1];

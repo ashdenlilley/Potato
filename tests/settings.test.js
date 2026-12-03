@@ -217,3 +217,103 @@ test('promote=later: a correction goes to the committed backlog and does not hol
   assert.equal(r.code, 0, r.err);
   assert.ok(!fs.existsSync(path.join(p.dir, '.potato/backlog', `${id}.json`)));
 });
+
+test('config: settings that cannot be used fall back to the defaults for that part only, are named, and never throw', () => {
+  const load = (text) => {
+    const p = project({ '.potato/config.json': text });
+    return rt.loadConfig(p.dir);
+  };
+  for (const [text, why] of [
+    ['null', /is not a JSON object/],
+    ['[]', /is not a JSON object/],
+    ['"x"', /is not a JSON object/],
+    ['{"mode":"strict",}', /is not valid JSON/],
+    ['{"gate":"x"}', /"gate" is not an object/],
+    ['{"mode":"strcit"}', /"mode" "strcit" is not one of off, advise, gate, strict/],
+    ['{"checks":"npm test"}', /"checks" is not a list of checks/],
+  ]) {
+    const cfg = load(text);
+    assert.match(cfg.error, /^\.potato\/config\.json: /, text);
+    assert.match(cfg.error, why, text);
+    assert.equal(cfg.mode, 'gate', text);
+    assert.equal(cfg.gate.maxAttempts, 5, text);
+  }
+  const partial = load('{"mode":"strict","gate":"x","loop":{"maxCost":3}}');
+  assert.equal(partial.mode, 'strict', 'the parts that can be used still apply');
+  assert.equal(partial.loop.maxCost, 3);
+  assert.match(partial.error, /"gate" is not an object/);
+
+  const one = load(JSON.stringify({ extraChecks: { name: 'e2e', kind: 'verify', run: 'echo hi' } }));
+  assert.equal(one.error, null, 'one check object on its own has always worked as a list of one');
+  assert.deepEqual(one.extraChecks.map((c) => c.name), ['e2e']);
+  assert.equal(load(String.fromCharCode(0xfeff) + '{"mode":"strict"}').mode, 'strict', 'a byte-order mark is not part of the JSON');
+
+  // One object on its own under "checks" is a typo, not a pin: the project's own checks are detected instead.
+  const p1 = project({ 'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node -e ""' } }), '.potato/config.json': JSON.stringify({ checks: { name: 'unit', kind: 'test', run: 'x' } }) });
+  const c1 = rt.loadConfig(p1.dir);
+  assert.match(c1.error, /"checks" is not a list of checks/);
+  assert.equal(detect.resolve(p1.dir, c1).pinned, false);
+  assert.match(load('{"checks":["npm test"]}').error, /"checks" entry 1 has no "run" command/);
+  assert.deepEqual(load('{"onEdit":[{"name":"x"}]}').onEdit, [], 'an entry with nothing to run is dropped');
+
+  const files = load('{"prose":{"files":null}}');
+  assert.match(files.error, /"prose\.files" is not a list/);
+  assert.ok(Array.isArray(files.prose.files));
+  const guard = load('{"guard":{"protected":"secrets/**"}}');
+  assert.equal(guard.error, null, 'one glob is a list of one');
+  assert.ok(guard.guard.protected.includes('secrets/**'));
+
+  const dir = project();
+  fs.mkdirSync(path.join(dir.dir, '.potato/config.json'), { recursive: true });
+  assert.match(rt.loadConfig(dir.dir).error, /cannot be read \(EISDIR\)/);
+  assert.equal(rt.loadConfig(project().dir).error, null, 'no config file is the defaults, not an error');
+});
+
+test('config: the gate tells the human once when the settings cannot be used, and null no longer crashes the hooks', () => {
+  const strict = JSON.stringify({ mode: 'strict', checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
+  const p = project({ 'src/a.js': 'a\n', '.potato/config.json': strict.replace(/}$/, ',}') });
+  start(p);
+  write(p.dir, { 'src/a.js': 'b\n' });
+  const first = stop(p);
+  assert.match(first.json.systemMessage, /potato: \.potato\/config\.json: is not valid JSON .*Until it is fixed, potato uses its defaults for those settings\./);
+  write(p.dir, { 'src/a.js': 'c\n' });
+  assert.doesNotMatch(JSON.stringify(stop(p).json), /config\.json/, 'said once per session');
+
+  const n = project({ 'src/a.js': 'a\n', '.potato/config.json': 'null' });
+  const s = start(n);
+  assert.doesNotMatch(s.stderr, /TypeError/);
+  write(n.dir, { 'src/a.js': 'b\n' });
+  const r = stop(n);
+  assert.doesNotMatch(r.stderr, /TypeError/);
+  assert.doesNotMatch(r.json.systemMessage, /crashed/);
+  assert.match(r.json.systemMessage, /config\.json: is not a JSON object/);
+
+  // A list field the hooks read on every edit no longer crashes them.
+  const f = project({ 'README.md': 'a\n', '.potato/config.json': '{"prose":{"files":null}}' });
+  start(f);
+  write(f.dir, { 'README.md': 'b\n' });
+  const sensed = hook(f, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(f.dir, 'README.md') } });
+  assert.equal(sensed.code, 0);
+  assert.doesNotMatch(sensed.stderr + JSON.stringify(sensed.json), /TypeError|crashed/);
+
+  // Both broken files are named together, and a mode set in the environment is said to come from there.
+  const both = project({ 'src/a.js': 'a\n', '.potato/config.json': '{"mode":"strict",}', '.potato/rules.json': '[{"id":"x"}]' });
+  const envMode = { POTATO_MODE: 'advise' };
+  start(both, envMode);
+  write(both.dir, { 'src/a.js': 'b\n' });
+  const msg = hook(both, 'potato-gate.js', { hook_event_name: 'Stop' }, envMode).json.systemMessage;
+  assert.match(msg, /config\.json: is not valid JSON[\s\S]*\(the mode comes from POTATO_MODE, not the file\)\./);
+  assert.match(msg, /rules\.json[\s\S]*Those rules are not being checked here/);
+});
+
+test('config: doctor says the checks ran on defaults and does not call that green', () => {
+  const p = project({
+    'package.json': JSON.stringify({ name: 'x', scripts: { test: 'node -e "process.exit(0)"' } }),
+    '.potato/config.json': '{"mode":"strict",}',
+  });
+  const r = cli(p, ['doctor']);
+  assert.notEqual(r.code, 0);
+  assert.match(r.err, /^potato: \.potato\/config\.json: is not valid JSON/);
+  assert.match(r.err, /ran green on potato's defaults, not on the project's settings/);
+  assert.doesNotMatch(r.out, /All green/);
+});

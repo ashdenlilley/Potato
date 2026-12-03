@@ -51,13 +51,13 @@ function secs(ms) {
 
 // Adding potato rules only tightens. The file counts as weakened only if a rule that existed at base is gone or altered.
 function rulesOnlyAdded(root, base) {
-  const shown = base ? git.git(root, ['show', `${base}:.potato/rules.json`]) : { ok: false };
+  const shown = base ? git.git(root, ['show', `${base}:./.potato/rules.json`]) : { ok: false };
   if (!shown.ok) return true;
   let before;
   let after;
   try {
-    before = JSON.parse(shown.out).rules || [];
-    after = JSON.parse(readOr(path.join(root, '.potato', 'rules.json'))).rules || [];
+    before = rules.parseRules(shown.out).rules || [];
+    after = rules.parseRules(readOr(path.join(root, '.potato', 'rules.json'))).rules || [];
   } catch {
     return false;
   }
@@ -103,28 +103,38 @@ async function gate(input, root, sid, cfg, looping) {
   const ran = [];
   const old = [];
   let mine = [];
+  let moved = new Map(); // moved files' own line counts, so a move is not counted as all new lines
   let glance = [];
   let sums = null;
   let ranFull = false;
 
   if (dirty) {
     const plan = detect.resolve(root, cfg);
-    mine = git.sessionChanges(root, state, touched);
-
-    const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
-    const scan = rules.scanFiles(
-      root,
-      mine.filter((c) => c.code !== 'D').map((c) => c.path),
-      { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG }
-    );
+    // Files moved with a plain mv are paired as moves, so their old lines are not new and a moved test is not deleted.
+    const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
+      mine = git.sessionChanges(root, state, touched, env);
+      const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
+      moved = git.moveStats(root, base, renames, env);
+      return rules.scanFiles(
+        root,
+        mine.filter((c) => c.code !== 'D').map((c) => c.path),
+        { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG, env }
+      );
+    });
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
     glance = humanNotes.collect(root, base, mine, scan.noted, cfg);
 
-    const configChanged = mine
-      .filter((c) => c.code !== 'A' && rules.matchAny(c.path, cfg.guard.protected))
-      .filter((c) => !(c.path === '.potato/rules.json' && rulesOnlyAdded(root, base)))
-      .map((c) => c.path);
-    const testsDeleted = mine.filter((c) => c.code === 'D' && rules.matchAny(c.path, cfg.guard.tests)).map((c) => c.path);
+    // A move takes the file away from its old path: a protected file or a test moved elsewhere is changed or deleted there.
+    const isTest = (p) => rules.matchAny(p, cfg.guard.tests);
+    const configChanged = [
+      ...new Set(
+        mine
+          .flatMap((c) => [c.code !== 'A' && c.path, c.code === 'R' && c.from])
+          .filter((p) => p && rules.matchAny(p, cfg.guard.protected))
+          .filter((p) => !(p === '.potato/rules.json' && rulesOnlyAdded(root, base)))
+      ),
+    ];
+    const testsDeleted = mine.filter((c) => (c.code === 'D' && isTest(c.path)) || (c.code === 'R' && isTest(c.from) && !isTest(c.path))).map((c) => (c.code === 'R' ? c.from : c.path));
     // In strict mode these block, unless the human's prompt asked for that change by name.
     const prompt = state.prompt || '';
     const unasked = (list, isAsked) => mode === 'strict' && list.some((x) => !isAsked(x));
@@ -143,7 +153,7 @@ async function gate(input, root, sid, cfg, looping) {
       const added = [];
       for (const c of mine) {
         if (c.code === 'D' || !deps.isManifest(c.path)) continue;
-        const before = base ? git.git(root, ['show', `${base}:${c.from || c.path}`]).out : '';
+        const before = base ? git.git(root, ['show', `${base}:./${c.from || c.path}`]).out : '';
         for (const name of deps.added(c.path, before, readOr(path.join(root, c.path)))) added.push(`${name} (${c.path})`);
       }
       if (added.length) {
@@ -323,7 +333,7 @@ async function gate(input, root, sid, cfg, looping) {
 
   const threshold = cfg.review.suggestAtLines;
   if (dirty && threshold > 0 && !looping && !state.reviewAsked) {
-    const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path));
+    const lines = git.changedLineCount(root, baseline.head, mine.map((c) => c.path), moved);
     if (lines >= threshold) {
       state.reviewAsked = true;
       rt.saveSession(root, sid, state);
@@ -377,12 +387,37 @@ async function gate(input, root, sid, cfg, looping) {
   let wrote = '';
   if (mine.length) {
     const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
-    const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind);
+    const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind, moved);
     if (size.files) wrote = ` · +${size.src} source, +${size.test} test lines in ${size.files} file${size.files === 1 ? '' : 's'}`;
   }
   if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})${wrote}`);
   for (const n of notes) parts.push(`potato: ${n}`);
   return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
+}
+
+// Settings or rules that cannot be read mean the checks in force are not the ones the project asked for, and an
+// older vendored runner means CI's are not the hooks'. The human hears each problem once per session, whatever the
+// gate decided; it never blocks, because these files are protected and may be wrong from before the session.
+function unreadConfig(root, sid, cfg, res) {
+  if (res.kind === 'off') return;
+  const said = [];
+  if (cfg.error) {
+    const mode = process.env.POTATO_MODE ? ' (the mode comes from POTATO_MODE, not the file)' : '';
+    said.push([cfg.error, `potato: ${cfg.error}. Until it is fixed, potato uses its defaults for those settings${mode}.`]);
+  }
+  const { error } = rules.loadRules(root);
+  if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
+  const stale = rules.staleRunner(root);
+  if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message}`]);
+  if (!said.length) return;
+  // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
+  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  state.noted = state.noted || [];
+  const fresh = said.filter(([key]) => !state.noted.includes(key));
+  if (!fresh.length) return;
+  for (const [key] of fresh) state.noted.push(key);
+  rt.saveSession(root, sid, state);
+  res.out = { ...(res.out || {}), systemMessage: [res.out && res.out.systemMessage, ...fresh.map(([, msg]) => msg)].filter(Boolean).join('\n') };
 }
 
 rt.run(async () => {
@@ -392,6 +427,7 @@ rt.run(async () => {
   const cfg = rt.loadConfig(root);
   const looping = loop.owns(loop.load(root), sid);
   const res = await gate(input, root, sid, cfg, looping);
+  unreadConfig(root, sid, cfg, res);
   const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
   if (out) rt.emit(out);
 });

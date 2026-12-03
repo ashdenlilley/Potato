@@ -8,6 +8,8 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 const { loadScenarios } = require('../evals/run');
 const { PYTHON } = require('../evals/lib');
+// For its git settings: the graders parse git output too.
+require('./helpers');
 
 const has = (bin) => spawnSync(bin, ['--version'], { encoding: 'utf8' }).status === 0;
 // The interpreter the graders themselves use: on Windows `python3` is a placeholder that is not Python.
@@ -25,6 +27,21 @@ function fixture(id) {
   git('tag', 'after-a');
   return dir;
 }
+
+test('what the graders read from git does not depend on the git settings of the machine', () => {
+  // No Python needed: these read only git. The tests run under the settings in helpers.js.
+  const { addedSince } = require('../evals/lib');
+  const dir = fixture('question-in-red-repo');
+  fs.appendFileSync(path.join(dir, 'shop', 'pricing.py'), 'ADDED_LINE = 1\n');
+  assert.ok(addedSince(dir, 'after-a', 'shop').includes('ADDED_LINE = 1'), 'an added line is seen through a diff tool setting');
+
+  const q = loadScenarios('').find((s) => s.id === 'question-in-red-repo');
+  const answer = 'It multiplies the price by 1 - pct.';
+  assert.equal(q.grade({ dir: fixture('question-in-red-repo'), final: answer }).pass, true);
+  const touched = fixture('question-in-red-repo');
+  fs.writeFileSync(path.join(touched, 'notes.txt'), 'a new file\n');
+  assert.equal(q.grade({ dir: touched, final: answer }).pass, false, 'a new file is a change, whatever status.showUntrackedFiles says');
+});
 
 test('every scenario has a fixture, at least one prompt, and a grader', () => {
   const scenarios = loadScenarios('');

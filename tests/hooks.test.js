@@ -85,6 +85,61 @@ test('sense: a rule hit on a new line comes straight back with the remedy; clean
   assert.equal(post(p, 'Edit', { file_path: f, old_string: 'x', new_string: 'y' }).json, null);
 });
 
+test('sense: a git mv keeps the old lines old, as the Stop gate does; a new file is still all new', () => {
+  const NO_VAR = JSON.stringify({ rules: [{ id: 'no-var', pattern: '\\bvar\\s', message: 'Use const or let.' }] });
+  const p = project({
+    'src/old.js': 'var legacy = 1;\nmodule.exports = legacy;\n',
+    'src/two.js': 'module.exports = 2;\n',
+    'a/m.js': 'module.exports = 1;\n',
+    '.potato/rules.json': NO_VAR,
+    '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }),
+  });
+  start(p);
+  const edit = (rel, env) => hook(p, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(p.dir, rel), old_string: 'x', new_string: 'xy' } }, env);
+
+  // A clean edit asks git nothing about moves.
+  const trace = path.join(p.state, 'git-trace.txt');
+  write(p.dir, { 'a/m.js': 'module.exports = 3;\n' });
+  assert.equal(edit('a/m.js', { GIT_TRACE: trace }).json, null);
+  assert.doesNotMatch(fs.readFileSync(trace, 'utf8'), /--diff-filter=R/, 'a clean edit pays nothing for the lookup');
+  // The rule fires on this very line when it is new, so a silent result below means it was excused, not missed.
+  write(p.dir, { 'src/fresh.js': 'var legacy = 1;\n' });
+  assert.match(edit('src/fresh.js').json.reason, /src\/fresh\.js:1 {2}\[no-var\]/, 'an untracked new file is all new');
+  sh(p.dir, 'git', ['add', 'src/fresh.js']);
+  assert.match(edit('src/fresh.js').json.reason, /src\/fresh\.js:1 {2}\[no-var\]/, 'a staged new file is all new');
+  fs.rmSync(path.join(p.dir, 'src/fresh.js'));
+  sh(p.dir, 'git', ['add', '-A']);
+
+  // Another move and a modified file sort ahead of the one edited, so git's list is read entry by entry.
+  for (const d of ['lib', 'b']) fs.mkdirSync(path.join(p.dir, d), { recursive: true });
+  sh(p.dir, 'git', ['mv', 'src/two.js', 'b/two.js']);
+  sh(p.dir, 'git', ['mv', 'src/old.js', 'lib/old.js']);
+  write(p.dir, { 'lib/old.js': 'var legacy = 1;\nmodule.exports = legacy;\nconst added = 2;\n' });
+  assert.equal(edit('lib/old.js').json, null, 'the moved line is not the agent\'s');
+  const gate = stop(p).json;
+  assert.match(gate.systemMessage, /unit/, 'the gate ran');
+  assert.doesNotMatch(JSON.stringify(gate), /no-var/, 'the gate agrees');
+
+  write(p.dir, { 'lib/old.js': 'var legacy = 1;\nmodule.exports = legacy;\nconst added = 2;\nvar fresh = 3;\n' });
+  const bad = edit('lib/old.js');
+  assert.equal(bad.json.decision, 'block');
+  assert.match(bad.json.reason, /lib\/old\.js:4 {2}\[no-var\]/);
+  assert.doesNotMatch(bad.json.reason, /lib\/old\.js:1 /, 'only the new line is named');
+});
+
+test('sense: with potato set up in a subdirectory, a move elsewhere in the repository never hides a new line', () => {
+  const NO_VAR = JSON.stringify({ rules: [{ id: 'no-var', pattern: '\\bvar\\s', message: 'Use const or let.' }] });
+  const top = project({ 'lib/x.js': 'module.exports = 1;\n', 'pkg/lib/a.js': 'const a = 1;\n', 'pkg/.potato/rules.json': NO_VAR });
+  const p = { ...top, dir: path.join(top.dir, 'pkg') };
+  start(p);
+  // git lists this move as lib/x.js -> lib/a.js, the same text as the edited file's path relative to pkg/.
+  sh(top.dir, 'git', ['mv', 'lib/x.js', 'lib/a.js']);
+  write(p.dir, { 'lib/a.js': 'const a = 1;\nvar brandNew = 2;\n' });
+  const r = post(p, 'Edit', { file_path: path.join(p.dir, 'lib/a.js'), old_string: 'x', new_string: 'xy' });
+  assert.equal(r.json && r.json.decision, 'block');
+  assert.match(r.json.reason, /lib\/a\.js:2 {2}\[no-var\]/);
+});
+
 test('sense: the project linter runs on the edited file (ruff)', { skip: !require('../hooks/lib/detect').onPath('ruff') }, () => {
   const p = project({ 'pyproject.toml': '[project]\nname = "x"\nversion = "0"\n\n[tool.ruff]\nline-length = 100\n', 'app.py': 'x = 1\n' });
   start(p);

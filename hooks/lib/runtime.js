@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const rules = require('./rules');
 
 const MODES = ['off', 'advise', 'gate', 'strict'];
 
@@ -166,19 +167,81 @@ function writeJson(file, value) {
   }
 }
 
+const SECTIONS = ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop'];
+const LISTS = { gate: ['nonCode'], guard: ['allow', 'exclude', 'protected', 'tests'], prose: ['files'] };
+const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+
+// The project's settings over the defaults. Never throws. Whatever cannot be used (a file that cannot be read or
+// parsed, a section or list of the wrong shape, an unknown mode) falls back to the default for that part only,
+// and is named in `cfg.error`. Callers answering to a human must surface it: the settings they asked for are
+// not the ones in force.
 function loadConfig(root) {
   const file = path.join(root, '.potato', 'config.json');
+  const problems = [];
   let user = {};
-  let error = null;
-  if (fs.existsSync(file)) {
+  let text = null;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    if (e.code !== 'ENOENT') problems.push(`cannot be read (${e.code || e.message})`);
+  }
+  if (text !== null) {
     try {
-      user = JSON.parse(fs.readFileSync(file, 'utf8'));
+      user = rules.parseRules(text); // the same reader as rules.json: a byte-order mark is not part of the JSON
     } catch (e) {
-      error = `.potato/config.json is not valid JSON (${e.message}); using defaults.`;
+      problems.push(`is not valid JSON (${e.message})`);
     }
   }
+  if (!isObject(user)) {
+    if (!problems.length) problems.push('is not a JSON object');
+    user = {};
+  }
+  user = { ...user };
+  if (user.mode !== undefined && !MODES.includes(user.mode)) {
+    problems.push(`"mode" ${JSON.stringify(user.mode)} is not one of ${MODES.join(', ')}`);
+    delete user.mode;
+  }
+  // Lists of checks. extraChecks was always concatenated, so one check object on its own there is a list of one.
+  // A lone object in `checks` or `onEdit` used to be ignored (auto-detection ran), so it is named and set aside.
+  for (const k of ['checks', 'extraChecks', 'onEdit']) {
+    let v = user[k];
+    if (v === undefined || v === null) continue;
+    if (k === 'extraChecks' && isObject(v)) v = [v];
+    if (!Array.isArray(v)) {
+      problems.push(`"${k}" is not a list of checks`);
+      delete user[k];
+      continue;
+    }
+    // An entry with no command runs nothing; dropping it quietly would drop a check the project asked for.
+    v.forEach((c, i) => {
+      if (!isObject(c) || typeof c.run !== 'string' || !c.run.trim()) problems.push(`"${k}" entry ${i + 1} has no "run" command`);
+    });
+    user[k] = v.filter((c) => isObject(c) && typeof c.run === 'string' && c.run.trim());
+  }
+  user = { ...user };
+  for (const k of SECTIONS) {
+    if (user[k] === undefined) continue;
+    if (!isObject(user[k])) {
+      problems.push(`"${k}" is not an object`);
+      delete user[k];
+      continue;
+    }
+    // Lists of paths and ids. One string is a list of one; anything else would be skipped or crash a hook.
+    const section = { ...user[k] };
+    for (const f of LISTS[k] || []) {
+      const v = section[f];
+      if (v === undefined || (Array.isArray(v) && v.every((x) => typeof x === 'string'))) continue;
+      if (typeof v === 'string') section[f] = [v];
+      else {
+        problems.push(`"${k}.${f}" is not a list`);
+        delete section[f];
+      }
+    }
+    user[k] = section;
+  }
+  const error = problems.length ? `.potato/config.json: ${problems.join('; ')}` : null;
   const cfg = { ...DEFAULTS, ...user };
-  for (const k of ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop']) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
+  for (const k of SECTIONS) cfg[k] = { ...DEFAULTS[k], ...(user[k] || {}) };
   cfg.guard.protected = PROTECTED.concat(cfg.guard.protected || []);
   cfg.guard.tests = TESTS.concat(cfg.guard.tests || []);
   cfg.gate.nonCode = NON_CODE.concat(cfg.gate.nonCode || []);
