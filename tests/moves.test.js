@@ -259,3 +259,19 @@ test('size: hundreds of long paths are counted, not lost to the length of a comm
   assert.equal(git.changedLineCount(p.dir, base, Object.keys(fresh)), 600);
   assert.deepEqual(git.addedByKind(p.dir, base, Object.keys(fresh), kind), { src: 600, test: 0, files: 200 });
 });
+
+test('moves: a repository whose path holds the path list separator still has every change checked, and its moves paired', () => {
+  const p = project({ 'src/keep.js': 'const keep = 1;\n', 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  // ';' on Windows, ':' elsewhere: git splits an alternate object directory named in the environment on it.
+  const parent = fs.mkdtempSync(path.join(os.tmpdir(), `potato${path.delimiter}sep-`));
+  const dir = path.join(parent, 'repo');
+  fs.renameSync(p.dir, dir);
+  const q = { ...p, dir };
+  start(q);
+  mv(q, 'src/old.js', 'lib/old.js');
+  write(dir, { 'src/keep.js': 'const keep = 1;\nvar bad = 2;\n' });
+  const gate = stop(q).json;
+  assert.equal(gate.decision, 'block', JSON.stringify(gate));
+  assert.match(gate.reason, /src\/keep\.js:2 {2}\[no-var\]/, 'the edit to a tracked file is still seen');
+  assert.doesNotMatch(gate.reason, /lib\/old\.js/, 'and the moved file is still paired, so its old lines are not new');
+});

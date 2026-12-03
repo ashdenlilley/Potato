@@ -156,12 +156,18 @@ function withMoveIndex(root, base, created, fn) {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'potato-index-'));
     const copy = path.join(dir, 'index');
     fs.copyFileSync(index, copy);
-    // New objects (intent-to-add stores the empty blob) go to the temporary directory; the repository's are read as an alternate.
-    fs.mkdirSync(path.join(dir, 'objects'));
-    const e = { ...process.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: path.join(dir, 'objects'), GIT_ALTERNATE_OBJECT_DIRECTORIES: objects };
+    // New objects (intent-to-add stores the empty blob) go to the temporary directory; the repository's are read as an
+    // alternate. Named in the alternates file, one path per line, not in GIT_ALTERNATE_OBJECT_DIRECTORIES: git splits
+    // that on ';' (Windows) or ':', which a repository's own path may contain.
+    const own = path.join(dir, 'objects');
+    fs.mkdirSync(path.join(own, 'info'), { recursive: true });
+    fs.writeFileSync(path.join(own, 'info', 'alternates'), `${objects}\n`);
+    const e = { ...process.env, GIT_INDEX_FILE: copy, GIT_OBJECT_DIRECTORY: own };
     // splitIndex=false: a split index would write a shared index file into the user's .git.
     const add = ['-c', 'core.splitIndex=false', '--literal-pathspecs', 'add', '--intent-to-add', '--pathspec-from-file=-', '--pathspec-file-nul'];
-    if (git(root, add, e, created.join('\0')).ok) env = e;
+    // Proven before use: an index git cannot read the repository's objects through would make every tracked change
+    // vanish from the diff, and the gate would pass on nothing.
+    if (git(root, add, e, created.join('\0')).ok && git(root, ['cat-file', '-e', `${base}^{tree}`], e).ok) env = e;
   } catch {
     env = null;
   }

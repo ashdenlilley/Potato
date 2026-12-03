@@ -2,13 +2,16 @@
 
 ## 0.6.13 (2026-12-03)
 
-- **An out-of-date `.potato/check.js` is now named.** The rule runner vendored by `potato init` was never compared with the plugin again, so CI kept an old runner, missing the fixes in 0.6.2 to 0.6.12, while the hooks ran the new one.
+0.6.2 to 0.6.12 were never released on their own. Their changes ship in this release and are listed below under the version they were developed as.
+
+- **An out-of-date `.potato/check.js` is now named.** The rule runner vendored by `potato init` was never compared with the plugin again, so CI kept an old runner, missing every fix to it since, while the hooks ran the new one.
   - The runner now carries the release its code last changed in. A release that leaves the runner alone does not move it, so users are told only when CI really runs different rules.
   - `potato doctor` prints a `gap:` line when `.potato/check.js` is older than the plugin's, and the Stop gate tells the human once per session. It never blocks and is never sent to the agent.
   - A copy vendored before 0.6.13 has no release mark and counts as older. Re-run `potato init` and commit `.potato/check.js`.
 - **`potato init` no longer downgrades the runner.** When `.potato/check.js` comes from a newer potato, for example committed by a teammate on a newer plugin, `init` keeps it and says to update the plugin instead. A newer or reformatted copy is never reported as out of date.
+- **A repository whose path contains `;` (Windows) or `:` (Linux, macOS) is checked in full.** The temporary index that pairs files moved with a plain `mv` named the repository's objects in an environment variable that git splits on those characters. Under it every tracked change vanished from the diff, and the Stop gate passed with nothing checked. The objects are now named in the temporary index's alternates file, and the index is proven able to read them before it is used. If it cannot, a plain `mv` reads as a delete plus a new file, as before 0.6.8.
 
-## 0.6.12 (2026-12-03)
+### Developed as 0.6.12
 
 - **A `package.json` that starts with a byte-order mark is now read.** Windows PowerShell 5.1's `Set-Content -Encoding UTF8` and some Windows editors write that mark, and npm reads past it. potato did not:
   - **Check detection** found no `lint` or `test` script. The gate ran no JS checks and reported "no checks detected".
@@ -16,14 +19,14 @@
   - **Once npm rewrote the file without the mark,** every existing dependency read as new. In strict mode the gate then blocked.
 - **The CI runner (`.potato/check.js`) now reads a `.potato/config.json` that has the mark,** as the hooks already did. Before, it ignored `guard.allow` and `guard.exclude` there and failed on what the hooks allowed. Re-run `potato init` to refresh a vendored `.potato/check.js`.
 
-## 0.6.11 (2026-12-03)
+### Developed as 0.6.11
 
 - **Windows: the "assertions changed or removed in existing tests" note no longer disappears when many tests are edited.** About 200 edited test files under long paths overflowed the git command line, and the note said nothing.
   - The paths now go to git in batches that each fit on the command line, and the 200-file cap is gone.
   - Test files with a space or a non-ASCII character in the name are now named correctly in the note, instead of as git quoted them.
   - Moved tests had a cap of 200 files too; it is gone.
 
-## 0.6.10 (2026-12-03)
+### Developed as 0.6.10
 
 - Moving a file (with `git mv` or a plain `mv`) no longer counts every line in it as new.
   - **Before:** moving a 450-line file and changing one line made the Stop gate block with "this is a large change (450 lines)" and send the agent to the reviewer. The size line said "+450 source".
@@ -34,12 +37,12 @@
   - The counts now come from one diff of the whole tree, with no path list.
   - The size line also reads paths with non-ASCII characters correctly, where git used to print them quoted.
 
-## 0.6.9 (2026-12-03)
+### Developed as 0.6.9
 
 - A test that is moved (with `git mv` or a plain `mv`) and loses an assertion is now named in the Stop gate's "assertions changed or removed in existing tests" note, as a test edited in place already was. Before, moving a test and weakening it passed without a word, in strict mode too; 0.6.8 had listed this as still open.
 - An assertion counts as changed when the new file has no identical line, so a re-indented assertion counts, as it does in place. So does a first line changed only by an editor adding a byte-order mark. Line endings and trailing spaces do not count, and neither does moving lines around within the file. The old versions of all moved tests are read in one git call. A moved test too large to read (over 2 MB) is left out rather than reported as having lost every assertion.
 
-## 0.6.8 (2026-12-03)
+### Developed as 0.6.8
 
 A file moved with a plain `mv` (or `Move-Item`) is now a move to potato, as one moved with `git mv` already is, not a deleted file plus a new one.
 
@@ -57,7 +60,7 @@ A file moved with a plain `mv` (or `Move-Item`) is now a move to potato, as one 
   - A moved test that also lost assertions is not flagged. That was already true for `git mv`. Until now a plainly moved test at least blocked as "tests deleted" in strict mode.
   - `potato check` still reads a plainly moved, uncommitted file as new. In CI every file is committed, so git pairs the move there.
 
-## 0.6.7 (2026-12-02)
+### Developed as 0.6.7
 
 Your own git settings no longer change what potato reads from git.
 
@@ -66,7 +69,7 @@ Your own git settings no longer change what potato reads from git.
 - Signed commits shown under `log.showSignature = true` are no longer read as file names.
 - For maintainers: the eval graders and size counts are no longer thrown off by `diff.noprefix`, `diff.mnemonicPrefix`, `diff.external` (difftastic), `color.ui = always` or `status.showUntrackedFiles = no`, and the test suite now runs under a set of such settings, so code that assumes git's defaults fails in tests first.
 
-## 0.6.6 (2026-12-02)
+### Developed as 0.6.6
 
 potato set up in a subdirectory of a repository (`pkg/.potato`, with git one level up, as in a monorepo package) now checks what it says it checks.
 
@@ -78,12 +81,12 @@ potato set up in a subdirectory of a repository (`pkg/.potato`, with git one lev
 - Moved files under a subdirectory setup are now paired with their old path, which 0.6.5 left out.
 - Re-run `potato init` to refresh a vendored `.potato/check.js`. A setup at the top of the repository behaves exactly as before.
 
-## 0.6.5 (2026-12-02)
+### Developed as 0.6.5
 
 - A file moved with `git mv` no longer blocks the agent on every edit to it. Before, the check that runs after each edit read every line of a moved file as new, so a rule violation the file already had came back as "fails a check. Fix the root cause now", while the Stop gate on the same change was green. Now that check compares a moved file with the path it came from, as the Stop gate and the CI runner have since 0.6.2. It asks git about moves only when an edit already has a hit, so a clean edit costs nothing extra.
 - Still read as all new: a file moved with a plain `mv` and not yet added to git, a moved file edited so heavily that git no longer pairs it with the old path, and any moved file when `.potato` is set up in a subdirectory of the repository rather than at its top.
 
-## 0.6.4 (2026-12-02)
+### Developed as 0.6.4
 
 A `.potato/config.json` that cannot be used is now said out loud, instead of quietly replaced by the defaults.
 
@@ -108,7 +111,7 @@ A `.potato/config.json` that cannot be used is now said out loud, instead of qui
   - **`potato doctor`** names the problem first, and no longer reports "All green" for checks that ran on the defaults.
   - **The loop** will not start on such a file, before it makes its branch. **The indestructible loop's driver** ends a loop already running rather than run without its caps.
 
-## 0.6.3 (2026-12-02)
+### Developed as 0.6.3
 
 A `.potato/rules.json` that cannot be read no longer passes as clean.
 
@@ -119,7 +122,7 @@ A `.potato/rules.json` that cannot be read no longer passes as clean.
 - `potato rule add` refuses to write to a file it cannot read. `potato rule list` shows the rules that run, then says which do not.
 - Re-run `potato init` to refresh a vendored `.potato/check.js`.
 
-## 0.6.2 (2026-12-02)
+### Developed as 0.6.2
 
 - A moved or renamed file no longer fails the rule runner. Before, `node .potato/check.js --base origin/main` read every line of a file moved with `git mv` as new, so a suppression or a rule violation it already had failed CI. Custom rules in `potato check` and the Stop gate did the same. Now a moved file is compared with the path it came from, and only lines the change adds are checked. Re-run `potato init` to refresh a vendored `.potato/check.js`.
 - File paths are passed to git literally, so a file such as `pages/[id].js` is no longer read as a pattern that pulls in the lines of `pages/i.js`. Before, that applied to every changed file whose name had `[`, `*` or `?` in it.
