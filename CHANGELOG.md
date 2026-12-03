@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.12 (2026-12-03)
+
+- **A `package.json` that starts with a byte-order mark is now read.** Windows PowerShell 5.1's `Set-Content -Encoding UTF8` and some Windows editors write that mark, and npm reads past it. potato did not:
+  - **Check detection** found no `lint` or `test` script. The gate ran no JS checks and reported "no checks detected".
+  - **New dependencies** in it were not seen by the guard, the Stop gate or `potato size`.
+  - **Once npm rewrote the file without the mark,** every existing dependency read as new. In strict mode the gate then blocked.
+- **The CI runner (`.potato/check.js`) now reads a `.potato/config.json` that has the mark,** as the hooks already did. Before, it ignored `guard.allow` and `guard.exclude` there and failed on what the hooks allowed. Re-run `potato init` to refresh a vendored `.potato/check.js`.
+
 ## 0.6.11 (2026-12-03)
 
 - **Windows: the "assertions changed or removed in existing tests" note no longer disappears when many tests are edited.** About 200 edited test files under long paths overflowed the git command line, and the note said nothing.

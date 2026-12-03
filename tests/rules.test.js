@@ -182,6 +182,16 @@ test('loadRules never throws, reports every shape that keeps a rule from running
   assert.deepEqual(rules.loadRules(project().dir), { rules: [], error: null }, 'no rules file is no rules, not an error');
 });
 
+test('CI runner: guard.allow in a config.json with a byte-order mark is honoured, as the hooks honour it', () => {
+  const p = project({ 'a.js': 'const a = 1;\n', '.potato/config.json': `${String.fromCharCode(0xfeff)}{"guard":{"allow":["eslint-disable"]}}\n` });
+  const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();
+  write(p.dir, { 'a.js': 'const a = 1; // eslint-disable-line\n' });
+  commit(p.dir);
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'hooks', 'lib', 'rules.js'), '--base', base], { cwd: p.dir, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /clean/);
+});
+
 test('CI runner: rules that cannot be read fail the run with exit 2, even when nothing else is wrong', () => {
   const run = (content) => {
     const p = project({ 'a.js': 'const a = 1;\n', '.potato/rules.json': content });

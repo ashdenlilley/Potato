@@ -127,12 +127,14 @@ function compileRule(r) {
   return { re };
 }
 
-// The one way to read the rules file's text: a byte-order mark from a Windows editor is not part of the JSON.
+// The one way to read JSON that a person or an editor wrote (package.json, potato's own config and rules):
+// a byte-order mark from a Windows editor is not part of the JSON, and npm reads such a file without complaint.
 const BOM = String.fromCharCode(0xfeff);
-function parseRules(text) {
+function parseJson(text) {
   const s = String(text);
   return JSON.parse(s.startsWith(BOM) ? s.slice(1) : s);
 }
+const parseRules = parseJson;
 
 // { rules, error }. Never throws. A missing file is no rules and no error; anything else that keeps a rule from
 // running is an error, and every rule that can run still does. Callers answering to a human must surface `error`:
@@ -366,7 +368,7 @@ function main(argv) {
   }
   let guard;
   try {
-    guard = JSON.parse(fs.readFileSync(path.join(root, '.potato', 'config.json'), 'utf8')).guard || {};
+    guard = parseJson(fs.readFileSync(path.join(root, '.potato', 'config.json'), 'utf8')).guard || {};
   } catch {
     guard = {};
   }
@@ -388,6 +390,7 @@ module.exports = {
   VERSION,
   SUPPRESSIONS,
   unquote,
+  parseJson,
   isCode,
   toPosix,
   globToRegExp,

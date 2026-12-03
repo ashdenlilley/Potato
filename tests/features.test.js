@@ -64,6 +64,44 @@ test('gate: a dependency added around the guard is surfaced to the human', () =>
   assert.match(stop(p).json.systemMessage, /new dependencies: sneaky \(package\.json\)/);
 });
 
+test('deps: a package.json with a byte-order mark, which npm reads, is read the same; the mark gained or lost is no dependency', () => {
+  const BOM = String.fromCharCode(0xfeff);
+  const pkg = '{\n  "dependencies": {\n    "a": "1.0.0"\n  }\n}\n';
+  const add = (f) => ({ file_path: f, old_string: '"a": "1.0.0"', new_string: '"a": "1.0.0",\n    "left-pad": "1.3.0"' });
+
+  // The guard, on an Edit to a manifest that has the mark, and on one that gains it in the same write.
+  const p = project({ 'package.json': BOM + pkg });
+  start(p);
+  const f = path.join(p.dir, 'package.json');
+  assert.equal(decision(pre(p, 'Edit', add(f))), 'ask');
+  const plain = project({ 'package.json': pkg });
+  start(plain);
+  const g = path.join(plain.dir, 'package.json');
+  assert.equal(decision(pre(plain, 'Write', { file_path: g, content: BOM + pkg.replace('"1.0.0"', '"1.0.0",\n    "left-pad": "1.3.0"') })), 'ask', 'mark added with it');
+  assert.equal(pre(plain, 'Write', { file_path: g, content: BOM + pkg }).json, null, 'the mark alone adds nothing');
+  say(p, '/potato strict');
+  assert.equal(decision(pre(p, 'Edit', add(f))), 'deny');
+
+  // The Stop gate, for a dependency added around the guard.
+  const around = project({ 'package.json': `${BOM}{"dependencies":{"a":"1"}}\n` });
+  config(around, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(around.dir, 'git', ['add', '-A']);
+  start(around);
+  write(around.dir, { 'package.json': `${BOM}{"dependencies":{"a":"1","sneaky":"9"}}\n` });
+  assert.match(stop(around).json.systemMessage, /new dependencies: sneaky \(package\.json\)/);
+
+  // npm drops the mark when it rewrites the file: in strict mode that is no new dependency and no block.
+  const npm = project({ 'package.json': `${BOM}{"dependencies":{"a":"1","b":"2"}}\n` });
+  config(npm, { mode: 'strict', checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  sh(npm.dir, 'git', ['add', '-A']);
+  sh(npm.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
+  start(npm);
+  write(npm.dir, { 'package.json': '{"dependencies":{"a":"1","b":"3"}}\n' });
+  const r = stop(npm);
+  assert.notEqual(r.json && r.json.decision, 'block', r.json && r.json.reason);
+  assert.doesNotMatch(JSON.stringify(r.json), /new dependencies/);
+});
+
 test('shrink: long successful output is folded with the full text kept on disk; short output is untouched', () => {
   const p = project();
   start(p);

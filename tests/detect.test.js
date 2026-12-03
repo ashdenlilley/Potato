@@ -16,6 +16,10 @@ test('JS: scripts win, the lockfile picks the package manager, missing layers ar
   const g = plan(bare).gaps.join('\n');
   assert.match(g, /no JS\/TS linter/);
   assert.match(g, /no "test" script/);
+  // A byte-order mark from a Windows editor, which npm reads past, hides no script.
+  const marked = project({ 'package.json': String.fromCharCode(0xfeff) + JSON.stringify({ scripts: { lint: 'eslint .', test: 'node --test' } }) });
+  assert.deepEqual(plan(marked).checks.map((c) => c.run), ['npm run lint', 'npm test --silent']);
+  assert.doesNotMatch(plan(marked).gaps.join('\n'), /no checks detected|no "test" script/);
 });
 
 test('stacks one level down are found and run in their own directory', () => {

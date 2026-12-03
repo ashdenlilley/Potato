@@ -3,6 +3,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { parseJson } = require('./rules');
 
 const SKIP_DIRS = new Set(['node_modules', 'vendor', 'target', 'dist', 'build', 'out', 'venv', 'coverage']);
 const JS_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts'];
@@ -45,7 +46,7 @@ function detectJs(dir) {
   if (!exists(dir, 'package.json')) return null;
   let pkg;
   try {
-    pkg = JSON.parse(read(path.join(dir, 'package.json')));
+    pkg = parseJson(read(path.join(dir, 'package.json')));
   } catch {
     pkg = {};
   }

@@ -3,11 +3,12 @@
 // Parses dependency names out of manifests so "what did this change add?" has an exact answer.
 
 const path = require('path');
+const { parseJson } = require('./rules');
 
 function fromPackageJson(text) {
   let pkg;
   try {
-    pkg = JSON.parse(text);
+    pkg = parseJson(text);
   } catch {
     return [];
   }
