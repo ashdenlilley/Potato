@@ -18,13 +18,12 @@ const GIT = {
   GIT_CONFIG_VALUE_0: 'false',
 };
 
+// The four phases every loop has are tested with the seams phase off; the last test turns it on.
 function setup(cfg) {
   const p = project();
-  if (cfg) {
-    config(p, cfg);
-    sh(p.dir, 'git', ['add', '-A']);
-    sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
-  }
+  config(p, { tdd: { enabled: false }, ...cfg });
+  sh(p.dir, 'git', ['add', '-A']);
+  sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
   p.transcript = path.join(p.state, 'transcript.jsonl');
   fs.writeFileSync(p.transcript, '');
   return p;
@@ -365,4 +364,30 @@ test('loop indestructible from the prompt: the driver is started detached and th
   while (state(p).active && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   assert.match(state(p).ended.reason, /made no progress/);
   assert.match(fs.readFileSync(path.join(p.state, 'loop.log'), 'utf8'), /cycle 1, research: starting a session/);
+});
+
+test('loop with tdd: seams come before research, the adversary is given them, and the build note must name the red run', () => {
+  const p = setup({ tdd: { enabled: true } });
+  const started = say(p, '/potato loop-fragile add a retry');
+  assert.match(started.json.hookSpecificOutput.additionalContext, /cycle 1, phase 1 of 5: seams[\s\S]*Goal: add a retry[\s\S]*0-seams\.md/);
+  assert.equal(say(p, 'how is it going?').json, null, 'the loop has nobody to confirm seams with, so its session gets no reminder to ask');
+  assert.match(stop(p).json.reason, /seams phase is not done: \.potato\/loop\/001\/0-seams\.md is missing/);
+  note(p, 1, 0, 'seams', 'cli: tests/cli.test.js\n');
+  assert.match(stop(p).json.reason, /phase 2 of 5: research[\s\S]*0-seams\.md/);
+  note(p, 1, 1, 'research', '# Idea\n');
+  assert.match(stop(p).json.reason, /phase 3 of 5: challenge[\s\S]*0-seams\.md/);
+  note(p, 1, 2, 'challenge', 'holds\n');
+  subagent(p, 'adversary');
+  assert.match(stop(p).json.reason, /phase 4 of 5: build[\s\S]*Red:/);
+  note(p, 1, 3, 'build', 'ok\n');
+  assert.match(stop(p).json.reason, /build phase is not done[\s\S]*no `Red:` line/);
+  note(p, 1, 3, 'build', 'Red: the retry test failed with ECONNRESET before the fix\n');
+  assert.match(stop(p).json.reason, /phase 5 of 5: audit/);
+  note(p, 1, 4, 'audit', 'ok\n');
+  subagent(p, 'reviewer');
+  assert.match(stop(p).json.reason, /cycle 2, phase 1 of 5: seams[\s\S]*\.potato\/loop\/001\/0-seams\.md/);
+  assert.match(log(p), /potato loop cycle 1: Idea/);
+
+  const q = setup({ tdd: { enabled: true } });
+  assert.match(say(q, '/potato loop-fragile').json.hookSpecificOutput.additionalContext, /No goal was given[\s\S]*map the seams/);
 });

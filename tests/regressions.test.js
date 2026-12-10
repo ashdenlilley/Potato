@@ -320,6 +320,7 @@ test('guard: clearing a cache that sits beside the tests is not deleting tests',
 
 test('ratchet: an instruction scoped to this one task is not logged as a correction', () => {
   const p = project();
+  config(p, {});
   start(p);
   say(p, 'Implement unique_slug.');
   const r = say(p, "Good. Don't change the tests this time, just add a type hint to excerpt()'s limit parameter.");

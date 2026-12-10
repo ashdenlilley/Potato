@@ -15,7 +15,7 @@ const edit = (p, rel) => hook(p, 'potato-sense.js', { hook_event_name: 'PostTool
 
 // A repository with potato under pkg/ and one file outside it; p.dir is pkg/, top is the repository.
 function pkg(files, cfg) {
-  const inside = { 'src/a.js': 'const a = 1;\n', '.potato/rules.json': JSON.stringify(RULES), '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }], ...(cfg || {}) }), ...(files || {}) };
+  const inside = { 'src/a.js': 'const a = 1;\n', '.potato/rules.json': JSON.stringify(RULES), '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }], ...(cfg || {}) }), ...(files || {}) };
   const top = project({ 'other/b.js': 'module.exports = 1;\n', ...Object.fromEntries(Object.entries(inside).map(([k, v]) => [`pkg/${k}`, v])) });
   return { ...top, top: top.dir, dir: path.join(top.dir, 'pkg') };
 }

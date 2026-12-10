@@ -31,6 +31,9 @@ const DEFAULTS = {
   map: { enabled: true, maxLines: 24 },
   // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible driver only.
   loop: { maxCycles: 0, maxCost: 0, maxRedCycles: 2 },
+  // Test-first: every prompt is reminded to agree the seams, the gate refuses a logic change with no test change,
+  // and the loop names its seams before it researches.
+  tdd: { enabled: true },
 };
 
 const PROTECTED = [
@@ -167,7 +170,7 @@ function writeJson(file, value) {
   }
 }
 
-const SECTIONS = ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop'];
+const SECTIONS = ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop', 'tdd'];
 const LISTS = { gate: ['nonCode'], guard: ['allow', 'exclude', 'protected', 'tests'], prose: ['files'] };
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 

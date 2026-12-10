@@ -113,6 +113,7 @@ The gate gives the agent five attempts per turn (`gate.maxAttempts`), then relea
 
 `/potato loop-fragile [goal]` and `/potato loop-indestructible [goal]` put the agent in a cycle that runs until something stops it, with no human in between:
 
+0. **Seams.** Only with [test-first](#test-first) on, which is the default. Before any research the agent names the seams the goal will be tested at; with no goal, it maps the seams the repository is already tested at (`0-seams.md`).
 1. **Research.** With a goal, the next step toward it; without one, the most valuable change the agent can find in the repository. Written to `.potato/loop/<cycle>/1-research.md`.
 2. **Challenge.** The read-only `potato:adversary` subagent tries to refute the research against the code. What survives goes in `2-challenge.md`.
 3. **Build.** The surviving plan is implemented, and the gate holds it until it is green (`3-build.md`).
@@ -132,6 +133,17 @@ It stops when you type `/potato loop off` (or run `potato loop stop` from any sh
 
 The loop keeps the session's mode. With bypassPermissions nothing waits on a prompt. In `gate` mode, potato's own questions (check config, deleted tests, new dependencies) are refused in a headless session and asked in an interactive one, so a fragile loop in `gate` mode can stop to ask you. Use `strict` if that matters. Only start it on a repository you trust an unattended agent with.
 
+## Test-first
+
+On by default; `"tdd": { "enabled": false }` turns all of it off.
+
+- **Every prompt** in an ordinary session carries a short reminder (about 130 tokens) before the agent explores: name the seams it will test at, get your yes, then one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside.
+- **The Stop gate** refuses a change to logic (a JavaScript, TypeScript, Python, Go or Rust file that is not a test) that comes with no change to a test file since the gate was last green. The only other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`, which covers that change and not the next. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
+- **In the loop** nobody is there to agree seams, so the seams phase writes them down, the research has to name one, and the `potato:adversary` subagent confirms or rejects each in the challenge. The build phase is not done until its note has a `Red:` line naming the failure seen before the fix.
+- **The `potato:tdd` skill** holds what no hook can check: what a good test is, and the tests not worth keeping.
+
+The gate cannot see the order things were written in. It holds "a logic change has a test change", not "the test came first".
+
 ## Commands
 
 Skills (in Claude Code):
@@ -145,6 +157,7 @@ Skills (in Claude Code):
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers. |
 | `/potato:review` | Independent read of the diff for correctness by a reviewer subagent that did not write it. |
 | `/potato:trim` | Independent read of the diff for code that need not exist, then cut it with the gate as the safety net. |
+| `/potato:tdd` | Test-first: agree the seams, one failing test per slice, and what a good test is. |
 | `/potato:summary` | Project summary; publishes to Notion if you opted in. |
 | `/potato:statusline` | Turn the status line badge on or off. |
 | `/potato-band` | Hide or show the band above the prompt. |
@@ -177,7 +190,8 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   "report": { "required": true },
   "shrink": { "enabled": true, "maxChars": 8000 },
   "map": { "enabled": true, "maxLines": 24 },
-  "loop": { "maxCycles": 0, "maxCost": 0, "maxRedCycles": 2 }
+  "loop": { "maxCycles": 0, "maxCost": 0, "maxRedCycles": 2 },
+  "tdd": { "enabled": true }
 }
 ```
 
@@ -185,6 +199,7 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
 - `guard.allow` lists suppression kinds to permit (for example `"rust-allow"` or `"ts-ignore"`; the kinds are named in refusals); `guard.exclude` lists paths the suppression guard skips; `guard.protected` and `guard.tests` add to the built-in globs.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
 - `loop.maxCycles` and `loop.maxCost` (dollars) cap [the loop](#the-loop); `0` means no cap. `loop.maxRedCycles` is how many cycles in a row may end with the gate released red before the loop stops (`0` never stops for that).
+- `tdd.enabled: false` turns [test-first](#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase.
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
 
@@ -276,6 +291,7 @@ Not affiliated with or endorsed by Lauren Tan, Cursor, or the ponytail and cavem
 - Mitchell Hashimoto, [My AI adoption journey](https://mitchellh.com/writing/my-ai-adoption-journey): engineer the harness so the agent never makes that mistake again.
 - Addy Osmani, [Agent harness engineering](https://addyosmani.com/blog/agent-harness-engineering/): success is silent, failures are verbose; the ratchet.
 - HumanLayer, [Writing a good CLAUDE.md](https://www.humanlayer.dev/blog/writing-a-good-claude-md): never send an LLM to do a linter's job; instruction budgets.
+- Matt Pocock, [skills](https://github.com/mattpocock/skills) (MIT): the `tdd` skill that the test-first layer and `potato:tdd` are adapted from: seams agreed up front, vertical slices, red before green.
 - Anthropic, [Claude Code best practices](https://code.claude.com/docs/en/best-practices) and [hooks reference](https://code.claude.com/docs/en/hooks).
 
 MIT licensed.

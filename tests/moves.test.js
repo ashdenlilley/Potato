@@ -32,7 +32,7 @@ function snapshot(dir) {
 }
 
 test('moves: a plain mv keeps the old lines and suppressions old, in the per-edit hook and the gate, and leaves the index alone', () => {
-  const p = project({ 'src/old.js': OLD, 'pages/[id].js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/old.js': OLD, 'pages/[id].js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   sh(p.dir, 'git', ['config', 'core.splitIndex', 'true']);
   sh(p.dir, 'git', ['update-index', '--split-index']);
   start(p);
@@ -66,7 +66,7 @@ test('moves: a plain mv keeps the old lines and suppressions old, in the per-edi
 });
 
 test('moves: a new file is still all new, with no deletion or next to an unrelated one', () => {
-  const p = project({ 'src/a.js': 'module.exports = 1;\n', 'docs/notes.js': 'module.exports = "a long and unrelated note";\n', '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/a.js': 'module.exports = 1;\n', 'docs/notes.js': 'module.exports = "a long and unrelated note";\n', '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   start(p);
   write(p.dir, { 'src/fresh.js': 'var legacy = 1;\n' });
   assert.match(edit(p, 'src/fresh.js').json.reason, /src\/fresh\.js:1 {2}\[no-var\]/, 'nothing deleted');
@@ -76,7 +76,7 @@ test('moves: a new file is still all new, with no deletion or next to an unrelat
 });
 
 test('moves: an untracked file from before the session is never paired, in the per-edit hook as in the gate', () => {
-  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   write(p.dir, { 'src/copy.js': OLD });
   start(p);
   fs.rmSync(path.join(p.dir, 'src/old.js'));
@@ -130,7 +130,7 @@ test('moves: a protected file or a test moved away is still changed or deleted a
   }
 
   // A source file moved to a backup name is gone as source and left behind as a backup, as when copied and deleted.
-  const backup = project({ 'src/a.js': 'module.exports = 1;\n', '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const backup = project({ 'src/a.js': 'module.exports = 1;\n', '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   start(backup);
   mv(backup, 'src/a.js', 'src/a.js.bak');
   const said = JSON.stringify(stop(backup).json);
@@ -139,7 +139,7 @@ test('moves: a protected file or a test moved away is still changed or deleted a
 });
 
 test('moves: new files beside a move are passed to git without a command line limit', () => {
-  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   start(p);
   mv(p, 'src/old.js', 'lib/old.js');
   // About 39,000 characters of paths, more than a Windows command line holds, each path short of MAX_PATH.
@@ -150,7 +150,7 @@ test('moves: new files beside a move are passed to git without a command line li
 });
 
 test('moves: when the temporary index cannot be made, a move reads as delete plus new, as before', () => {
-  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   start(p);
   mv(p, 'src/old.js', 'lib/old.js');
   const notADir = path.join(p.state, 'not-a-dir');
@@ -162,7 +162,7 @@ test('moves: when the temporary index cannot be made, a move reads as delete plu
 });
 
 test('moves: with potato in a subdirectory, a file moved in from outside it is new', () => {
-  const top = project({ 'other/old.js': OLD, 'pkg/src/b.js': OLD, 'pkg/.potato/rules.json': RULES, 'pkg/.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const top = project({ 'other/old.js': OLD, 'pkg/src/b.js': OLD, 'pkg/.potato/rules.json': RULES, 'pkg/.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   const p = { ...top, dir: path.join(top.dir, 'pkg') };
   start(p);
   fs.renameSync(path.join(top.dir, 'other/old.js'), path.join(p.dir, 'src/old.js'));
@@ -178,7 +178,7 @@ test('moves: with potato in a subdirectory, a file moved in from outside it is n
 test('size: a moved file counts the lines changed in it, so moving a large file does not ask for a review', () => {
   const BIG = Array.from({ length: 450 }, (_, i) => `exports.f${i} = () => ${i};`).join('\n') + '\n';
   const ONE = BIG.replace('exports.f7 = () => 7;', 'exports.f7 = () => 8;');
-  const cfg = (extra) => JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }], ...(extra || {}) });
+  const cfg = (extra) => JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }], ...(extra || {}) });
   const commit = (dir, msg, ...extra) => sh(dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', msg, ...extra]);
   const ONE_LINE = /^potato ✓ unit .*· \+1 source, \+0 test lines in 1 file/;
   // Moves src/big.js to lib/big.js, writes `after` there, and returns what the gate says.
@@ -261,7 +261,7 @@ test('size: hundreds of long paths are counted, not lost to the length of a comm
 });
 
 test('moves: a repository whose path holds the path list separator still has every change checked, and its moves paired', () => {
-  const p = project({ 'src/keep.js': 'const keep = 1;\n', 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  const p = project({ 'src/keep.js': 'const keep = 1;\n', 'src/old.js': OLD, '.potato/rules.json': RULES, '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
   // ';' on Windows, ':' elsewhere: git splits an alternate object directory named in the environment on it.
   const parent = fs.mkdtempSync(path.join(os.tmpdir(), `potato${path.delimiter}sep-`));
   const dir = path.join(parent, 'repo');
