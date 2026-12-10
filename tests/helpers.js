@@ -34,6 +34,8 @@ const HOSTILE_GIT = {
   'log.showSignature': 'true', // signature lines among a log's output, for signed commits
 };
 Object.assign(process.env, gitConfig(process.env, HOSTILE_GIT));
+// The gate runs these tests from a hook, which inherits the user's own plugin options (Notion opt-in, page, token).
+for (const k of Object.keys(process.env)) if (k.startsWith('CLAUDE_PLUGIN_OPTION_')) delete process.env[k];
 
 function sh(cwd, cmd, args) {
   const r = spawnSync(cmd, args, { cwd, encoding: 'utf8' });
@@ -96,7 +98,9 @@ function cli(p, args, extraEnv) {
 }
 
 const start = (p, extra) => hook(p, 'potato-activate.js', { hook_event_name: 'SessionStart', source: 'startup' }, extra);
-const config = (p, cfg) => write(p.dir, { '.potato/config.json': JSON.stringify(cfg) });
+// The test-first gate check is off in fixtures unless a test turns it on: most tests change a source file to
+// exercise something else, and would otherwise all need a test file beside it.
+const config = (p, cfg) => write(p.dir, { '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, ...cfg }) });
 const PASS = `node -e "process.exit(0)"`;
 const FAIL = `node -e "console.error('boom: expected 1 got 2'); process.exit(1)"`;
 

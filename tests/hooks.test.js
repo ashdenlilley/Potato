@@ -92,7 +92,7 @@ test('sense: a git mv keeps the old lines old, as the Stop gate does; a new file
     'src/two.js': 'module.exports = 2;\n',
     'a/m.js': 'module.exports = 1;\n',
     '.potato/rules.json': NO_VAR,
-    '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: PASS }] }),
+    '.potato/config.json': JSON.stringify({ tdd: { enabled: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] }),
   });
   start(p);
   const edit = (rel, env) => hook(p, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(p.dir, rel), old_string: 'x', new_string: 'xy' } }, env);
@@ -255,6 +255,7 @@ test('gate: strict mode blocks on changed check config; gate mode flags it for t
 
 test('ratchet: a correction opens, blocks the stop, and resolving it writes a committed ledger entry', () => {
   const p = project({ 'src/a.js': 'a\n' });
+  config(p, {});
   start(p);
   assert.equal(say(p, "don't use timers to fix ordering").json, null, 'first prompt is a request, not a correction');
   const c = say(p, "no, don't use setTimeout to fix ordering bugs");
@@ -349,4 +350,41 @@ test('a hook fed garbage exits 0 and stays out of the way', () => {
     });
     assert.equal(r.status, 0, `${s}: ${r.stderr}`);
   }
+});
+
+test('tdd gate: a logic change with no test change blocks; a test, or a "no test" debt entry, passes it once', () => {
+  const cfg = { checks: [{ name: 'unit', kind: 'test', run: PASS }] };
+  const p = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify(cfg) });
+  start(p);
+  write(p.dir, { 'README.md': 'docs only\n' });
+  assert.notEqual((stop(p).json || {}).decision, 'block', 'prose needs no test');
+  write(p.dir, { 'src/a.js': 'exports.a = 2;\n' });
+  const red = stop(p);
+  assert.equal(red.json.decision, 'block');
+  assert.match(red.json.reason, /✗ tdd[\s\S]*src\/a\.js[\s\S]*potato debt add --what "no test: /);
+  assert.equal(cli(p, ['debt', 'add', '--what', 'no test: a constant changed, nothing branches on it', '--upgrade', 'when a.js gains logic']).code, 0);
+  assert.notEqual((stop(p).json || {}).decision, 'block', 'the exception is on the record');
+  write(p.dir, { 'src/a.js': 'exports.a = 3;\n' });
+  assert.equal(stop(p).json.decision, 'block', 'a debt entry covers the change it was written for, not the next one');
+  write(p.dir, { 'src/a.test.js': "require('node:assert').equal(require('./a').a, 3);\n" });
+  assert.notEqual((stop(p).json || {}).decision, 'block');
+
+  const off = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify({ ...cfg, tdd: { enabled: false } }) });
+  start(off);
+  write(off.dir, { 'src/a.js': 'exports.a = 2;\n' });
+  assert.notEqual((stop(off).json || {}).decision, 'block');
+});
+
+test('tdd prompt: every ordinary prompt carries the reminder, beside a correction too; off mode and tdd.enabled false are silent', () => {
+  const p = project();
+  start(p);
+  assert.match(ctx(say(p, 'add a retry to the fetcher')), /potato tdd:[\s\S]*seams[\s\S]*failing test/);
+  const both = ctx(say(p, 'No, do not use var here, use const instead'));
+  assert.match(both, /reads as a correction/);
+  assert.match(both, /potato tdd:/);
+  say(p, '/potato off');
+  assert.equal(say(p, 'add a retry to the fetcher').json, null);
+  const off = project({ '.potato/config.json': JSON.stringify({ tdd: { enabled: false } }) });
+  start(off);
+  assert.equal(say(off, 'add a retry to the fetcher').json, null);
 });

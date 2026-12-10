@@ -97,6 +97,7 @@ async function gate(input, root, sid, cfg, looping) {
   const settledKey = (print) => `${print}|${open.map((e) => e.id).sort().join(',')}`;
   if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return { kind: 'clean' };
 
+  const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
   const problems = [];
   const notes = [];
   const waiting = [];
@@ -168,6 +169,23 @@ async function gate(input, root, sid, cfg, looping) {
     const verified = state.verified || {};
     const delta = Object.keys(sums).filter((p) => sums[p] !== verified[p]).concat(Object.keys(verified).filter((p) => !(p in sums)));
     const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));
+
+    // Test-first, as far as a gate can see it: logic changed since the last green gate comes with a test change,
+    // or with a debt entry written since then that says why it has none.
+    if (cfg.tdd.enabled) {
+      const live = delta.filter((p) => p in sums && sums[p] !== 'gone');
+      const logic = live.filter((p) => rules.isCode(p) && kind(p) === 'src');
+      const waived = live.some((p) => p.startsWith('.potato/debt/') && /^no test\b/i.test(String((rt.readJson(path.join(root, p), null) || {}).what)));
+      if (logic.length && !waived && !live.some((p) => kind(p) === 'test'))
+        problems.push({
+          name: 'tdd',
+          body:
+            `logic changed with no test changed: ${logic.slice(0, 8).join(', ')}${logic.length > 8 ? ', …' : ''}\n` +
+            'Write the failing test this change should have started from, at a seam the human agreed, and see it pass.\n' +
+            'If no test can hold it (a rename, a pure refactor, generated code), put that on the record instead:\n' +
+            '  potato debt add --what "no test: <why>" --upgrade "<when it needs one>"',
+        });
+    }
     if (nonCodeOnly) notes.push('only non-code files changed since the last green gate, so lint, types and tests were not re-run.');
 
     // Scoping is for the retries. Until the whole suite has been green once in this session, the gate runs
@@ -386,7 +404,6 @@ async function gate(input, root, sid, cfg, looping) {
   // Size is evidence too: the human sees how much was written without opening the diff.
   let wrote = '';
   if (mine.length) {
-    const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
     const size = git.addedByKind(root, baseline.head, mine.filter((c) => c.code !== 'D').map((c) => c.path), kind, moved);
     if (size.files) wrote = ` · +${size.src} source, +${size.test} test lines in ${size.files} file${size.files === 1 ? '' : 's'}`;
   }

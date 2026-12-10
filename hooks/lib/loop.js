@@ -1,5 +1,6 @@
 'use strict';
 // The loop: research, challenge, build, audit, commit, and round again with nobody in between.
+// With tdd on, a seams phase comes first: where the work will be tested is settled before what the work is.
 // The Stop hook drives it. A phase is done when its note exists and, for the two reviews, when the independent
 // subagent ran; until then the agent is handed the phase again instead of being let go.
 // "fragile" runs every cycle in the session that started it. "indestructible" is a driver (`potato loop run`)
@@ -13,6 +14,9 @@ const rt = require('./runtime');
 const git = require('./git');
 
 const PHASES = ['research', 'challenge', 'build', 'audit'];
+// Seams is phase 0 in the notes, so the four notes every loop writes keep their numbers whether tdd is on or off.
+const phasesOf = (loop) => (loop.tdd ? ['seams', ...PHASES] : PHASES);
+const RED_LINE = /(^|\n)[\s>*#_-]*Red[*_]*\s*:/i;
 const NOTHING = /^\s*#*\s*NOTHING WORTH DOING\b/i;
 const NONE_SURVIVES = /^\s*#*\s*NOTHING SURVIVES\b/i;
 const AGENT = { challenge: 'adversary', audit: 'reviewer' };
@@ -100,7 +104,8 @@ function ranAgent(input, loop, agent) {
 function start(root, opts) {
   if (!git.isRepo(root)) return { error: 'the loop commits every cycle, so it needs a git repository.' };
   // Checked before the branch is made: nobody watches the loop, so it must not start on settings it cannot read.
-  const unread = rt.loadConfig(root).error;
+  const cfg = rt.loadConfig(root);
+  const unread = cfg.error;
   if (unread) return { error: `${unread}. Fix it first: the loop runs unattended on these settings, its caps among them.` };
   const cur = active(root);
   if (cur) return { error: `a ${cur.kind} loop is already running (cycle ${cur.cycle}, ${cur.phase}). End it with /potato loop off first.` };
@@ -119,7 +124,9 @@ function start(root, opts) {
     active: true,
     branch,
     cycle: 1,
-    phase: 'research',
+    // Fixed at the start: a loop does not gain or lose a phase halfway through a cycle.
+    tdd: !!cfg.tdd.enabled,
+    phase: cfg.tdd.enabled ? 'seams' : 'research',
     base: git.head(root),
     mark: markAt(opts.input),
     nudges: 0,
@@ -156,8 +163,21 @@ function describe(loop) {
 // What the agent is told to do in the current phase.
 function prompt(loop) {
   const note = noteRel(loop.cycle, loop.phase);
-  const lines = [`potato loop (${loop.kind}), cycle ${loop.cycle}, phase ${PHASES.indexOf(loop.phase) + 1} of 4: ${loop.phase}. Nobody is watching; do not ask the human anything.`];
-  if (loop.phase === 'research') {
+  const phases = phasesOf(loop);
+  const seams = noteRel(loop.cycle, 'seams');
+  const lines = [`potato loop (${loop.kind}), cycle ${loop.cycle}, phase ${phases.indexOf(loop.phase) + 1} of ${phases.length}: ${loop.phase}. Nobody is watching; do not ask the human anything.`];
+  if (loop.phase === 'seams') {
+    lines.push(
+      loop.goal
+        ? `Goal: ${loop.goal}\nBefore any research, name the seams this goal will be tested at: the public interfaces where its behaviour shows without reaching inside.`
+        : 'No goal was given. Before any research, map the seams this repository is tested at: its public interfaces (commands, exported functions, endpoints, hook input and output) and where the tests of each live.'
+    );
+    if (loop.cycle > 1) lines.push(`Start from ${noteRel(loop.cycle - 1, 'seams')} and change only what the last cycle moved.`);
+    lines.push(
+      'Do not change code in this phase.',
+      `Write ${note}: one line per seam, with what a test there catches, what it misses and where its tests live. Research has to propose a change that can be tested at one of them, and the adversary confirms them before any test is written.`
+    );
+  } else if (loop.phase === 'research') {
     lines.push(
       loop.goal
         ? `Goal: ${loop.goal}`
@@ -166,6 +186,7 @@ function prompt(loop) {
     if (loop.cycle > 1)
       lines.push(`Read the notes of earlier cycles in .potato/loop/ first, newest first: what they built, what the audits left, and what challenges refuted. Do not propose a refuted idea again.`);
     if (loop.carry) lines.push(loop.carry);
+    if (loop.tdd) lines.push(`The change must be testable at a seam in ${seams}: name the seam and the first failing test in the note.`);
     lines.push(
       'Do not change code in this phase.',
       `Write ${note}: a title line, the one problem or feature this cycle takes on, the evidence (path:line), the change you propose and how it will be verified. One cycle's worth, no more.`,
@@ -174,11 +195,18 @@ function prompt(loop) {
   } else if (loop.phase === 'challenge') {
     lines.push(
       `Launch the potato:adversary subagent on ${noteRel(loop.cycle, 'research')}. It tries to refute the findings against the code.`,
+      ...(loop.tdd ? [`Give it ${seams} too. It confirms or rejects each seam the plan tests at, because no human will; a rejected seam is replaced in the surviving plan.`] : []),
       'Do not change code in this phase.',
       `Write ${note}: each objection, whether it held, and the plan that survives. If nothing survives, make the first line NOTHING SURVIVES: the next cycle researches again.`
     );
   } else if (loop.phase === 'build') {
-    lines.push(`Implement the plan in ${noteRel(loop.cycle, 'challenge')}: the smallest complete change, with a test for anything with logic.`, `Write ${note}: what changed and what you ran to verify it.`);
+    lines.push(`Implement the plan in ${noteRel(loop.cycle, 'challenge')}: the smallest complete change, with a test for anything with logic.`);
+    if (loop.tdd)
+      lines.push(
+        'Red before green, one slice at a time: one failing test at a confirmed seam, run it and see it fail, then only the code that passes it. Refactoring waits for the audit.',
+        `Write ${note}: what changed and what you ran to verify it, with a \`Red:\` line for each slice naming the test and the failure you saw before the fix.`
+      );
+    else lines.push(`Write ${note}: what changed and what you ran to verify it.`);
   } else {
     lines.push(
       `Launch the potato:reviewer subagent on this cycle's change: \`git diff ${String(loop.base || 'HEAD').slice(0, 12)}\` plus untracked files. Fix every blocker it reports.`,
@@ -206,7 +234,7 @@ function commitCycle(root, loop, suffix) {
 
 function nextCycle(root, loop, input) {
   loop.cycle += 1;
-  loop.phase = 'research';
+  loop.phase = phasesOf(loop)[0];
   loop.base = git.head(root);
   loop.mark = markAt(input);
   loop.nudges = 0;
@@ -273,6 +301,7 @@ function afterGate(root, sid, cfg, input, res) {
     return keep(`potato loop: the ${loop.phase} phase is not done: ${why}.\n\n${prompt(loop)}`);
   };
   if (!note.trim()) return nudge(`${rel} is missing or empty`);
+  if (loop.tdd && loop.phase === 'build' && !RED_LINE.test(note)) return nudge(`${rel} has no \`Red:\` line naming the failing run seen before the fix`);
   const agent = AGENT[loop.phase];
   if (agent && !ranAgent(input, loop, agent)) return nudge(`the potato:${agent} subagent has not run in this phase`);
   loop.nudges = 0;
@@ -293,7 +322,7 @@ function afterGate(root, sid, cfg, input, res) {
     return roundAgain();
   }
   if (loop.phase !== 'audit') {
-    loop.phase = PHASES[PHASES.indexOf(loop.phase) + 1];
+    loop.phase = phasesOf(loop)[phasesOf(loop).indexOf(loop.phase) + 1];
     loop.mark = markAt(input);
     return keep(prompt(loop));
   }

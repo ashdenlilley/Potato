@@ -1,5 +1,6 @@
 'use strict';
-// UserPromptSubmit: mode switching, and the ratchet's intake. Ordinary prompts cost zero tokens.
+// UserPromptSubmit: mode switching, the ratchet's intake, and the test-first reminder. With tdd.enabled false,
+// ordinary prompts cost zero tokens.
 
 const rt = require('./lib/runtime');
 const detect = require('./lib/detect');
@@ -9,6 +10,11 @@ const loop = require('./lib/loop');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
 const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
+// Said before the agent explores: the seams have to be agreed while changing them is still free.
+const TDD =
+  'potato tdd: if this prompt asks for a change in behaviour, name the seams you will test at before anything else (the public interfaces, one line each on what a test there catches and what it misses) and get the human\'s yes; with nobody to ask, state them and go on. ' +
+  'Then one slice at a time: one failing test at an agreed seam, seen to fail, then only the code that passes it. No refactoring until review. ' +
+  'The gate refuses a logic change that comes with no test change. The potato:tdd skill says what a good test is.';
 
 rt.run(async () => {
   const input = await rt.readStdin();
@@ -80,13 +86,19 @@ rt.run(async () => {
   state.prompt = prompt.slice(0, 4000);
   const first = state.prompts === 1;
   rt.saveSession(root, sid, state);
-  if (state.mode === 'off' || first || !ledger.looksLikeCorrection(prompt)) return;
+  if (state.mode === 'off') return;
+  // A loop has nobody to confirm seams with; its own phases carry the same rules.
+  const tdd = cfg.tdd.enabled && !loop.owns(loop.load(root), sid) ? TDD : '';
+  const tell = (text) => rt.emitContext('UserPromptSubmit', [text, tdd].filter(Boolean).join('\n\n'));
+  if (first || !ledger.looksLikeCorrection(prompt)) {
+    if (tdd) tell('');
+    return;
+  }
 
   if (cfg.ratchet.promote === 'later') {
     const deferred = ledger.openCorrection(root, sid, prompt, true);
     rt.logEvent(root, { sid, type: 'correction', id: deferred.id, deferred: true });
-    rt.emitContext(
-      'UserPromptSubmit',
+    tell(
       `potato: this reads as a correction (${deferred.id}). Apply it now. It is logged in .potato/backlog/ and will be turned into a check in a later run, so do not promote it in this session. Not a correction? \`potato ledger dismiss ${deferred.id}\`.`
     );
     return;
@@ -94,8 +106,7 @@ rt.run(async () => {
 
   const entry = ledger.openCorrection(root, sid, prompt);
   rt.logEvent(root, { sid, type: 'correction', id: entry.id });
-  rt.emitContext(
-    'UserPromptSubmit',
+  tell(
     [
       `potato: this reads as a correction (${entry.id}). Apply it, then make it impossible to repeat.`,
       'Try each layer in order and stop at the first that holds it:',

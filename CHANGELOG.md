@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0 (2026-12-10)
+
+- **Test-first, on by default.** Adapted from Matt Pocock's `tdd` skill. `"tdd": { "enabled": false }` in `.potato/config.json` turns all of it off.
+  - **Every prompt** in an ordinary session now carries a short reminder before the agent explores: name the seams to test at, get the human's yes, then one failing test and one minimal change per slice. Ordinary prompts used to add nothing to context; this adds about 130 tokens each.
+  - **The Stop gate refuses a logic change with no test change** since it was last green. Logic is a JavaScript, TypeScript, Python, Go or Rust file that is not a test. `potato debt add --what "no test: <why>" --upgrade "<when>"` passes that one change, so every exception is on the record. A plain rename trips it too. In `advise` mode it is reported.
+  - **The loop has a seams phase before research** (`.potato/loop/<cycle>/0-seams.md`): with a goal, the seams it will be tested at; without one, the seams the repository is already tested at. Research must name a seam, the adversary confirms or rejects each in the challenge, and the build note needs a `Red:` line naming the failure seen before the fix. A loop already running keeps its four phases.
+  - **New skill `potato:tdd`** for what no hook can check: what a good test is.
+
 ## 0.6.13 (2026-12-03)
 
 0.6.2 to 0.6.12 were never released on their own. Their changes ship in this release and are listed below under the version they were developed as.

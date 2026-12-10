@@ -1,0 +1,7 @@
+{
+  "id": "c-e9a802",
+  "date": "2026-12-10",
+  "layer": "verification",
+  "lesson": "Tests run from the gate hook inherit the user's CLAUDE_PLUGIN_OPTION_* values; the shared test helper strips them so a user's Notion opt-in cannot flip test results.",
+  "ref": "tests/helpers.js"
+}
