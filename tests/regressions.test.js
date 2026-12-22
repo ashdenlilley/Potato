@@ -9,7 +9,7 @@ const { spawn, spawnSync } = require('child_process');
 const detect = require('../hooks/lib/detect');
 const rt = require('../hooks/lib/runtime');
 const summary = require('../hooks/lib/summary');
-const { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
+const { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL, BEATS, assertBeatsStop } = require('./helpers');
 
 const pre = (p, tool_name, tool_input) => hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name, tool_input });
 const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop' });
@@ -304,25 +304,6 @@ test('detection: an unadopted ruff on PATH is not gated on, and a bare root pack
   const mono = project({ 'package.json': '{"private":true,"workspaces":["frontend"]}', 'frontend/package.json': JSON.stringify({ scripts: { test: 'vitest run' } }) });
   assert.ok(plan(mono).checks.some((c) => c.cwd === 'frontend' && c.kind === 'test'));
 });
-
-// A command whose child writes to a file ten times a second for as long as it lives (two minutes at most, so a
-// failure leaves nothing behind for good).
-const BEATS = {
-  'slow.js': "require('child_process').spawn(process.execPath, ['beat.js'], { stdio: 'inherit' }); setTimeout(() => {}, 120000);",
-  'beat.js': "setInterval(() => require('fs').appendFileSync('beats', '.'), 100); setTimeout(() => process.exit(), 120000);",
-};
-
-function assertBeatsStop(p) {
-  const size = () => fs.statSync(path.join(p.dir, 'beats')).size; // throws if the child never started
-  const until = Date.now() + 20000;
-  for (let last = size(); ; ) {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
-    const now = size();
-    if (now === last) return;
-    assert.ok(Date.now() < until, 'the child is still running');
-    last = now;
-  }
-}
 
 test('a timed-out check does not leave its children running', () => {
   const checks = require('../hooks/lib/checks');
