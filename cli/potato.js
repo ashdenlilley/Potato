@@ -53,6 +53,7 @@ Run every command below as:  ${potato('<command>')}
   potato size [--base <ref>]            how much the current change adds: source and test lines, files, new dependencies
 
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
+                                        where the plugin's token is available (hooks only)
 
   potato loop run [--goal "<goal>"]     the indestructible loop: research, challenge, build, audit, commit, repeat,
                                         each cycle in a fresh \`claude -p\` with bypassPermissions, on a new branch.
@@ -396,7 +397,11 @@ async function cmdSummary(root, flags) {
   if (!flags.publish) return;
   const r = await summary.publish(root, { page: typeof flags.page === 'string' ? flags.page : undefined });
   if (r.ok) console.log(`\nAppended to Notion page ${r.page}.`);
-  else fail(`not published: ${r.reason}. With the Notion connector, append the markdown above to the project page instead.`);
+  else if (r.off) fail(`not published: ${r.reason}.`);
+  else {
+    const page = flags.page || summary.savedPage(root);
+    fail(`not published: ${r.reason}. To publish now, append the markdown above to ${page ? `the Notion page ${page}` : 'the project page'} with a Notion connector.`);
+  }
 }
 
 async function cmdLoop(root, sub, flags) {

@@ -260,6 +260,23 @@ function loadConfig(root) {
   return cfg;
 }
 
+// Claude Code puts the Notion token in every hook's environment, and whatever a hook starts inherits that: the
+// project's checks, git, `claude -p`. It is taken out as this file loads, before anything can be started, and kept
+// here for the one process that sends the summary. Only the token goes; checks need the rest of the environment.
+// Names are compared without case because Windows treats them so.
+const TOKEN = 'CLAUDE_PLUGIN_OPTION_NOTION_TOKEN';
+let token = '';
+for (const k of Object.keys(process.env)) {
+  if (k.toUpperCase() !== TOKEN) continue;
+  token = token || String(process.env[k]).trim();
+  delete process.env[k];
+}
+
+const notionToken = () => token;
+// The environment for the process that sends the summary, and for no other.
+const senderEnv = () => ({ ...process.env, [TOKEN]: token });
+
+// Every option but the token, which is notionToken().
 function userOption(name) {
   const v = process.env[`CLAUDE_PLUGIN_OPTION_${name.toUpperCase()}`];
   return v === undefined ? '' : String(v).trim();
@@ -440,6 +457,8 @@ module.exports = {
   writeJson,
   loadConfig,
   userOption,
+  notionToken,
+  senderEnv,
   defaultMode,
   loadSession,
   saveSession,

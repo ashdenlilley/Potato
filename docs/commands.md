@@ -13,7 +13,7 @@
 | `/potato:review` | A reviewer subagent that did not write the change reads the diff for correctness. |
 | `/potato:trim` | A read-only trimmer subagent lists what could be cut (unrequested features, single-use abstractions, reimplemented helpers, speculative options, avoidable dependencies) and the lines each saves. The agent applies the cuts and the gate confirms nothing broke. It may not propose cutting a check. |
 | `/potato:tdd` | Test-first: name the seams, one failing test per slice, and what a good test is. |
-| `/potato:summary` | Project summary. Publishes to [Notion](configuration.md#notion-summaries) if you opted in or ask for it. |
+| `/potato:summary` | Project summary. Publishes to [Notion](configuration.md#notion-summaries) through a connector if you opted in or ask for it. |
 | `/potato:statusline` | Turn the status line on or off. |
 | `/potato-band` | Hide or show the band above the prompt. |
 
@@ -42,7 +42,7 @@ The agent is given the full path at session start and in every message that name
 | `ledger resolve\|add\|dismiss\|open\|list` | Record or list lessons and open corrections. |
 | `debt add\|list\|pay` | Record, list or clear shortcuts. |
 | `prose` | Lint CLAUDE.md, AGENTS.md and `.claude/rules`. Dead references, duplicated lines and files over budget fail. Lines that read as hard rules and could be checks are listed. |
-| `summary [--publish] [--page <url>]` | Project summary as markdown. `--publish` appends it to Notion. |
+| `summary [--publish] [--page <url>]` | Project summary as markdown. `--publish` appends it to Notion, but [needs a token that only hooks are given](configuration.md#notion-summaries). |
 | `loop run [--goal "<goal>"]`, `loop stop`, `loop status` | Run, stop or show the loop. |
 | `help` | Every flag. |
 
