@@ -18,7 +18,7 @@ const DEFAULTS = {
   // skipNonCode: a docs-only change since the last green gate does not re-run the checks.
   // scope: 'changed' runs every check in full until the suite has been green once in the session, then each
   // check's scoped form where it has one; 'full' always runs the whole command.
-  // reuse: a green run of a gate check that the agent made itself, on a tree unchanged since, is not run again.
+  // reuse: a check that `potato doctor` ran green, on a tree unchanged since, is not run again.
   // fullEvery: after this many scoped green gates the next one runs every check in full (0 = never again).
   gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: true, nonCode: [], scope: 'changed', reuse: true, fullEvery: 5 },
   // promote: 'now' has the agent turn a correction into a check in the same session; 'later' logs it to .potato/backlog/.
@@ -150,8 +150,12 @@ function readJson(file, fallback) {
 
 function writeJson(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
+  replaceFile(file, JSON.stringify(value, null, 2) + '\n');
+}
+
+function replaceFile(file, text) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n');
+  fs.writeFileSync(tmp, text);
   // Windows refuses to replace a file while another process has it open, and hooks read each other's
   // state all the time. The reader is gone within a millisecond, so try again instead of crashing.
   // The pause is a short spin of random length: a timed sleep wakes on the same system tick as a
@@ -173,7 +177,6 @@ function writeJson(file, value) {
 
 const SECTIONS = ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop', 'tdd'];
 const LISTS = { gate: ['nonCode'], guard: ['allow', 'exclude', 'protected', 'tests'], prose: ['files'] };
-const BOOLEANS = { tdd: ['confirm'] };
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 // The project's settings over the defaults. Never throws. Whatever cannot be used (a file that cannot be read or
@@ -243,8 +246,8 @@ function loadConfig(root) {
       }
     }
     // The string "false" is truthy, and would turn on what it asks to leave off.
-    for (const f of BOOLEANS[k] || []) {
-      if (section[f] === undefined || typeof section[f] === 'boolean') continue;
+    for (const f of Object.keys(DEFAULTS[k])) {
+      if (typeof DEFAULTS[k][f] !== 'boolean' || section[f] === undefined || typeof section[f] === 'boolean') continue;
       problems.push(`"${k}.${f}" is not true or false`);
       delete section[f];
     }
@@ -346,6 +349,29 @@ function readEvents(root) {
       .map((l) => JSON.parse(l));
   } catch {
     return [];
+  }
+}
+
+// Drops events older than `days`, and lines cut short by a crash. Entries are appended in time order, so a file
+// whose first entry is young enough is left alone. If another session appended meanwhile, the next start does it.
+function pruneEvents(root, days) {
+  const file = path.join(stateDir(root), 'events.jsonl');
+  const cutoff = Date.now() - days * 86400000;
+  const recent = (line) => {
+    try {
+      return Date.parse(JSON.parse(line).t) >= cutoff;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    const before = fs.readFileSync(file);
+    const lines = before.toString('utf8').split('\n').filter(Boolean);
+    if (!lines.length || recent(lines[0])) return;
+    if (fs.statSync(file).size !== before.length) return;
+    replaceFile(file, lines.filter(recent).map((l) => l + '\n').join(''));
+  } catch {
+    // No events yet, or raced with another session.
   }
 }
 
@@ -468,6 +494,7 @@ module.exports = {
   logEvent,
   readEvents,
   prune,
+  pruneEvents,
   count,
   usage,
   emit,

@@ -40,6 +40,7 @@ rt.run(async () => {
   rt.prune(path.join(dir, 'sessions'), 14);
   rt.prune(path.join(dir, 'open'), 14);
   rt.prune(path.join(dir, 'logs'), 14);
+  rt.pruneEvents(root, 90); // the project summary counts these, so they outlive the sessions they came from
 
   // A stable path for the user's statusLine setting that survives plugin updates.
   const launcher = path.join(rt.configDir(), 'potato', 'statusline.js');

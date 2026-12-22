@@ -148,4 +148,59 @@ function writes(cmd, cwd, root, opts) {
   return [...found];
 }
 
-module.exports = { writes };
+// Commands whose arguments are only ever text to them. Nothing here takes a program to run, so no printf
+// (-v, and zsh's %d, evaluate their argument), no rg (--pre), no xargs or find.
+const TEXT_ONLY = new Set(['cd', 'pwd', 'true', 'echo', 'cat', 'head', 'tail', 'wc', 'grep', 'egrep', 'fgrep']);
+
+function takesOnlyText([name, sub, ...rest]) {
+  if (TEXT_ONLY.has(name)) return true;
+  if (name === 'git') {
+    if (['add', 'commit', 'tag'].includes(sub)) return true;
+    // `push --receive-pack=<command>` and `log --output=<file>` do more with an argument than print it.
+    return ['status', 'log', 'diff', 'show', 'push'].includes(sub) && rest.every((w) => /^[\w@%+=:,./~^-]*$/.test(w));
+  }
+  if (name === 'gh') return sub === 'pr' || sub === 'issue';
+  return name === 'node' && /(^|\/)cli\/potato\.js$/.test((sub || '').replace(/\\/g, '/')) && ['debt', 'ledger', 'rule'].includes(rest[0]);
+}
+
+// True when no quoted text in the command can be run by it: every command in the line is known to treat its
+// arguments as text, and nothing is substituted or written to a file. One unknown command, or any syntax this
+// does not read, makes it false; the caller must then assume that quotes hold code.
+function onlyText(cmd, opts) {
+  const ps = !!(opts && opts.powershell);
+  const raw = String(cmd);
+  // PowerShell also closes a string at a curly quote; --% and here-strings change how the rest is read.
+  if (raw.includes('\uE000') || (ps && /[\u2018-\u201F]|--%|@['"]/.test(raw))) return false;
+  const quoted = [];
+  let live = ''; // what the shell still expands: everything outside single quotes
+  const keep = (q) => `\uE000${quoted.push(q) - 1}\uE000`;
+  const text = raw.replace(ps ? /'[^']*'|"[^"]*"/g : /\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, (m) => {
+    if (m[0] === '\\') return m === '\\\n' ? ' ' : m;
+    if (m[0] === '"') live += (ps ? m : m.replace(/\\[\s\S]/g, '')) + '\n';
+    return keep(m.slice(1, -1));
+  });
+  const code = text.replace(/[\d&]?>{1,2}\s*(?:\/dev\/null|\$null)(?=[\s;|&]|$)|\d?>&\d/g, ' ');
+  if (/[`'"(){}<>#]/.test(code.replace(/\$\{\w+\}/g, '')) || (!ps && code.includes('\\'))) return false;
+  if (/`|\$(?!\w+(?![\w[])|\{\w+\})/.test(live + code)) return false;
+  const plain = (t) => t.replace(/\uE000(\d+)\uE000/g, (m, i) => quoted[Number(i)]);
+  return code
+    .split(/[;|&\r\n]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .every((s) => takesOnlyText(s.split(/\s+/).map(plain)));
+}
+
+const SHELL_C = /(^|[\s;&|(/])(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\s+["']?|(^|[\s;&|(])eval\s+["']?/g;
+const PS_SHELL_C = /(^|[\s;&|({/])(?:(?:powershell|pwsh)(?:\.exe)?\s[^;|&\n"']*?-c(?:ommand)?|cmd(?:\.exe)?\s+\/c|iex|invoke-expression)\s+["']?/gi;
+
+// The command with each script it runs inline (`sh -c "…"`, eval, $(…), backticks) starting on a line of its own.
+// For finding commands, not for running: it is not the same program.
+function opened(cmd, opts) {
+  const ps = !!(opts && opts.powershell);
+  const subs = (s) => s.replace(ps ? /\$\(/g : /\\[\s\S]|\$\(|`/g, (m) => (m[0] === '\\' ? m : '\n'));
+  const joined = String(cmd).replace(ps ? /`\r?\n/g : /\\\r?\n/g, ' '); // continued lines
+  const text = joined.replace(ps ? /'[^']*'|[^']+/g : /'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|\$\(|`/g, (m) => (m[0] === "'" ? m : subs(m)));
+  return ps ? text.replace(PS_SHELL_C, '\n') : text.replace(SHELL_C, '\n').replace(/\\(["'])/g, '$1');
+}
+
+module.exports = { writes, onlyText, opened };

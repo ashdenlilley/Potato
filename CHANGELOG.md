@@ -13,6 +13,9 @@
 - **The README is rewritten for someone deciding whether to install.** It covers what Potato does, a first session, what it costs, what the evals did and did not show, and everything it runs, sends and stores. Reference detail moved to `docs/`, and development notes to `CONTRIBUTING.md`.
 - **Security: the Notion integration token is no longer visible to your checks,** edit sensors, `git` or the loop's `claude -p` sessions. Only the process that sends the summary gets it.
   - `summary --publish` no longer uses a `NOTION_TOKEN` from your environment or a remembered opt-in. To publish on request, use `/potato:summary` with a Notion connector.
+- The guard no longer refuses a command that only mentions deleting a test, such as a debt entry or commit message. It now sees deletions inside `sh -c "…"`, `eval`, `$(…)` and their PowerShell equivalents.
+- Every on/off setting in `.potato/config.json` must be `true` or `false`. Anything else, such as `"false"` in quotes, keeps the default and is reported.
+- Local activity older than 90 days is deleted when a session starts.
 
 ## 0.7.0 (2026-12-10)
 

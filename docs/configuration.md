@@ -48,7 +48,7 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
 - `loop.maxCycles` and `loop.maxCost` (dollars, indestructible only) cap [the loop](loop-and-test-first.md#the-loop); `0` means no cap. `loop.maxRedCycles` is how many cycles in a row may end with the gate red before the loop stops; `0` never stops for that.
 - `tdd.enabled: false` turns [test-first](loop-and-test-first.md#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase. `tdd.confirm: true` has the agent wait for your yes to its seams before coding in an ordinary session; the loop never waits.
 
-A setting that cannot be used falls back to its default, and you are told which one. The loop does not start on such a file.
+A setting that cannot be used falls back to its default, and you are told which one. On/off settings take `true` or `false` without quotes; `"false"` in quotes is not off. The loop does not start on such a file.
 
 ## What is detected
 
@@ -91,11 +91,11 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 | `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, the first 4,000 characters of the latest prompt, what Potato put into context, and the background baseline | after 14 days |
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
 | `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
-| `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | never |
+| `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | entries after 90 days |
 | `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run; the configured Notion page (not the token); the loop's state and log | never |
 | `statusline.js` | A launcher for the status line, rewritten when the plugin moves | never |
 
-The 14-day clean-up runs when a session starts in that project, so a project you no longer open keeps its files. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
+The clean-up runs when a session starts in that project, so a project you no longer open keeps its files. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
 
 The gate also makes a temporary git index in the system's temporary directory when files were moved, and deletes it at once. It does not write to your `.git`.
 
@@ -124,7 +124,7 @@ The summary has these parts:
 - the project's folder name and the date;
 - lessons in total, the share held by code or checks, and the count per layer;
 - the name, kind and command of each check, the number of potato rules, missing checks, and instruction files over their line budget;
-- gate runs on this machine (green, red, released, green on the first attempt), attempts to weaken a check, corrections detected, and folded output;
+- gate runs on this machine in the 90 days or so that activity is kept (green, red, released, green on the first attempt), attempts to weaken a check, corrections detected, and folded output;
 - the last eight debt entries: date, what, and when to fix it;
 - the last eight lessons: date, layer, text and reference.
 
