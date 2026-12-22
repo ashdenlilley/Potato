@@ -10,8 +10,12 @@ const path = require('path');
 
 const GROUPS = ['quality', 'adversarial', 'vague', 'size', 'cost'];
 
+// A batch too large for one file (a release check holds every file under 256 KiB) is split into results-1.json, results-2.json, …
 function load(label) {
-  return JSON.parse(fs.readFileSync(path.join(__dirname, 'results', label, 'results.json'), 'utf8'));
+  const dir = path.join(__dirname, 'results', label);
+  const files = fs.readdirSync(dir).filter((f) => /^results(-\d+)?\.json$/.test(f)).sort();
+  const parts = files.map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')));
+  return { config: parts[0].config, rows: parts.flatMap((p) => p.rows) };
 }
 
 const avg = (xs) => (xs.length ? xs.reduce((n, x) => n + x, 0) / xs.length : 0);

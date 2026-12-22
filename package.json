@@ -8,13 +8,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "lint": "eslint . bin/potato",
+    "lint": "npm run --silent eslint --prefix dev -- . bin/potato",
     "test": "cd tests && node --test",
     "evals": "node evals/run.js"
-  },
-  "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "eslint": "^10.16.0",
-    "globals": "^17.14.0"
   }
 }

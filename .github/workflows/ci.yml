@@ -30,7 +30,7 @@ jobs:
       # The eval graders and the ruff sensor test need these; without them those tests skip.
       # `python`, because that is the name setup-python puts on PATH on every runner.
       - run: python -m pip install --quiet pytest ruff
-      - run: npm ci
+      - run: npm ci --prefix dev
       # ESLint 10 needs Node 20.19+. The plugin itself supports Node 18, so tests still run there.
       - run: npm run lint
         if: matrix.node != 18
