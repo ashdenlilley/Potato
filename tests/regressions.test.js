@@ -506,3 +506,81 @@ test('with no SessionStart, measuring starts at the prompt, so the turn it opens
     blockedOn(stop(p), 'src/a.js', 'src/user.js');
   }
 });
+
+test('a line cut short in the activity log costs that line, not the whole log', () => {
+  const p = project({ 'src/a.js': '1\n' });
+  config(p, { report: { required: false }, checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  start(p);
+  write(p.dir, { 'src/a.js': '2\n' });
+  stop(p);
+  fs.appendFileSync(path.join(p.state, 'events.jsonl'), '{"t":"2026-01-01T00:00:00.000Z","sid":"s1","ty\n');
+  write(p.dir, { 'src/a.js': '3\n' });
+  stop(p);
+  const out = cli(p, ['summary']);
+  assert.equal(out.code, 0, out.err);
+  assert.match(out.out, /2 gate runs: 2 green/);
+});
+
+// A session that starts on uncommitted work: SessionStart runs with `files` already written.
+const dirtyStart = (files, cfg) => {
+  const p = late({ report: { required: false }, ...cfg });
+  write(p.dir, files);
+  start(p);
+  return p;
+};
+const session = (p) => path.join(p.state, 'sessions', `${p.sid}.json`);
+
+test('a file already changed when the session starts is left out only while it stays as it was', () => {
+  const p = dirtyStart({ 'src/user.js': 'let u = 2;\n', 'src/new.js': 'let n = 1;\n' });
+  assert.equal(stop(p).json, null, 'an unchanged tree is clean');
+  write(p.dir, { 'notes.md': 'x\n' });
+  assert.equal((stop(p).json || {}).decision, undefined, 'the uncommitted work is not the session\'s');
+  // Same text written again: a new timestamp is not a change.
+  write(p.dir, { 'src/new.js': 'let n = 1;\n', 'src/user.js': 'let u = 3;\n' });
+  blockedOn(stop(p), 'src/user.js', 'src/new.js');
+  write(p.dir, { 'src/user.js': 'let u = 2;\n', 'src/new.js': 'let n = 2;\n' });
+  blockedOn(stop(p), 'src/new.js', 'src/user.js');
+  commit(p, 'user.js as the user left it');
+  sh(p.dir, 'git', ['add', '-A']);
+  commit(p, 'untested');
+  blockedOn(stop(p), 'src/new.js', 'src/user.js');
+});
+
+test('a rule is checked in a file that was already changed when the session started, once a command writes to it', () => {
+  const p = dirtyStart({ 'src/user.js': 'let u = 2;\n' }, { tdd: { enabled: false } });
+  assert.equal(cli(p, ['rule', 'add', '--id', 'no-timer', '--pattern', 'setTimeout\\(', '--bad', 'setTimeout(f, 0)', ...RULE]).code, 0);
+  write(p.dir, { 'src/user.js': 'setTimeout(u, 1);\n' });
+  const r = stop(p);
+  assert.equal(r.json && r.json.decision, 'block', JSON.stringify(r.json));
+  assert.match(r.json.reason, /no-timer/);
+});
+
+test('files deleted or renamed before the session are left out until they change again', () => {
+  const p = late({ report: { required: false } });
+  fs.rmSync(path.join(p.dir, 'src/a.js'));
+  sh(p.dir, 'git', ['mv', 'src/b.js', 'src/moved.js']);
+  start(p);
+  write(p.dir, { 'notes.md': 'x\n' });
+  assert.equal((stop(p).json || {}).decision, undefined);
+  write(p.dir, { 'src/a.js': 'let back = 1;\n' });
+  blockedOn(stop(p), 'src/a.js', 'src/moved.js');
+  fs.rmSync(path.join(p.dir, 'src/a.js'));
+  write(p.dir, { 'src/moved.js': 'let b = 2;\n' });
+  blockedOn(stop(p), 'src/moved.js', 'src/a.js');
+});
+
+test('a session saved by an older version, or whose files were too many to read, still loads', () => {
+  const p = dirtyStart({ 'src/user.js': 'let u = 2;\n' });
+  const state = rt.readJson(session(p), null);
+  const st = fs.statSync(path.join(p.dir, 'src/user.js'));
+  rt.writeJson(session(p), { ...state, baseline: { ...state.baseline, seen: { 'src/user.js': `${st.size}:${st.mtimeMs}` } } });
+  write(p.dir, { 'notes.md': 'x\n' });
+  assert.equal((stop(p).json || {}).decision, undefined, 'size and time stand in for the text');
+  write(p.dir, { 'src/user.js': 'let user = 3;\n' });
+  blockedOn(stop(p), 'src/user.js');
+  rt.writeJson(session(p), { ...state, baseline: { head: state.baseline.head, dirty: state.baseline.dirty } });
+  const r = stop(p);
+  assert.equal(r.code, 0);
+  assert.equal((r.json || {}).decision, undefined, 'with nothing to compare, the file stays left out');
+  assert.doesNotMatch(JSON.stringify(r.json), /crashed/);
+});

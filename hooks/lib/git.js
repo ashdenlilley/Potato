@@ -189,8 +189,38 @@ function committedSince(root, base, sinceIso) {
   return new Set(r.out.split(/[\0\n]/).filter(Boolean));
 }
 
+// Content hash, for "has this file changed since". Size and time stand in for the content of a large file, or of
+// any file when `quick`; a ':' tells the two apart.
+function hashFile(file, quick) {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile()) return 'gone'; // a submodule, or a link to something that cannot be read to its end
+    if (quick || st.size > 5 * 1024 * 1024) return `${st.size}:${st.mtimeMs}`;
+    return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
+  } catch {
+    return 'gone';
+  }
+}
+
+// What is uncommitted now, less the paths in `except`, and what each file held. This runs while the human waits
+// for the session or the prompt, so files are read for half a second at most and the rest go by size and time.
+function uncommitted(root, except) {
+  const skip = new Set(except);
+  const dirty = status(root).map((s) => s.path).filter((p) => !skip.has(p));
+  const until = Date.now() + 500;
+  return { dirty, seen: Object.fromEntries(dirty.map((p) => [p, hashFile(path.join(root, p), Date.now() > until)])) };
+}
+
+// Whether a file uncommitted at the baseline is still as it was then. One with no record of what it held (the
+// session was saved by an older version, or the checks themselves write the file) stays left out.
+function untouched(root, baseline, rel) {
+  if (!baseline.seen || !Object.hasOwn(baseline.seen, rel)) return true;
+  const was = baseline.seen[rel];
+  return was === hashFile(path.join(root, rel), was.includes(':'));
+}
+
 // What this session could have produced: files it edited, files changed in the working tree, and files in
-// commits made since it started. Not the user's earlier edits, not a teammate's pull.
+// commits made since it started. Not the user's earlier edits while they stay as they were, not a teammate's pull.
 // env: as for changedSince.
 function sessionChanges(root, state, touched, env) {
   const baseline = (state && state.baseline) || {};
@@ -199,7 +229,7 @@ function sessionChanges(root, state, touched, env) {
   const preexisting = new Set((baseline.dirty || []).filter((p) => !touched.includes(p)));
   const working = new Set(status(root).map((s) => s.path));
   const committed = repo ? committedSince(root, baseline.head, state && state.startedAt) : new Set();
-  return changed.filter((c) => !preexisting.has(c.path) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
+  return changed.filter((c) => !(preexisting.has(c.path) && untouched(root, baseline, c.path)) && (!repo || working.has(c.path) || committed.has(c.path) || committed.has(c.from) || touched.includes(c.path)));
 }
 
 // Lines added and deleted by each moved file, as git counts them against the path it came from:
@@ -330,4 +360,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, moveStats, createdFiles, withMoveIndex, committedSince, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, moveStats, createdFiles, withMoveIndex, committedSince, hashFile, uncommitted, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };

@@ -341,15 +341,19 @@ function logEvent(root, event) {
 }
 
 function readEvents(root) {
+  let text;
   try {
-    return fs
-      .readFileSync(path.join(stateDir(root), 'events.jsonl'), 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((l) => JSON.parse(l));
+    text = fs.readFileSync(path.join(stateDir(root), 'events.jsonl'), 'utf8');
   } catch {
     return [];
   }
+  return text.split('\n').flatMap((l) => {
+    try {
+      return [JSON.parse(l)];
+    } catch {
+      return []; // the empty last line, or a line cut short by a crash
+    }
+  });
 }
 
 // Drops events older than `days`, and lines cut short by a crash. Entries are appended in time order, so a file

@@ -160,5 +160,5 @@ On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are
 - **The report is checked for its labels, not its truth.** The gate can see that `Verified:` is there, not that what follows is accurate. That is what you read.
 - **It starts from your baseline.** If the checks are red before the agent begins, the gate holds the agent to fixing them. Run `potato doctor` first, or set `gate.preexisting` to `"report"`.
 - **Edits made by subagents are checked as they happen, but the gate runs once**, when the main agent stops.
-- **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Your earlier uncommitted work and commits that arrive by pull are left out. If Potato was enabled partway through a session, it measures from that point and says so.
+- **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Commits that arrive by pull are left out, and so is your earlier uncommitted work until something changes those files again. If Potato was enabled partway through a session, it measures from that point and says so.
 - **Claude Code only.** The hook logic in `hooks/lib/` has little that is specific to it beyond the shapes of hook input and output.

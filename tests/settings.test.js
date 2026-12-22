@@ -317,3 +317,17 @@ test('config: doctor says the checks ran on defaults and does not call that gree
   assert.match(r.err, /ran green on potato's defaults, not on the project's settings/);
   assert.doesNotMatch(r.out, /All green/);
 });
+
+test('preexisting=report: a leftover file the baseline run rewrites is not taken for the agent\'s work', () => {
+  const p = project({ 'chk.js': "require('fs').writeFileSync('out.js', `let t = ${Date.now()};\\n`);\n", 'src/a.js': '1\n' });
+  config(p, { tdd: { enabled: true }, gate: { preexisting: 'report' }, checks: [{ name: 'unit', kind: 'test', run: 'node chk.js' }] });
+  commitAll(p);
+  write(p.dir, { 'out.js': 'let t = 0;\n' });
+  start(p);
+  baselineDone(p);
+  // Each gate runs the check, so by the second one it has written the file again.
+  for (const text of ['2\n', '3\n']) {
+    write(p.dir, { 'src/a.js': text });
+    assert.match(stop(p).json.reason, /no test changed: src\/a\.js\n/);
+  }
+});
