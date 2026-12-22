@@ -236,8 +236,9 @@ test('size: a moved file counts the lines changed in it, so moving a large file 
 
 test('size: hundreds of long paths are counted, not lost to the length of a command line', () => {
   const git = require('../hooks/lib/git');
-  // 200 paths of about 200 characters: 40,000 characters, more than a Windows command line holds.
-  const dir = `d${'x'.repeat(190)}`;
+  // 200 paths of about 180 characters: 36,000 characters, more than a Windows command line holds, each path
+  // short of MAX_PATH under a long temp directory too.
+  const dir = `d${'x'.repeat(170)}`;
   const files = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`src/${dir}/f${String(i).padStart(3, '0')}.js`, `exports.a = ${i};\nexports.b = 1;\nexports.c = 2;\n`]));
   const p = project(files);
   const base = sh(p.dir, 'git', ['rev-parse', 'HEAD']).trim();

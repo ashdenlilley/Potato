@@ -48,7 +48,7 @@ test('a hook that crashes tells the human instead of failing silently', () => {
 });
 
 test('before the first commit, editing a staged file still triggers the gate', () => {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-nohead-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-nohead-')));
   const p = { dir, state: fs.mkdtempSync(path.join(os.tmpdir(), 'potato-state-')), sid: 's1' };
   write(dir, { 'a.js': '1\n' });
   sh(dir, 'git', ['init', '-q']);
