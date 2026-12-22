@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The agent no longer waits for a yes to its test seams.** Since 0.7.0 every prompt in an ordinary session told it to get the human's yes before coding, which stalled unattended work. It now names its seams and carries on.
+  - `"tdd": { "confirm": true }` in `.potato/config.json` brings the wait back. A value that is not `true` or `false` is named to the human and ignored.
+  - The Stop gate still refuses a logic change with no test change in both settings. The loop never waits.
+
 ## 0.7.0 (2026-12-10)
 
 - **Test-first, on by default.** Adapted from Matt Pocock's `tdd` skill. `"tdd": { "enabled": false }` in `.potato/config.json` turns all of it off.
