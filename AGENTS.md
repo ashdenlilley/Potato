@@ -1,6 +1,6 @@
 # potato
 
-A Claude Code hook plugin. README.md explains what it does and why; this file is only the map.
+A Claude Code hook plugin. README.md says what it does, for someone deciding whether to install; docs/ is the reference and CONTRIBUTING.md the development notes. This file is only the map.
 
 - `hooks/hooks.json` wires events to one script each in `hooks/`. Shared logic is in `hooks/lib/`, used by both the hooks and the CLI in `cli/potato.js`. The CLI is not on PATH: a message that names a command gets it from `hooks/lib/command.js`, a skill or agent spells it with `${CLAUDE_PLUGIN_ROOT}`.
 - `hooks/lib/rules.js` is copied into user repositories by `potato init` as their CI runner, which is why it imports nothing but Node built-ins (a test holds that).
