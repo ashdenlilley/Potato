@@ -7,6 +7,7 @@ const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
 const ledger = require('./lib/ledger');
 const loop = require('./lib/loop');
+const { potato } = require('./lib/command');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
 const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
@@ -49,7 +50,7 @@ rt.run(async () => {
       const pid = loop.spawnDriver(root);
       return tell(
         `potato loop (indestructible) started on branch ${r.loop.branch}, driver pid ${pid}. Each cycle runs in a fresh headless session with bypassPermissions. ` +
-          `Log: ${loop.logFile(root)}. Stop it with /potato loop off or \`potato loop stop\`.`
+          `Log: ${loop.logFile(root)}. Stop it with /potato loop off or \`${potato('loop stop')}\`.`
       );
     }
     rt.emitContext('UserPromptSubmit', `POTATO LOOP STARTED (fragile) on branch ${r.loop.branch}. Tell the human in one line that it runs until /potato loop off, then begin.\n\n${loop.prompt(r.loop)}`);
@@ -101,7 +102,7 @@ rt.run(async () => {
     const deferred = ledger.openCorrection(root, sid, prompt, true);
     rt.logEvent(root, { sid, type: 'correction', id: deferred.id, deferred: true });
     tell(
-      `potato: this reads as a correction (${deferred.id}). Apply it now. It is logged in .potato/backlog/ and will be turned into a check in a later run, so do not promote it in this session. Not a correction? \`potato ledger dismiss ${deferred.id}\`.`
+      `potato: this reads as a correction (${deferred.id}). Apply it now. It is logged in .potato/backlog/ and will be turned into a check in a later run, so do not promote it in this session. Not a correction? \`${potato(`ledger dismiss ${deferred.id}`)}\`.`
     );
     return;
   }
@@ -113,11 +114,11 @@ rt.run(async () => {
       `potato: this reads as a correction (${entry.id}). Apply it, then make it impossible to repeat.`,
       'Try each layer in order and stop at the first that holds it:',
       '1 codebase: can a type, API change or refactor make the wrong version unwritable?',
-      '2 static: can a lint rule or test fail on it? Quick ban: `potato rule add --id <id> --pattern "<regex>" --paths "<glob>" --message "<what to do instead>" --bad "<a line it must catch>"`. Rules only fail newly written lines, so do not exempt files that still have the old pattern.',
+      `2 static: can a lint rule or test fail on it? Quick ban: \`${potato('rule add --id <id> --pattern "<regex>" --paths "<glob>" --message "<what to do instead>" --bad "<a line it must catch>"')}\`. Rules only fail newly written lines, so do not exempt files that still have the old pattern.`,
       '3 verification: can a runtime check or script prove it each time?',
       '4 prose: only if it is judgment no check can express.',
-      `Then record it: \`potato ledger resolve ${entry.id} --layer <layer> --ref <file|rule:id> --lesson "<one line>"\`.`,
-      `Not a correction? \`potato ledger dismiss ${entry.id}\`.`,
+      `Then record it: \`${potato(`ledger resolve ${entry.id} --layer <layer> --ref <file|rule:id> --lesson "<one line>"`)}\`.`,
+      `Not a correction? \`${potato(`ledger dismiss ${entry.id}`)}\`.`,
     ].join('\n')
   );
 });

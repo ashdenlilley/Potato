@@ -73,7 +73,7 @@ test('init and doctor: an older vendored runner is named and refreshed; a newer 
   assert.doesNotMatch(fs.readFileSync(runner, 'utf8'), /RUNNER = '[0-9]/, 'the fixture really is unmarked');
   const old = doctor();
   assert.equal(old.code, 0, 'a green baseline stays green');
-  assert.match(old.out, new RegExp(`${STALE.source} a potato from before 0\\.6\\.13; this plugin's is ${version.replace(/\./g, '\\.')}[\\s\\S]*run \`potato init\``));
+  assert.match(old.out, new RegExp(`${STALE.source} a potato from before 0\\.6\\.13; this plugin's is ${version.replace(/\./g, '\\.')}[\\s\\S]*run \`node "[^"]+/cli/potato\\.js" init\``));
   // An older marked copy, with Windows line endings.
   fs.writeFileSync(runner, src.replace(/^const RUNNER = .*$/m, "const RUNNER = '0.0.1';").split('\n').join('\r\n'));
   assert.match(doctor().out, /from potato 0\.0\.1;/);
@@ -131,7 +131,7 @@ test('summary --publish appends blocks to the configured Notion page, and only w
   const page = 'https://www.notion.so/acme/Plain-Title-0123456789abcdef0123456789abcdef?pvs=4';
   const run = (extra) =>
     new Promise((resolve) => {
-      const c = spawn(process.execPath, [path.join(ROOT, 'bin', 'potato'), 'summary', '--publish'], {
+      const c = spawn(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), 'summary', '--publish'], {
         cwd: p.dir,
         env: { ...process.env, POTATO_STATE_DIR: p.state, POTATO_NOTION_API: api, NOTION_TOKEN: '', ...extra },
       });

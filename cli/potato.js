@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// potato CLI. On PATH inside Claude Code's Bash tool while the plugin is enabled.
+// potato CLI. Run by path (hooks/lib/command.js); nothing puts it on PATH.
 // Everything here only ever strengthens: rules can be added, not removed; lessons recorded, not erased.
 
 const fs = require('fs');
@@ -19,8 +19,11 @@ const deps = require(path.join(lib, 'deps'));
 const lintgaps = require(path.join(lib, 'lintgaps'));
 const reuse = require(path.join(lib, 'reuse'));
 const loop = require(path.join(lib, 'loop'));
+const { potato } = require(path.join(lib, 'command'));
 
 const HELP = `potato: push every fix up the pyramid.
+
+Run every command below as:  ${potato('<command>')}
 
   potato status                         mode, detected checks, gaps, ledger
   potato doctor                         run every gate check once, as the gate runs them, and report. The gate
@@ -114,9 +117,9 @@ function cmdDoctor(root) {
   if (cfg.error) console.error(`potato: ${cfg.error}. The checks below use potato's defaults for those settings.`);
   // Said before the checks run: it holds whether or not there are any.
   const stale = rules.staleRunner(root);
-  if (stale) console.log(`gap: ${stale.message}`);
+  if (stale) console.log(`gap: ${stale.message.replace('potato init', () => potato('init'))}`);
   const plan = detect.resolve(root, cfg);
-  if (!plan.checks.length) fail('no checks detected. Add them under "checks" in .potato/config.json (potato init creates it).');
+  if (!plan.checks.length) fail(`no checks detected. Add them under "checks" in .potato/config.json (\`${potato('init')}\` creates it).`);
   let red = 0;
   const green = [];
   const before = git.isRepo(root) ? git.fingerprint(root, []) : null;
@@ -227,7 +230,7 @@ function cmdInit(root) {
   if (!plan.checks.length) console.log('  { "name": "test", "kind": "test", "run": "<command>" }   kinds: lint, types, test, verify');
   for (const g of plan.gaps) console.log(`  gap: ${g}`);
   console.log('\nCI (so the rules hold for humans and other tools too):\n  node .potato/check.js --base origin/main');
-  console.log('Next: `potato doctor` to confirm the baseline is green, then commit .potato/.');
+  console.log(`Next: \`${potato('doctor')}\` to confirm the baseline is green, then commit .potato/.`);
 }
 
 function cmdRule(root, sub, flags) {
@@ -240,7 +243,7 @@ function cmdRule(root, sub, flags) {
     if (loaded.error) fail(`${loaded.error}\nThose rules do not run.`);
     return;
   }
-  if (sub !== 'add') fail('usage: potato rule add|list (rules are removed by a human editing .potato/rules.json)');
+  if (sub !== 'add') fail(`usage: ${potato('rule add|list')} (rules are removed by a human editing .potato/rules.json)`);
   if (loaded.error) fail(`.potato/rules.json does not parse into rules that can all run (${loaded.error.replace(/^\.potato\/rules\.json: /, '')}). Fix it by hand first; it will not be overwritten.`);
   // loadRules has read and checked it, so it parses.
   const data = fs.existsSync(file) ? rules.parseRules(fs.readFileSync(file, 'utf8')) : { rules: [] };
@@ -282,9 +285,9 @@ function cmdRule(root, sub, flags) {
     for (const f of rules.listTracked(root) || []) {
       if (rules.ruleApplies(rule, f)) backlog += rules.allLines(root, f).filter((l) => re.test(l.text)).length;
     }
-    if (backlog) console.log(`Backlog: ${backlog} existing line(s) already match. New code is stopped now; clean up the old with \`potato check --all\`.`);
+    if (backlog) console.log(`Backlog: ${backlog} existing line(s) already match. New code is stopped now; clean up the old with \`${potato('check --all')}\`.`);
   }
-  console.log(`Record the lesson:  potato ledger resolve <id> --layer static --ref rule:${rule.id} --lesson "..."`);
+  console.log(`Record the lesson:  ${potato(`ledger resolve <id> --layer static --ref rule:${rule.id} --lesson "..."`)}`);
 }
 
 function cmdLedger(root, sub, pos, flags) {
@@ -301,13 +304,13 @@ function cmdLedger(root, sub, pos, flags) {
     return;
   }
   if (sub === 'dismiss') {
-    if (!pos[0]) fail('usage: potato ledger dismiss <id>');
+    if (!pos[0]) fail(`usage: ${potato('ledger dismiss <id>')}`);
     return console.log(ledger.dismiss(root, pos[0]) ? `Dismissed ${pos[0]}.` : `No open correction ${pos[0]}.`);
   }
   if (sub === 'resolve' || sub === 'add') {
     const id = sub === 'resolve' ? pos[0] : undefined;
-    if (sub === 'resolve' && !id) fail('usage: potato ledger resolve <id> --layer ... --lesson "..." [--ref ...]');
-    if (id && !ledger.listOpen(root).concat(ledger.listBacklog(root)).some((e) => e.id === id)) fail(`no open correction ${id}. Use \`potato ledger add\` for a lesson with no id.`);
+    if (sub === 'resolve' && !id) fail(`usage: ${potato('ledger resolve <id> --layer ... --lesson "..." [--ref ...]')}`);
+    if (id && !ledger.listOpen(root).concat(ledger.listBacklog(root)).some((e) => e.id === id)) fail(`no open correction ${id}. Use \`${potato('ledger add')}\` for a lesson with no id.`);
     const r = ledger.resolve(root, {
       id,
       layer: flags.layer,
@@ -319,7 +322,7 @@ function cmdLedger(root, sub, pos, flags) {
     console.log(`Recorded ${r.entry.id} at layer "${r.entry.layer}" in .potato/ledger/. Commit it with the change.`);
     return;
   }
-  fail('usage: potato ledger resolve|add|dismiss|open|list');
+  fail(`usage: ${potato('ledger resolve|add|dismiss|open|list')}`);
 }
 
 function cmdDebt(root, sub, pos, flags) {
@@ -329,7 +332,7 @@ function cmdDebt(root, sub, pos, flags) {
     return console.log(`Recorded ${r.entry.id} in .potato/debt/. Commit it with the change so the shortcut is visible in review.`);
   }
   if (sub === 'pay') {
-    if (!pos[0]) fail('usage: potato debt pay <id>');
+    if (!pos[0]) fail(`usage: ${potato('debt pay <id>')}`);
     return console.log(ledger.payDebt(root, pos[0]) ? `Paid ${pos[0]}. Commit the removal with the fix.` : `No debt entry ${pos[0]}.`);
   }
   if (sub === 'list' || !sub) {
@@ -338,7 +341,7 @@ function cmdDebt(root, sub, pos, flags) {
     for (const d of all) console.log(`${d.id}  ${d.date}  ${d.what}${d.ref ? `  (${d.ref})` : ''}\n    fix: ${d.upgrade}`);
     return;
   }
-  fail('usage: potato debt add|list|pay');
+  fail(`usage: ${potato('debt add|list|pay')}`);
 }
 
 function cmdProse(root) {
@@ -405,7 +408,7 @@ async function cmdLoop(root, sub, flags) {
   }
   if (sub === 'run') {
     const cur = loop.active(root);
-    if (cur && cur.kind !== 'indestructible') fail(`a ${cur.kind} loop is running in a session; end it with \`potato loop stop\` first.`);
+    if (cur && cur.kind !== 'indestructible') fail(`a ${cur.kind} loop is running in a session; end it with \`${potato('loop stop')}\` first.`);
     if (!cur) {
       const r = loop.start(root, { kind: 'indestructible', goal: typeof flags.goal === 'string' ? flags.goal : '' });
       if (r.error) fail(r.error);
@@ -415,7 +418,7 @@ async function cmdLoop(root, sub, flags) {
     if (error) fail(error);
     return;
   }
-  if (sub && sub !== 'status') fail('usage: potato loop run [--goal "<goal>"] | stop | status');
+  if (sub && sub !== 'status') fail(`usage: ${potato('loop run [--goal "<goal>"] | stop | status')}`);
   console.log(loop.describe(loop.load(root)));
 }
 
@@ -435,7 +438,7 @@ async function main() {
   if (cmd === 'size') return cmdSize(root, flags);
   if (cmd === 'summary') return cmdSummary(root, flags);
   if (cmd === 'loop') return cmdLoop(root, pos.shift(), flags);
-  fail(`unknown command "${cmd}". Run \`potato help\`.`);
+  fail(`unknown command "${cmd}". Run \`${potato('help')}\`.`);
 }
 
 main().catch((e) => fail(e && e.message ? e.message : String(e)));

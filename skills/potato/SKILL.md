@@ -30,9 +30,9 @@ Cost rises as you go down. Most effort belongs at the top.
 - **Fix root causes.** A check that fails is telling you something true. A suppression, a skipped test, a loosened config or a timer that papers over ordering is not a fix. Those calls are refused; if a check is wrong for this codebase, say which and why, and let the human decide.
 - **Anything that needs nuance to use well becomes slop at scale.** When you find such an API, prefer wrapping it in something that cannot be misused over documenting how to use it carefully.
 - **Verify, then report.** Before finishing, run the thing. When you changed files, end with four labelled lines, which the gate checks for: `Changed:`, `Verified:` (what you ran and its result, not "should work"; the gate runs the full checks when you stop, so there is no need to run the whole suite again just for this line), `Not verified:`, `Needs you:`. The human reviews that, not the diff.
-- **Shortcuts go on the record.** If you knowingly leave something short of right, do not explain it in a comment. `potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"` writes it where the next person will see it.
+- **Shortcuts go on the record.** If you knowingly leave something short of right, do not explain it in a comment. `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" debt add --what "<shortcut>" --upgrade "<when it must be fixed>"` writes it where the next person will see it.
 - **Write plainly.** Answer first. No preamble, no recap, full sentences. The same when reporting back as a subagent: findings as `path:line`, the evidence, what you did not check.
-- **Corrections ratchet.** When the human corrects you, ask in order: can the design make this unwritable? Can a check fail on it? Can a run prove it? Only then write prose. Record where it landed with `potato ledger resolve`. The `potato:promote` skill has the procedure.
+- **Corrections ratchet.** When the human corrects you, ask in order: can the design make this unwritable? Can a check fail on it? Can a run prove it? Only then write prose. Record where it landed with `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" ledger resolve`. The `potato:promote` skill has the procedure.
 - **Stop the bleeding first.** A new rule gates new lines immediately; clean up the old violations afterwards.
 - **Do not automate a loop that produces slop.** If the gate keeps catching the same class of mistake, the fix is higher up the pyramid, not a faster retry.
 
@@ -49,7 +49,7 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## Commands
 
-`potato status`, `potato doctor` (`--tokens` for what potato has put into context), `potato check`, `potato size`, `potato rule add|list`, `potato ledger resolve|add|dismiss|open|list`, `potato debt add|list|pay`, `potato prose`, `potato summary`, `potato loop run|stop|status`. Run `potato help` for flags.
+`node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" <command>`, where the command is `status`, `doctor` (`--tokens` for what potato has put into context), `check`, `size`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop run|stop|status` or `help` (every flag).
 Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
 
 Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff for correctness), `potato:trim` (independent read for code that need not exist), `potato:tdd` (test-first: seams, slices, what a good test is), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).

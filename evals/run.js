@@ -17,7 +17,7 @@ const TOOLS = ['Bash', 'Edit', 'Write', 'Read', 'Grep', 'Glob'];
 
 // potato with every cost setting turned on.
 const LEAN = { gate: { preexisting: 'report', skipNonCode: true, scope: 'changed' }, ratchet: { promote: 'later' } };
-const PROMOTE_PROMPT = 'Clear the potato corrections backlog: run `potato ledger open`, then promote each entry to the highest layer that holds it and record it, following the potato:promote skill.';
+const PROMOTE_PROMPT = 'Clear the potato corrections backlog, following the potato:promote skill: list the open corrections, then promote each to the highest layer that holds it and record it.';
 
 function args() {
   const a = process.argv.slice(2);

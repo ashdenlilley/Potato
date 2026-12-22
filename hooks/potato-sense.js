@@ -4,6 +4,7 @@
 
 const path = require('path');
 const rt = require('./lib/runtime');
+const { potato } = require('./lib/command');
 const git = require('./lib/git');
 const rules = require('./lib/rules');
 const detect = require('./lib/detect');
@@ -53,7 +54,7 @@ rt.run(async () => {
   if (isProse && grew) {
     const n = rules.allLines(root, rel).length;
     const over = n > cfg.prose.budget ? ` It is now ${n} lines, over the ${cfg.prose.budget}-line budget.` : '';
-    nudge = `potato: ${rel} is prose, layer 4. Every line is re-read on every task and can still be missed.${over} If what you added is a rule with no exceptions, make it a check (\`potato rule add\`, a lint rule, a type, a test) and delete the line. Keep prose for judgment only.`;
+    nudge = `potato: ${rel} is prose, layer 4. Every line is re-read on every task and can still be missed.${over} If what you added is a rule with no exceptions, make it a check (\`${potato('rule add')}\`, a lint rule, a type, a test) and delete the line. Keep prose for judgment only.`;
   }
 
   if (!sections.length && !nudge) return;

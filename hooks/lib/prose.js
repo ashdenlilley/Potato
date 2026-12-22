@@ -72,7 +72,7 @@ function lint(root, cfg, only) {
         if (first && report) findings.push({ file, line: n, id: 'duplicate', message: `Same line as ${first}. Say it once.` });
         else if (!first) seen.set(norm, `${file}:${n}`);
         if (RULE_WORDS.test(raw) && report)
-          findings.push({ file, line: n, id: 'checkable', message: `Reads as a hard rule. Could a type, lint rule, test or \`potato rule add\` hold it instead? "${raw.trim().slice(0, 90)}"` });
+          findings.push({ file, line: n, id: 'checkable', message: `Reads as a hard rule. Could a type, lint rule, test or potato rule hold it instead? "${raw.trim().slice(0, 90)}"` });
       }
     });
     if (lines.length > cfg.prose.budget && report)

@@ -17,6 +17,7 @@ const asked = require('./lib/asked');
 const reuse = require('./lib/reuse');
 const humanNotes = require('./lib/notes');
 const loop = require('./lib/loop');
+const { potato } = require('./lib/command');
 const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
@@ -183,7 +184,7 @@ async function gate(input, root, sid, cfg, looping) {
             `logic changed with no test changed: ${logic.slice(0, 8).join(', ')}${logic.length > 8 ? ', …' : ''}\n` +
             `Write the failing test this change should have started from, at a seam ${cfg.tdd.confirm && !looping ? 'the human agreed' : 'you named'}, and see it pass.\n` +
             'If no test can hold it (a rename, a pure refactor, generated code), put that on the record instead:\n' +
-            '  potato debt add --what "no test: <why>" --upgrade "<when it needs one>"',
+            `  ${potato('debt add --what "no test: <why>" --upgrade "<when it needs one>"')}`,
         });
     }
     if (nonCodeOnly) notes.push('only non-code files changed since the last green gate, so lint, types and tests were not re-run.');
@@ -257,8 +258,8 @@ async function gate(input, root, sid, cfg, looping) {
       body:
         open.map((e) => `${e.id}: "${e.prompt.replace(/\s+/g, ' ').slice(0, 140)}"`).join('\n') +
         '\nPromote each to the highest layer that holds it, then record it:\n' +
-        '  potato ledger resolve <id> --layer codebase|static|verification|prose|human --ref <file|rule:id> --lesson "<one line>"\n' +
-        'or, if it was not a correction:  potato ledger dismiss <id>',
+        `  ${potato('ledger resolve <id> --layer codebase|static|verification|prose|human --ref <file|rule:id> --lesson "<one line>"')}\n` +
+        `or, if it was not a correction:  ${potato('ledger dismiss <id>')}`,
     });
   }
 
@@ -425,7 +426,7 @@ function unreadConfig(root, sid, cfg, res) {
   const { error } = rules.loadRules(root);
   if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
   const stale = rules.staleRunner(root);
-  if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message}`]);
+  if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message.replace('potato init', () => potato('init'))}`]);
   if (!said.length) return;
   // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };

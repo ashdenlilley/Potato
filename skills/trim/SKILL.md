@@ -7,7 +7,7 @@ license: MIT
 
 Less code is cheaper to review and leaves less for the next agent to copy. This is a separate pass from correctness review: it asks only "does this need to exist?".
 
-1. Run `potato size` (add `--base <ref>` to measure a branch) and note the numbers.
+1. Run `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" size` (add `--base <ref>` to measure a branch) and note the numbers.
 
 2. Launch the `potato:trimmer` subagent with the base to diff against and the original request in the user's words. It is read-only and reports a list of cuts with the lines each saves.
 
@@ -17,6 +17,6 @@ Less code is cheaper to review and leaves less for the next agent to copy. This 
 
 5. Stop. The gate re-runs the checks on the trimmed tree; if something goes red, the cut was wrong, so restore it.
 
-Report: lines before and after from `potato size`, the cuts applied, and the cuts rejected with the reason.
+Report: lines before and after from the same command, the cuts applied, and the cuts rejected with the reason.
 
 If a cut reveals a pattern (the same unneeded abstraction keeps appearing), that is a lesson for the ratchet: `potato:promote` can turn it into a rule.

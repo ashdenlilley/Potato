@@ -260,7 +260,7 @@ test('ratchet: a correction opens, blocks the stop, and resolving it writes a co
   assert.equal(say(p, "don't use timers to fix ordering").json, null, 'first prompt is a request, not a correction');
   const c = say(p, "no, don't use setTimeout to fix ordering bugs");
   const id = ctx(c).match(/c-[0-9a-f]{6}/)[0];
-  assert.match(ctx(c), /potato rule add/);
+  assert.match(ctx(c), /potato\.js" rule add/);
 
   const blocked = stop(p);
   assert.equal(blocked.json.decision, 'block');
@@ -361,7 +361,7 @@ test('tdd gate: a logic change with no test change blocks; a test, or a "no test
   write(p.dir, { 'src/a.js': 'exports.a = 2;\n' });
   const red = stop(p);
   assert.equal(red.json.decision, 'block');
-  assert.match(red.json.reason, /✗ tdd[\s\S]*src\/a\.js[\s\S]*potato debt add --what "no test: /);
+  assert.match(red.json.reason, /✗ tdd[\s\S]*src\/a\.js[\s\S]*potato\.js" debt add --what "no test: /);
   assert.equal(cli(p, ['debt', 'add', '--what', 'no test: a constant changed, nothing branches on it', '--upgrade', 'when a.js gains logic']).code, 0);
   assert.notEqual((stop(p).json || {}).decision, 'block', 'the exception is on the record');
   write(p.dir, { 'src/a.js': 'exports.a = 3;\n' });
