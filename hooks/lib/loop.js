@@ -13,6 +13,7 @@ const { spawn, spawnSync } = require('child_process');
 const rt = require('./runtime');
 const git = require('./git');
 const { CLI } = require('./command');
+const { killTree } = require('./tree');
 
 const PHASES = ['research', 'challenge', 'build', 'audit'];
 // Seams is phase 0 in the notes, so the four notes every loop writes keep their numbers whether tdd is on or off.
@@ -370,7 +371,7 @@ function session(root, loop) {
     child.stdin.on('error', () => {});
     child.stdin.end(prompt(loop));
     // Through a shell, killing the child would only kill cmd.exe; take the whole tree.
-    const kill = () => (shell ? spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F']) : child.kill());
+    const kill = () => (shell ? killTree(child.pid) : child.kill());
     const timer = setTimeout(kill, SESSION_MS);
     child.stdout.on('data', (d) => (out += d));
     child.stderr.on('data', () => {});
