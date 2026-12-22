@@ -1,0 +1,164 @@
+# How Potato works
+
+In these pages `potato <command>` stands for `node "<plugin>/cli/potato.js" <command>`. [Commands](commands.md#the-command-line-tool) says where `<plugin>` is.
+
+- [The pyramid](#the-pyramid)
+- [Layer by layer](#layer-by-layer)
+- [The gate](#the-gate)
+- [The guard](#the-guard)
+- [Modes](#modes)
+- [The ratchet](#the-ratchet)
+- [Debt](#debt)
+- [What the agent reads](#what-the-agent-reads)
+- [The status line and the band](#the-status-line-and-the-band)
+- [Limits](#limits)
+
+## The pyramid
+
+```
+        cost
+         │   ┌───────────────────────────────────────┐
+         │    \            codebase                  /   api design, architecture, refactoring
+         │     \──────────────────────────────────  /
+         │      \       static analysis           /     lints, types, compilers, tests, ci
+         │       \──────────────────────────────/
+         │        \       verification         /        formal, runtime
+         │         \────────────────────────  /
+         │          \        prose          /           rules, skills, AGENTS.md
+         │           \────────────────────/
+         ▼            \   human review   /
+                       \───────────────/
+```
+
+The top is wide because that is where the effort belongs. A type or a lint rule is written once and then runs on every change. A line in AGENTS.md has to be read, understood and followed on every task, and is over-applied or missed. A human reading every diff is the most expensive check there is.
+
+The rule the plugin automates: **when you correct your agent, turn the correction into a deterministic check instead of another line of instructions.**
+
+## Layer by layer
+
+| Layer | Where | What happens |
+|---|---|---|
+| Codebase | `SessionStart`, the `promote` and `audit` skills | The agent is told to make mistakes unwritable first (types, one paved path, deleting the bad example others would copy). It gets a compact map of where code lives and is asked to reuse before it writes. |
+| Codebase | `PreToolUse` | Adding a dependency asks you first. See [the guard](#the-guard). |
+| Static analysis | `PostToolUse` on every edit | Your linter runs on the edited file (ESLint or Biome, Ruff, `go vet`) along with the project's potato rules. A failure goes straight back to the agent. Silent when clean. A linter that cannot run or takes over 20 seconds is skipped, and the gate is the backstop. |
+| Static analysis | `Stop` | [The gate](#the-gate). |
+| Static analysis | `PreToolUse` | [The guard](#the-guard) refuses suppressions and skipped tests. |
+| Verification | `Stop` | Any `verify` command you configure (end-to-end, smoke run, property tests) is part of the gate. |
+| Prose | `SessionStart`, `PostToolUse` | One short injection instead of a rules file. Instruction files are linted like code: a dead file reference or a duplicated line comes back on edit. Growing CLAUDE.md or AGENTS.md gets a nudge to make the line a check instead. |
+| Human review | `Stop`, `SessionEnd` | The end-of-task report, notes for you, one reviewer subagent on a large change, and opt-in [Notion summaries](configuration.md#notion-summaries). |
+| Context | `PostToolUse` on Bash and PowerShell, `SubagentStart`, `PreCompact` | Long successful output is folded. Subagents are asked for compact reports. Across a compaction, the files changed, the last gate result and open corrections are handed to the summary and read back from disk afterwards. |
+
+A hook that crashes exits cleanly and tells you that its checks did not run. It never wedges the session.
+
+## The gate
+
+When the agent stops, the gate looks at what changed in the session. If nothing changed, it does nothing. Otherwise:
+
+1. It scans the lines added for the project's potato rules and for new suppressions.
+2. It runs lint and types. Tests run once those are green, and `verify` commands once the tests are green.
+3. If anything is red, the agent is sent back with the failures. Output is trimmed to the useful head and tail, with the full log on disk.
+
+**What it runs.** By default a docs-only change runs nothing. The first gate of a session runs every check in full, and stays full until the suite has been green once. Later gates run the linter on changed files and the tests related to them. After five scoped green gates the next one is full. A check that `potato doctor` ran green on an unchanged tree is reused. Each of these is [a setting](configuration.md#cost-settings).
+
+**When it gives up.** The agent gets five attempts per turn (`gate.maxAttempts`). Then the gate releases and tells you the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as [debt](#debt). It does not re-run on a tree it has already verified. When the same failures come back after a change, the agent is told so once, with where to look.
+
+**What it asks for once green.**
+
+- *The report.* After a turn that changed files, the final message must contain `Changed:`, `Verified:`, `Not verified:` and `Needs you:`. If it does not, the agent is asked for it, twice at most, and then you are told. Not in `advise` mode or inside a loop. `report.required: false` turns it off.
+- *The reviewer.* A change of 400 lines or more is sent to the independent `potato:reviewer` subagent once per session. `review.suggestAtLines: 0` turns that off.
+
+**What it tells you.** One line with the checks, the time and the size of the change. `potato size` gives the agent the same size figures. Changed check config, deleted tests and new dependencies are called out; in `strict` mode they block unless your prompt asked for them. These are mentioned once and never block: assertions changed in existing tests, a new test with no assertion, source files deleted, debugger statements, and `.orig`, `.rej`, `.bak`, `.tmp` or `~` files left behind.
+
+**Test-first** adds one more check here: a logic change needs a test change. See [the loop and test-first](loop-and-test-first.md#test-first).
+
+## The guard
+
+The guard reads each edit and shell command before it runs. Commands run through the PowerShell tool are read by the same rules as Bash ones.
+
+| The agent tries to | `gate` mode |
+|---|---|
+| Add `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(`, `.only(` or similar | Refused. Each marker only counts in its own language, and moving a line that already had one is not adding one. |
+| Skip the commit hooks (`--no-verify`, `HUSKY=0`, `core.hooksPath`) | Refused. |
+| Change an existing lint, type, test or CI config file, by an edit or by a shell command (a redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, an inline script) | Asks you. |
+| Delete a test file | Asks you. |
+| Add a dependency with an edit to `package.json`, `pyproject.toml`, `requirements*.txt` or `.in`, `Cargo.toml` or `go.mod`, or with an install command such as `npm install x`, `pip install x`, `cargo add x` or `go get x` | Asks you. Version bumps and plain installs pass. `guard.dependencies: "allow"` turns it off. |
+| Write one of those manifests from the shell | Refused and sent to the edit tools, where what it adds can be read. |
+
+## Modes
+
+`/potato <mode>` switches the current session. Set the project default with `"mode"` in `.potato/config.json`.
+
+| Mode | Edit checks | Stop gate | Weakening a check |
+|---|---|---|---|
+| `off` | none | none | allowed |
+| `advise` | reported | reported, never blocks | warned |
+| `gate` (default) | block | blocks until green | suppressions refused; config edits, test deletions and new dependencies ask you |
+| `strict` | block | blocks until green | all refused, nothing waits for approval. For unattended runs. |
+
+Where a mode says "ask", an interactive session shows you a permission prompt. A headless run (`claude -p`, CI) has nobody to ask, so the call is refused and the agent reports what it needed.
+
+**Your prompt is an approval.** If the prompt for the turn asks for the thing by name, nothing more is asked, in `gate` or `strict`. "Remove `export_v1` and its tests" allows the test files to be deleted. "Turn on bugbear in `ruff.toml`" allows that file to change. "Use python-dateutil" allows that dependency. It lasts for that turn. A file that is only mentioned ("`ruff.toml` is too strict, get CI green") is not approved, and neither is anything after a negation ("do not touch `ruff.toml`"). Suppressions and skipped tests are never approved this way; those are refused unless `guard.allow` permits them.
+
+## The ratchet
+
+When your prompt reads as a correction ("no, don't use timers for that", "I already told you…", "always go through the client"), Potato logs it as `c-xxxxxx`. It tells the agent to apply it and then promote it: try the design, then a check, then a runtime proof, then prose. The agent cannot finish the turn until it records where the lesson landed:
+
+```
+potato rule add --id no-raw-fetch --pattern "\bfetch\(" --paths "src/**/*.ts" --except "src/lib/http/**" \
+  --message "Call the typed client in src/lib/http instead of fetch: it adds auth, retries and error mapping." \
+  --bad "await fetch(url)" --good "await http.get(url)"
+
+potato ledger resolve c-4f2a91 --layer static --ref rule:no-raw-fetch \
+  --lesson "HTTP goes through the typed client, never raw fetch"
+```
+
+- `potato rule add` is the quick way into the static layer for any language: a regex, the paths it applies to, and a message written for the next agent that trips it. `--bad` is required and `--good` is optional. The pattern is proven against a line it must catch before it is saved.
+- Rules gate **newly added lines only**. Existing violations are reported as a backlog (`potato check --all`), so a rule applies to new code at once and cleanup follows.
+- The `--ref` has to exist: a file, a `file:line`, or `rule:<id>`. Recording a lesson as `prose` or `human` requires `--why-not`, the reason no check could hold it.
+- Each lesson is one small JSON file in `.potato/ledger/`, so parallel agents on different branches do not conflict. It includes the first 300 characters of the correction.
+- Detection is deliberately conservative and never looks at the first prompt of a new session. A false positive costs the agent one `potato ledger dismiss`.
+- `ratchet.promote: "later"` postpones the work. See [cost settings](configuration.md#cost-settings).
+
+The ledger gives you one number to watch: the share of lessons held by code or checks rather than by prose or people.
+
+## Debt
+
+A shortcut is a file in `.potato/debt/`, not a comment: `potato debt add --what "<shortcut>" --upgrade "<when it must be fixed>"`. When the gate releases red, that is recorded as debt automatically. `potato debt list` shows it and `potato debt pay <id>` removes an entry once it is fixed.
+
+## What the agent reads
+
+- **At session start**: about 450 words. The pyramid, the order for finding the smallest complete change, the rules of the mode, the report, and the detected checks. Then the map: up to 24 lines of directories, file counts and main file types. `map.enabled: false` or `POTATO_MAP=0` turns the map off.
+- **On every prompt**: the test-first reminder, about 130 tokens. `tdd.enabled: false` turns it off.
+- **On a failure**: what failed, and what to do about it.
+- **Subagents** get a short version. All but Potato's own reviewer and trimmer are asked to report findings as `path:line`, the evidence, and what they did not check.
+- **Folded output.** A successful command whose output exceeds `shrink.maxChars` (default 8000) reaches the model as its head and tail, with a marker naming the file that holds the rest. Failed commands are not folded. A few commands whose non-zero exit is not an error, such as `grep` and `diff`, are folded like any other.
+
+`potato doctor --tokens` reports every character Potato itself put into context, and kept out of it.
+
+## The status line and the band
+
+`/potato:statusline` sets up the status line:
+
+```
+potato gate · ✓ green 2m · $4.12 · ctx 41% · potato +1.3k −12.0k folded tok · 1 correction open · 71% in checks · 2 debt
+```
+
+The cost and context figures are Claude Code's own. `potato +1.3k` is what Potato has put into the context this session, and `−12.0k folded` is what it kept out, at about four characters per token.
+
+On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are drawn as a band above the prompt, with buttons for the reviewer, the trim review and hiding it. `/potato-band` hides or shows it.
+
+## Limits
+
+- **Guards match tool calls, not intent.** An agent can still write a suppression through a shell command, or change check config from a script file the guard cannot read. The gate scans the diff again for suppressions and reports changed config, deleted tests and new dependencies (in `strict` it blocks on them), and the CI runner scans again. A determined agent with a shell is only fully contained by CI and branch protection. Keep a human approving merges.
+- **The gate is scoped after its first green.** The first gate of a session runs everything, which is what catches a suite that was already red. After that, a break in a module the change did not touch is caught by CI's full run, or by the gate's own full run after five scoped greens (`gate.fullEvery`). If you have no CI running the whole suite, set `gate.scope` to `"full"`.
+- **"The same tree" means what git can see.** The gate does not re-run on a tree it has verified, and with `gate.reuse` it accepts what `potato doctor` ran green on that tree. Both compare tracked content and untracked files. A change to an ignored file (`.env`, generated code) between the run and the gate is invisible to them. CI's clean checkout covers that.
+- **The notes are pattern matches.** "Assertions changed", "no assertion" and "left behind" are read from the diff by regular expressions. They miss custom assertion helpers and will sometimes point at a harmless edit, so they are said once to you and never to the agent.
+- **PowerShell and the band have had little live use.** PowerShell commands are checked against recorded commands in `tests/powershell.test.js`, and the band against the engine with `claude plugin test`. Neither has been through the evals.
+- **Green is not correct.** The gate proves the change passes your checks, not that your checks are the right ones. That is what the verification layer, the reviewer and the audit are for.
+- **Correction detection is a heuristic.** It will miss some and flag some. A sentence scoped to the task in hand ("this time", "for now") is never taken as one. `/potato:promote` works on anything you point it at.
+- **Folding hides text.** The marker says where the rest is, and tells the agent to search that file. If an agent needs the middle of a long output and does not look, it will miss it. Raise `shrink.maxChars` or turn it off if that matters.
+- **The report is checked for its labels, not its truth.** The gate can see that `Verified:` is there, not that what follows is accurate. That is what you read.
+- **It starts from your baseline.** If the checks are red before the agent begins, the gate holds the agent to fixing them. Run `potato doctor` first, or set `gate.preexisting` to `"report"`.
+- **Edits made by subagents are checked as they happen, but the gate runs once**, when the main agent stops.
+- **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Your earlier uncommitted work and commits that arrive by pull are left out. If Potato was enabled partway through a session, it measures from that point and says so.
+- **Claude Code only.** The hook logic in `hooks/lib/` has little that is specific to it beyond the shapes of hook input and output.
