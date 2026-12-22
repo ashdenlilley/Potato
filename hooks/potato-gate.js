@@ -64,8 +64,6 @@ async function gate(input, root, sid, cfg, looping, state) {
   const mode = state.mode;
   if (mode === 'off') return { kind: 'off' };
   const baseline = state.baseline;
-  // A late baseline excuses a file only as it was then: changed since, it is this session's work.
-  if (baseline.seen) baseline.dirty = baseline.dirty.filter((p) => !(p in baseline.seen) || baseline.seen[p] === baselineRun.hashFile(path.join(root, p)));
   const base = git.validBase(root, baseline.head);
 
   // In report mode the checks ran once in the background at session start. Files that run left behind
@@ -75,6 +73,8 @@ async function gate(input, root, sid, cfg, looping, state) {
   if (known && known.done && known.clean) {
     if (state.lastGreen === known.fpStart) state.lastGreen = known.fpEnd;
     baseline.dirty = [...new Set((baseline.dirty || []).concat(known.artefacts || []))];
+    // The next check run may write them again, so what they held is no evidence of anything.
+    for (const p of known.artefacts || []) if (baseline.seen) delete baseline.seen[p];
   }
 
   const open = ledger.listOpen(root, sid);
@@ -152,7 +152,7 @@ async function gate(input, root, sid, cfg, looping, state) {
     }
 
     // What changed since the gate last passed, as opposed to since the session began.
-    sums = Object.fromEntries(mine.map((c) => [c.path, c.code === 'D' ? 'gone' : baselineRun.hashFile(path.join(root, c.path))]));
+    sums = Object.fromEntries(mine.map((c) => [c.path, c.code === 'D' ? 'gone' : git.hashFile(path.join(root, c.path))]));
     const verified = state.verified || {};
     const delta = Object.keys(sums).filter((p) => sums[p] !== verified[p]).concat(Object.keys(verified).filter((p) => !(p in sums)));
     const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));

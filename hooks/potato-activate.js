@@ -28,7 +28,7 @@ rt.run(async () => {
         prompts: input.source === 'resume' ? 1 : 0,
         blocks: 0,
         reviewAsked: false,
-        baseline: { head: git.head(root), dirty: git.status(root).map((s) => s.path) },
+        baseline: { head: git.head(root), ...git.uncommitted(root) },
         lastGreen: git.fingerprint(root, []),
       };
   rt.saveSession(root, sid, state);

@@ -18,6 +18,8 @@
 - Local activity older than 90 days is deleted when a session starts.
 - On Windows, a check that times out no longer leaves its test runner and other child processes running.
 - A linter run on an edit that takes too long, and any check or linter that prints too much, no longer leaves its child processes running.
+- A file you had already changed when the session started is now gated once something changes it again. Before, a change made to it through the shell escaped the rules and the test-first check for the whole session.
+- One damaged line in the local activity log no longer makes the summary report no activity at all.
 
 ## 0.7.0 (2026-12-10)
 

@@ -3,7 +3,6 @@
 // those are, the checks run once when the session starts, in the background, and what was already
 // failing is written down. Run as: node baseline.js <root> <session id>
 
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const rt = require('./runtime');
@@ -38,7 +37,7 @@ function trackedPrint(root) {
 function runBaseline(root, sid) {
   const cfg = rt.loadConfig(root);
   const plan = detect.resolve(root, cfg);
-  const before = new Set(git.status(root).map((s) => s.path));
+  const before = git.uncommitted(root).seen;
   const out = { done: false, clean: true, fpStart: git.fingerprint(root, []), startedAt: new Date().toISOString(), checks: {} };
   rt.writeJson(file(root, sid), out);
   const print = trackedPrint(root);
@@ -52,20 +51,10 @@ function runBaseline(root, sid) {
   }
   out.done = true;
   out.fpEnd = git.fingerprint(root, []);
-  out.artefacts = git.status(root).map((s) => s.path).filter((p) => !before.has(p));
+  const after = git.uncommitted(root);
+  out.artefacts = after.dirty.filter((p) => before[p] !== after.seen[p]);
   rt.writeJson(file(root, sid), out);
   return out;
-}
-
-// Content hash, for "has this file changed since".
-function hashFile(file) {
-  try {
-    const st = fs.statSync(file);
-    if (st.size > 5 * 1024 * 1024) return `${st.size}:${st.mtimeMs}`;
-    return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
-  } catch {
-    return 'gone';
-  }
 }
 
 // For a session whose SessionStart never ran (the plugin was enabled partway through): measure from now on, and save
@@ -75,15 +64,15 @@ function hashFile(file) {
 function ensure(root, sid, state) {
   if (state.baseline) return null;
   const touched = rt.readTouched(root, sid);
-  const dirty = git.status(root).map((s) => s.path).filter((p) => !touched.includes(p));
+  const { dirty, seen } = git.uncommitted(root, touched);
   state.startedAt = state.startedAt || new Date().toISOString();
-  state.baseline = { head: git.head(root), dirty, seen: Object.fromEntries(dirty.map((p) => [p, hashFile(path.join(root, p))])) };
+  state.baseline = { head: git.head(root), dirty, seen };
   if (state.lastGreen === undefined) state.lastGreen = touched.length ? null : git.fingerprint(root, touched);
   rt.saveSession(root, sid, state);
   return dirty;
 }
 
-module.exports = { file, load, wait, runBaseline, hashFile, ensure };
+module.exports = { file, load, wait, runBaseline, ensure };
 
 if (require.main === module) {
   try {
