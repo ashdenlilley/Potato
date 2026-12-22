@@ -290,7 +290,7 @@ test('gate: an older vendored runner is told to the human once per session, and 
   // \r first: this file may be checked out with CRLF, and . does not match \r.
   const unmarked = fs.readFileSync(path.join(ROOT, 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '').replace(/^const RUNNER = .*\n/m, '');
   assert.doesNotMatch(unmarked, /RUNNER = '[0-9]/, 'the fixture really is unmarked');
-  const STALE = /potato: \.potato\/check\.js is the rule runner from a potato from before 0\.6\.13; this plugin's is [\d.]+, so CI checks rules differently from the hooks\. For the human: run `potato init`/;
+  const STALE = /potato: \.potato\/check\.js is the rule runner from a potato from before 0\.6\.13; this plugin's is [\d.]+, so CI checks rules differently from the hooks\. For the human: run `node "[^"]+\/cli\/potato\.js" init`/;
   const p = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
   config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
   start(p);
@@ -308,7 +308,7 @@ test('gate: an older vendored runner is told to the human once per session, and 
   const blocked = stop(red);
   assert.equal(blocked.json.decision, 'block');
   assert.match(say(blocked), STALE);
-  assert.doesNotMatch(blocked.json.reason, /check\.js|potato init/, 'never handed to the model');
+  assert.doesNotMatch(blocked.json.reason, /check\.js|potato\.js" init/, 'never handed to the model');
 
   const off = project({ 'src/a.js': 'a\n', '.potato/check.js': unmarked });
   config(off, { mode: 'off', checks: [{ name: 'unit', kind: 'test', run: PASS }] });

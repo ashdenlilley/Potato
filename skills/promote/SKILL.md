@@ -7,7 +7,7 @@ license: MIT
 
 A correction that only lives in this conversation is lost when the session ends. A line added to CLAUDE.md is re-read on every task and still missed, or over-applied where it does not belong. Put the lesson where it enforces itself.
 
-Start with `potato ledger open` to see open corrections, including any deferred to the backlog. Then, for each mistake:
+Start with `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" ledger open` to see open corrections, including any deferred to the backlog. Then, for each mistake:
 
 When there is a backlog to clear (the project sets `ratchet.promote` to `later`), hand it to the `potato:promoter` subagent, which follows this same procedure on a smaller model, and check its report. For one correction made in this conversation, do it yourself:
 
@@ -31,10 +31,7 @@ Go down in order and stop at the first that works. Spend real effort on 1 and 2 
 - A potato rule when a pattern is enough. It gates new lines on edit, at the gate, and in CI:
 
   ```
-  potato rule add --id no-raw-fetch \
-    --pattern "\bfetch\(" --paths "src/**/*.ts" --except "src/lib/http/**" \
-    --message "Call the typed client in src/lib/http instead of fetch: it adds auth, retries and error mapping. Add an endpoint there if one is missing." \
-    --bad "await fetch(url)" --good "await http.get(url)"
+  node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" rule add --id no-raw-fetch --pattern "\bfetch\(" --paths "src/**/*.ts" --except "src/lib/http/**" --message "Call the typed client in src/lib/http instead of fetch: it adds auth, retries and error mapping. Add an endpoint there if one is missing." --bad "await fetch(url)" --good "await http.get(url)"
   ```
 
   `--bad` and `--good` prove the pattern before it is saved. Rules only fail newly written lines, so files that still contain the old pattern need no `--except`; exempting them leaves exactly the files where the mistake gets copied unprotected. Use `--except` only for the place where the pattern is the right thing to write. Adding a linter rule to a config file edits protected config, so the human will be asked; a potato rule needs no approval because it can only tighten.
@@ -57,14 +54,14 @@ See it fail on the bad version and pass on the good one: `--bad`/`--good` for a 
 
 ## 5. Stop the bleeding, then clean up
 
-A new rule blocks new violations at once. If `potato rule add` reports a backlog, or the linter now flags old code, fix it in this change when it is small; otherwise list it (`potato check --all`) and say so. Never suppress the old cases to get green.
+A new rule blocks new violations at once. If adding it reports a backlog, or the linter now flags old code, fix it in this change when it is small; otherwise list it (`node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" check --all`) and say so. Never suppress the old cases to get green.
 
 ## 6. Record it
 
 ```
-potato ledger resolve <id> --layer static --ref rule:no-raw-fetch --lesson "HTTP goes through the typed client, never raw fetch"
+node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" ledger resolve <id> --layer static --ref rule:no-raw-fetch --lesson "HTTP goes through the typed client, never raw fetch"
 ```
 
-`--ref` must be a real file (`path` or `path:line`) or `rule:<id>`. `prose` and `human` also need `--why-not "<why no check can hold it>"`. For a lesson nobody corrected you on, use `potato ledger add` with the same flags. If the flagged prompt was not a correction: `potato ledger dismiss <id>`.
+`--ref` must be a real file (`path` or `path:line`) or `rule:<id>`. `prose` and `human` also need `--why-not "<why no check can hold it>"`. For a lesson nobody corrected you on, use `ledger add` in place of `ledger resolve <id>`, with the same flags. If the flagged prompt was not a correction: `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" ledger dismiss <id>`.
 
 Commit the check, the cleanup and the ledger entry together.

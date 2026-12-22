@@ -52,6 +52,8 @@ It works with no configuration: it finds the lint, type and test commands your r
 
 When your prompt reads as a correction ("no, don't use timers for that", "I already told you…", "always go through the client"), `UserPromptSubmit` logs it as `c-xxxxxx` and tells the agent to apply it and then promote it: try the design, then a check, then a runtime proof, then prose. The agent cannot finish the turn until it records where the lesson landed:
 
+(`potato` stands for `node "<plugin>/cli/potato.js"` here and below; see [Commands](#commands).)
+
 ```
 potato rule add --id no-raw-fetch --pattern "\bfetch\(" --paths "src/**/*.ts" --except "src/lib/http/**" \
   --message "Call the typed client in src/lib/http instead of fetch: it adds auth, retries and error mapping." \
@@ -162,7 +164,7 @@ Skills (in Claude Code):
 | `/potato:statusline` | Turn the status line badge on or off. |
 | `/potato-band` | Hide or show the band above the prompt. |
 
-CLI (`potato`, on the PATH of Claude Code's Bash tool while the plugin is enabled; `potato help` for flags): `status`, `doctor [--rules|--tokens]`, `check`, `size`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop run|stop|status`.
+CLI, written `potato <command>` in this file. It is run by path, `node "<plugin>/cli/potato.js" <command>`, because a plugin that puts a command on PATH cannot be published to claude.ai. The agent is given the full path at session start and in every message that names a command. In your own terminal, `claude plugin list --json` prints `<plugin>` as `installPath`; it changes with each update. Commands (`help` for flags): `status`, `doctor [--rules|--tokens]`, `check`, `size`, `init`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop run|stop|status`.
 
 The CLI can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.
 
@@ -273,7 +275,7 @@ hooks/            hooks.json, one script per event, lib/ shared by hooks and CLI
 types/            what the band keeps between draws
 skills/           potato, init, promote, audit, review, trim, summary, statusline
 agents/           reviewer and trimmer (both read-only), promoter (clears the corrections backlog on a smaller model)
-bin/              potato CLI
+cli/              potato CLI, run by path
 tests/            node --test, including end-to-end runs of every hook
 evals/            live-session scenarios, graders and results
 scripts/          release-notes.js, used by the release job in CI

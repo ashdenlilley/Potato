@@ -17,7 +17,7 @@ A test worth keeping reads as a specification ("a user can check out with a vali
 - **Coupled to the implementation.** It mocks an internal collaborator, calls a private function, or checks through a side channel such as reading the database. It breaks on a refactor that changed no behaviour.
 - **Tautological.** Its expected value is computed the way the code computes it, so the two can never disagree. Expected values come from a literal, a worked example or the spec.
 
-When no test can hold a change (a rename, a pure refactor, generated code), put that on the record: `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`. The gate then passes that change, and only that one.
+When no test can hold a change (a rename, a pure refactor, generated code), put that on the record: `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" debt add --what "no test: <why>" --upgrade "<when it needs one>"`. The gate then passes that change, and only that one.
 
 `"tdd": { "enabled": false }` in `.potato/config.json` turns the layer off.
 

@@ -6,6 +6,9 @@
   - `"tdd": { "confirm": true }` in `.potato/config.json` brings the wait back. A value that is not `true` or `false` is named to the human and ignored.
   - The Stop gate still refuses a logic change with no test change in both settings. The loop never waits.
 - **Installing potato no longer downloads ESLint.** Claude Code installs any lockfile it finds beside a plugin's `package.json`, and potato's held only development tools. They now live in `dev/` (contributors: `npm ci --prefix dev`). The plugin also has an icon.
+- **The command line tool moved from `bin/potato` to `cli/potato.js`,** because claude.ai refuses plugins with a `bin/` folder. Claude Code no longer puts a bare `potato` on the Bash tool's PATH; hooks, skills and agents give the full `node "<plugin>/cli/potato.js" …` command.
+  - **Upgrading:** permission rules such as `Bash(potato:*)` no longer match these commands, and scripts, aliases or links that point at `bin/potato` must point at `cli/potato.js`. `claude plugin list --json` shows the install path, which changes with each version.
+  - `/potato …` commands, `.potato/` files and `node .potato/check.js` in CI are unchanged.
 
 ## 0.7.0 (2026-12-10)
 

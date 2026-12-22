@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const rt = require('./runtime');
 const git = require('./git');
+const { CLI } = require('./command');
 
 const PHASES = ['research', 'challenge', 'build', 'audit'];
 // Seams is phase 0 in the notes, so the four notes every loop writes keep their numbers whether tdd is on or off.
@@ -498,7 +499,7 @@ async function driveLocked(root, log) {
 function spawnDriver(root) {
   fs.mkdirSync(path.dirname(logFile(root)), { recursive: true });
   const out = fs.openSync(logFile(root), 'a');
-  const child = spawn(process.execPath, [path.join(__dirname, '..', '..', 'bin', 'potato'), 'loop', 'run'], {
+  const child = spawn(process.execPath, [CLI, 'loop', 'run'], {
     cwd: root,
     detached: true,
     stdio: ['ignore', out, out],

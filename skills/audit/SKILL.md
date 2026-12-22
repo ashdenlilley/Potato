@@ -10,9 +10,9 @@ Find where this repository relies on prose or people for something code or a che
 
 ## Gather
 
-1. `potato status` and `potato doctor`: the gate, the gaps, how long each check takes, whether the baseline is green.
-2. `potato prose`: dead references, duplicated lines, files over budget, and every line that reads as a hard rule. Then read the prose files it does not cover: skills, CONTRIBUTING, style guides.
-3. `potato ledger list` and `potato debt list`: where past lessons landed, and which shortcuts are still open.
+1. `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" status`, then the same with `doctor`: the gate, the gaps, how long each check takes, whether the baseline is green.
+2. `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" prose`: dead references, duplicated lines, files over budget, and every line that reads as a hard rule. Then read the prose files it does not cover: skills, CONTRIBUTING, style guides.
+3. `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" ledger list` and the same with `debt list`: where past lessons landed, and which shortcuts are still open.
 4. The CI workflow: what runs there that the gate does not, and the reverse.
 5. A sample of recent history (`git log --oneline -50`, a few reverted or "fix" commits): what kind of mistake recurs.
 

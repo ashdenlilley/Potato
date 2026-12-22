@@ -7,6 +7,7 @@ const ledger = require('./ledger');
 const git = require('./git');
 const rt = require('./runtime');
 const { loadRules } = require('./rules');
+const { potato } = require('./command');
 
 const PYRAMID = `The pyramid. Push every fix as high as it holds; cost rises downward.
 1 codebase: make the mistake unwritable (types, API shape, one paved path, delete the bad example).
@@ -80,9 +81,9 @@ function status(root, cfg, plan) {
     );
   rows.push('Ratchet: ' + bits.join('; ') + '.');
   const backlog = ledger.listBacklog(root);
-  if (backlog.length) rows.push(`Backlog: ${backlog.length} correction(s) waiting to become checks (\`potato ledger open\`; /potato:promote clears them).`);
+  if (backlog.length) rows.push(`Backlog: ${backlog.length} correction(s) waiting to become checks (\`${potato('ledger open')}\`; /potato:promote clears them).`);
   const debt = ledger.listDebt(root);
-  if (debt.length) rows.push(`Debt: ${debt.length} open shortcut(s). \`potato debt list\` before building on them.`);
+  if (debt.length) rows.push(`Debt: ${debt.length} open shortcut(s). \`${potato('debt list')}\` before building on them.`);
   const over = proseStatus(root, cfg);
   if (over.length) rows.push('Prose over budget: ' + over.join('; ') + '. Move rules up the pyramid instead of adding lines.');
   if (cfg.error) rows.push('Config: ' + cfg.error);
@@ -93,6 +94,7 @@ function status(root, cfg, plan) {
 function full(mode, root, cfg, plan) {
   return [
     `POTATO MODE: ${mode}. You are trusted to work unattended because checks, not prose, hold the line.`,
+    `\`potato <command>\` below is short for \`${potato('<command>')}\`.`,
     PYRAMID,
     LADDER,
     cfg.gate.preexisting === 'report'
@@ -100,7 +102,6 @@ function full(mode, root, cfg, plan) {
       : LOOP[mode],
     `Ratchet:\n${cfg.ratchet.promote === 'later' ? PROMOTE_LATER : PROMOTE_NOW}\n${DEBT}`,
     cfg.report.required && mode !== 'advise' ? REPORT : REPORT.split('\n').slice(-1)[0],
-    `\`potato\` not on PATH? Run \`node "${path.join(__dirname, '..', '..', 'bin', 'potato')}"\` instead.`,
     status(root, cfg, plan),
   ].join('\n\n');
 }

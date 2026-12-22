@@ -1,4 +1,2 @@
 # LF on every machine, whatever core.autocrlf says: the eval graders compare fixture files byte for byte.
 * text=auto eol=lf
-# Kept as committed, with the CRLF cmd.exe expects.
-*.cmd -text

@@ -95,7 +95,7 @@ function hook(p, script, input, extraEnv) {
 }
 
 function cli(p, args, extraEnv) {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'potato'), ...args], { cwd: p.dir, encoding: 'utf8', env: env(p, extraEnv) });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), ...args], { cwd: p.dir, encoding: 'utf8', env: env(p, extraEnv) });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 

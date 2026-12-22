@@ -8,7 +8,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "lint": "npm run --silent eslint --prefix dev -- . bin/potato",
+    "lint": "npm run --silent eslint --prefix dev -- .",
     "test": "cd tests && node --test",
     "evals": "node evals/run.js"
   }

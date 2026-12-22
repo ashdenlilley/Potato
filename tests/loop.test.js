@@ -234,7 +234,7 @@ test('loop: a human stop holds even if a hook or driver writes the state it read
 test('loop: a stop that lands while the cycle is being committed ends the loop, and says which cycle', () => {
   const p = setup();
   const node = process.execPath.replace(/\\/g, '/');
-  write(p.dir, { '.git/hooks/pre-commit': `#!/bin/sh\n"${node}" "${ROOT.replace(/\\/g, '/')}/bin/potato" loop stop >/dev/null\n` });
+  write(p.dir, { '.git/hooks/pre-commit': `#!/bin/sh\n"${node}" "${ROOT.replace(/\\/g, '/')}/cli/potato.js" loop stop >/dev/null\n` });
   fs.chmodSync(path.join(p.dir, '.git/hooks/pre-commit'), 0o755);
   say(p, '/potato loop-fragile');
   const r = cycle(p, 1);
@@ -295,7 +295,7 @@ test('loop indestructible: the driver will not run on settings it cannot read, w
   const env = { ...process.env, POTATO_STATE_DIR: p.state, ...driverEnv(p) };
   delete env.CLAUDE_PROJECT_DIR;
   delete env.POTATO_MODE;
-  const run = () => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'potato'), 'loop', 'run'], { cwd: p.dir, encoding: 'utf8', env, timeout: 60000 });
+  const run = () => spawnSync(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), 'loop', 'run'], { cwd: p.dir, encoding: 'utf8', env, timeout: 60000 });
   const branch = () => sh(p.dir, 'git', ['branch', '--show-current']).trim();
   const before = branch();
 
