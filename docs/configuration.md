@@ -92,7 +92,7 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
 | `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
 | `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | never |
-| `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run; whether Notion is on and for which page (not the token); the loop's state and log | never |
+| `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run; the configured Notion page (not the token); the loop's state and log | never |
 | `statusline.js` | A launcher for the status line, rewritten when the plugin moves | never |
 
 The 14-day clean-up runs when a session starts in that project, so a project you no longer open keeps its files. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
@@ -128,9 +128,11 @@ The summary has these parts:
 - the last eight debt entries: date, what, and when to fix it;
 - the last eight lessons: date, layer, text and reference.
 
-`potato summary` prints exactly this. `potato summary --publish` sends it now, and `--page <url>` picks another page. It refuses unless publishing is on, either in the plugin option or in the copy of it that the last session start saved, so turning the option off takes full effect at the next session start. If no token is configured it uses `NOTION_TOKEN` from the environment.
+`potato summary` prints exactly this.
 
-`/potato:summary` can also publish through a Notion connector you have connected, instead of a token.
+To publish at another time, ask `/potato:summary`: it appends the summary through a Notion connector you have connected. Claude Code gives the plugin's token to hooks only, so `potato summary --publish` run in a session or a terminal has none; it prints the summary, says so, and names the configured page (or the one in `--page <url>`). It does not use a `NOTION_TOKEN` from your environment.
+
+Whether publishing is on is read from the plugin option each time and never from a saved copy, so nothing is sent with the token by a process that was not told it is on.
 
 ## Environment variables
 
@@ -140,8 +142,7 @@ The summary has these parts:
 | `POTATO_MAP=0` | No codebase map at session start. |
 | `POTATO_STATE_DIR` | Use this directory for the project's local state. |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own setting. Potato's local files follow it. |
-| `NOTION_TOKEN` | Used by `summary --publish` when no token is configured. |
 | `POTATO_CLAUDE` | The `claude` program the indestructible loop starts. |
 | `POTATO_LOOP_BACKOFF_MS` | First wait after a loop session that made no progress (default 30000). |
 
-Checks run with `CI=1`, `NO_COLOR=1`, `FORCE_COLOR=0` and `TERM=dumb`, on top of the environment the hook was started with. That includes the plugin's options, the Notion token among them.
+Checks run with `CI=1`, `NO_COLOR=1`, `FORCE_COLOR=0` and `TERM=dumb`, on top of the environment the hook was started with. The Notion token is taken out of that environment first: checks, `git` and the loop's `claude -p` sessions do not inherit it. Only the process that sends the summary is given it.

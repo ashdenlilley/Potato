@@ -96,18 +96,24 @@ function pageId(input) {
   return m ? m[0].toLowerCase() : null;
 }
 
-function optedIn(root) {
-  if (/^(true|1|yes|on)$/i.test(rt.userOption('notion_summaries'))) return true;
-  return !!rt.readJson(path.join(rt.stateDir(root), 'notion.json'), {}).enabled;
+// The option as Claude Code handed it to this process, and nothing remembered from an earlier one.
+function optedIn() {
+  return /^(true|1|yes|on)$/i.test(rt.userOption('notion_summaries'));
+}
+
+// The page the user configured. A command run outside a hook has only the copy the last session start saved.
+function savedPage(root) {
+  return rt.userOption('notion_page') || rt.readJson(path.join(rt.stateDir(root), 'notion.json'), {}).page || '';
 }
 
 // Appends the summary as a dated section to one Notion page.
 async function publish(root, opts) {
   const o = opts || {};
-  if (!optedIn(root)) return { ok: false, reason: 'publishing to Notion is off (turn on "Publish project summaries to Notion" in the plugin options)' };
-  const token = o.token || rt.userOption('notion_token') || process.env.NOTION_TOKEN || '';
-  const id = pageId(o.page || rt.userOption('notion_page') || rt.readJson(path.join(rt.stateDir(root), 'notion.json'), {}).page);
-  if (!token) return { ok: false, reason: 'no Notion token available in this process' };
+  const token = rt.notionToken();
+  // Outside a hook neither the option nor the token is there, so what is missing is the token, not the consent.
+  if (!optedIn() && (token || rt.userOption('notion_summaries'))) return { ok: false, off: true, reason: 'publishing to Notion is off (turn on "Publish project summaries to Notion" in the plugin options)' };
+  const id = pageId(o.page || savedPage(root));
+  if (!token) return { ok: false, reason: "no Notion token here: Claude Code gives the one in the plugin options to Potato's hooks only, which publish when a session ends" };
   if (!id) return { ok: false, reason: 'no Notion page configured (plugin option "Notion page")' };
   // The override exists for tests and is honoured for loopback only, so the token cannot be redirected.
   const override = process.env.POTATO_NOTION_API || '';
@@ -122,7 +128,7 @@ async function publish(root, opts) {
   return { ok: true, page: id };
 }
 
-module.exports = { build, toMarkdown, toNotionBlocks, publish, pageId, optedIn };
+module.exports = { build, toMarkdown, toNotionBlocks, publish, pageId, optedIn, savedPage };
 
 if (require.main === module) {
   const root = process.argv[2] || rt.findRoot(process.cwd());

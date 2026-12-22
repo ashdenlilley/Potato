@@ -94,13 +94,13 @@ All numbers are in [evals/RESULTS.md](evals/RESULTS.md), with a comparison plugi
 
 **Runs on your machine**, through hooks, without a permission prompt:
 
-- Your project's lint, type, test and `verify` commands: the linter after each edit, all of them when the agent stops. The commands come from the repository (`package.json`, `.potato/config.json` and similar), so use Potato only in repositories you trust. They inherit the hooks' environment, including the Notion token if you set one.
+- Your project's lint, type, test and `verify` commands: the linter after each edit, all of them when the agent stops. The commands come from the repository (`package.json`, `.potato/config.json` and similar), so use Potato only in repositories you trust. They inherit the hooks' environment, minus the Notion token.
 - `git`, to see what changed.
 - If `gate.preexisting` is `"report"`: one detached background run of all checks at session start.
 - For the band: a local script that reads Potato's own state, at session start and after each turn.
 - Only if you start the loop: a new `potato/loop-<time>` branch and a commit of the working tree each cycle. It never pushes. `/potato loop-indestructible` also starts a detached process that runs `claude -p` with `bypassPermissions`, so **no permission prompt protects you**. It has no cost cap unless you set one.
 
-**Sends:** no telemetry. Potato's one network call is to `api.notion.com`, and it is off by default. If you turn on Notion summaries and give a page and a token, a detached process appends a summary to that page when a session that ran the gate or logged a correction ends. `/potato:summary` can publish one on request, or hand it to a Notion connector you have; if no token is configured, publishing uses `NOTION_TOKEN` from your environment. The summary contains:
+**Sends:** no telemetry. Potato's one network call is to `api.notion.com`, and it is off by default. If you turn on Notion summaries and give a page and a token, a detached process appends a summary to that page when a session that ran the gate or logged a correction ends. The token goes to that process only, and Potato never uses a Notion token of your own from the environment. On request, `/potato:summary` publishes through a Notion connector you have. The summary contains:
 
 - the project's folder name and the date;
 - check names and commands, missing checks, the number of rules, and instruction files over budget;

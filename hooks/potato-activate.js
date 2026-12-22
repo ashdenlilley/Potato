@@ -31,12 +31,10 @@ rt.run(async () => {
         baseline: { head: git.head(root), dirty: git.status(root).map((s) => s.path) },
         lastGreen: git.fingerprint(root, []),
       };
-  state.notion = {
-    enabled: /^(true|1|yes|on)$/i.test(rt.userOption('notion_summaries')),
-    page: rt.userOption('notion_page'),
-  };
   rt.saveSession(root, sid, state);
-  rt.writeJson(path.join(rt.stateDir(root), 'notion.json'), state.notion);
+  // Only the page, so that a command run outside a hook can name it. Whether publishing is on is never copied:
+  // a copy would outlive the user turning it off.
+  rt.writeJson(path.join(rt.stateDir(root), 'notion.json'), { page: rt.userOption('notion_page') });
 
   const dir = rt.stateDir(root);
   rt.prune(path.join(dir, 'sessions'), 14);
