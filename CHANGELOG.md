@@ -17,6 +17,7 @@
 - Every on/off setting in `.potato/config.json` must be `true` or `false`. Anything else, such as `"false"` in quotes, keeps the default and is reported.
 - Local activity older than 90 days is deleted when a session starts.
 - On Windows, a check that times out no longer leaves its test runner and other child processes running.
+- A linter run on an edit that takes too long, and any check or linter that prints too much, no longer leaves its child processes running.
 
 ## 0.7.0 (2026-12-10)
 

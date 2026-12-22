@@ -10,6 +10,7 @@ const { q } = require('./detect');
 const { signature } = require('./failures');
 const { killTree, TIMED_OUT } = require('./tree');
 
+const WINDOWS = process.platform === 'win32';
 const ENV = { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
 
 const ANSI = new RegExp(String.fromCharCode(27) + '\\[[0-9;?]*[A-Za-z]', 'g');
@@ -33,26 +34,33 @@ function logFile(root, rawName) {
   return path.join(dir, name.replace(/[^A-Za-z0-9_.-]+/g, '_') + '.log');
 }
 
+// Runs a command and ends everything it started if it runs out of time or prints more than maxBuffer bytes.
+// With args the command is started directly; without, or on Windows, it is a line for the shell.
+function run(command, args, { cwd, timeoutMs, maxBuffer }) {
+  const started = Date.now();
+  // On Windows a small runner keeps both limits, because it can still end the whole tree; see tree.js.
+  const [file, argv] = WINDOWS ? [process.execPath, [path.join(__dirname, 'tree.js'), String(timeoutMs), command, String(maxBuffer)]] : [command, args || []];
+  const r = spawnSync(file, argv, {
+    cwd,
+    shell: !WINDOWS && !args,
+    detached: !WINDOWS, // its own process group, so what the command started can be ended with it
+    encoding: 'utf8',
+    env: { ...process.env, ...ENV },
+    timeout: WINDOWS ? timeoutMs + 5000 : timeoutMs, // behind the runner's own
+    killSignal: 'SIGKILL',
+    maxBuffer,
+  });
+  const ms = Date.now() - started;
+  if (r.error && !WINDOWS && r.pid) killTree(r.pid);
+  const timedOut = r.error ? r.error.code === 'ETIMEDOUT' : WINDOWS && r.status === TIMED_OUT && ms >= timeoutMs;
+  return { ...r, ms, timedOut };
+}
+
 function runCheck(root, check, opts) {
   const o = opts || {};
   const timeoutMs = Math.max(1000, Math.min((check.timeout || o.timeout || 300) * 1000, o.budgetMs || Infinity));
-  const started = Date.now();
-  const posix = process.platform !== 'win32';
-  // On Windows a small runner keeps the time, because it can still end the whole tree; see tree.js.
-  const [file, args] = posix ? [check.run, []] : [process.execPath, [path.join(__dirname, 'tree.js'), String(timeoutMs), check.run]];
-  const r = spawnSync(file, args, {
-    cwd: path.join(root, check.cwd || '.'),
-    shell: posix,
-    detached: posix, // its own process group, so a timeout can take the test runner down with the shell
-    encoding: 'utf8',
-    env: { ...process.env, ...ENV },
-    timeout: posix ? timeoutMs : timeoutMs + 5000, // behind the runner's own
-    killSignal: 'SIGKILL',
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  const ms = Date.now() - started;
-  const timedOut = r.error ? r.error.code === 'ETIMEDOUT' : !posix && r.status === TIMED_OUT && ms >= timeoutMs;
-  if (timedOut && posix && r.pid) killTree(r.pid);
+  const r = run(check.run, null, { cwd: path.join(root, check.cwd || '.'), timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+  const { ms, timedOut } = r;
   const okExit = check.okExit || [0];
   const ok = !timedOut && !r.error && okExit.includes(r.status);
   const res = { name: check.name, kind: check.kind, run: check.run, ok, ms, timedOut, code: r.status };
@@ -76,37 +84,25 @@ function ext(file) {
 function runOnEdit(root, rel, sensors, opts) {
   const o = opts || {};
   const failures = [];
+  const limits = { timeoutMs: (o.timeout || 20) * 1000, maxBuffer: 1024 * 1024 };
   for (const s of sensors) {
     const cwd = s.cwd || '.';
     const inside = cwd === '.' ? rel : rel.startsWith(cwd + '/') ? rel.slice(cwd.length + 1) : null;
     if (inside === null) continue;
+    const at = { cwd: path.join(root, cwd), ...limits };
     let r;
     if (s.argv) {
       if (!s.exts.includes(ext(rel))) continue;
       const target = s.pkgDir ? './' + (path.posix.dirname(inside) === '.' ? '' : path.posix.dirname(inside)) : inside;
       // Windows package shims are .cmd files, which only run through a shell.
-      const win = process.platform === 'win32';
-      r = spawnSync(win ? s.argv.concat(target).map((a) => `"${a}"`).join(' ') : s.argv[0], win ? [] : s.argv.slice(1).concat(target), {
-        cwd: path.join(root, cwd),
-        shell: win,
-        encoding: 'utf8',
-        env: { ...process.env, ...ENV },
-        timeout: (o.timeout || 20) * 1000,
-        killSignal: 'SIGKILL',
-      });
+      const words = s.argv.concat(target);
+      r = WINDOWS ? run(words.map((a) => `"${a}"`).join(' '), null, at) : run(words[0], words.slice(1), at);
     } else {
       if (s.glob && !matchGlob(rel, s.glob)) continue;
-      r = spawnSync(String(s.run).split('{file}').join(q(inside)), {
-        cwd: path.join(root, cwd),
-        shell: true,
-        encoding: 'utf8',
-        env: { ...process.env, ...ENV },
-        timeout: (o.timeout || 20) * 1000,
-        killSignal: 'SIGKILL',
-      });
+      r = run(String(s.run).split('{file}').join(q(inside)), null, at);
     }
     // A sensor that cannot run or times out says nothing: the Stop gate is the backstop.
-    if (r.error || r.status === 0 || r.status === null) continue;
+    if (r.error || r.timedOut || r.status === 0 || r.status === null) continue;
     const text = stripAnsi(`${r.stdout || ''}\n${r.stderr || ''}`).trim();
     failures.push({ name: s.name, output: text.length > 2000 ? text.slice(0, 2000) + '\n… (truncated)' : text });
   }

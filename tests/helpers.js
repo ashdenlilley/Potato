@@ -2,6 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const assert = require('node:assert/strict');
 const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
@@ -106,4 +107,23 @@ const config = (p, cfg) => write(p.dir, { '.potato/config.json': JSON.stringify(
 const PASS = `node -e "process.exit(0)"`;
 const FAIL = `node -e "console.error('boom: expected 1 got 2'); process.exit(1)"`;
 
-module.exports = { ROOT, project, write, hook, cli, start, config, sh, gitConfig, PASS, FAIL };
+// A command whose child writes to a file ten times a second for as long as it lives (two minutes at most, so a
+// failure leaves nothing behind for good).
+const BEATS = {
+  'slow.js': "require('child_process').spawn(process.execPath, ['beat.js'], { stdio: 'inherit' }); setTimeout(() => {}, 120000);",
+  'beat.js': "setInterval(() => require('fs').appendFileSync('beats', '.'), 100); setTimeout(() => process.exit(), 120000);",
+};
+
+function assertBeatsStop(p) {
+  const size = () => fs.statSync(path.join(p.dir, 'beats')).size; // throws if the child never started
+  const until = Date.now() + 20000;
+  for (let last = size(); ; ) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    const now = size();
+    if (now === last) return;
+    assert.ok(Date.now() < until, 'the child is still running');
+    last = now;
+  }
+}
+
+module.exports = { ROOT, project, write, hook, cli, start, config, sh, gitConfig, PASS, FAIL, BEATS, assertBeatsStop };
