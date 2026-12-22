@@ -7,7 +7,7 @@ const BAND = {
   plugin: 'potato',
   component: 'AbovePrompt',
   surface: 'terminal',
-  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 } },
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 4, bodyColumns: 160, scroll: { offset: 0, bodyRows: 4 }, view: {} },
 } as const
 
 const SNAP = {
@@ -27,7 +27,7 @@ test('the band shows the gate, the cost and what potato itself added and folded'
   on('session.id', () => ({ value: 's1' }))
   on('session.cwd', () => ({ value: '/' }))
   on('session.usage', () => ({ value: { startedAt: 0, context: { window: 200000, percent: 41.4 }, rateLimits: [], cost: { usd: 4.126 } } }))
-  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(SNAP), stderr: '' } }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: JSON.stringify(SNAP), stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
 
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await $.ui.mount(BAND)

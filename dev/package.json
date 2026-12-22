@@ -1,0 +1,14 @@
+{
+  "name": "potato-dev",
+  "private": true,
+  "description": "What potato is developed with. Kept out of the plugin root, where Claude Code would install this lockfile on every user's machine.",
+  "license": "MIT",
+  "scripts": {
+    "eslint": "cd .. && eslint -c dev/eslint.config.js"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0"
+  }
+}

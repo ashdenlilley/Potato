@@ -53,3 +53,18 @@ test('release notes: one entry is cut out exactly, on either line ending; a miss
   assert.equal(run('--out', out).status, 0);
   assert.equal(fs.readFileSync(out, 'utf8'), run().stdout);
 });
+
+test('directory: no lockfile is installed on users, no file is too large to be inspected, and the icon is a valid listing icon', () => {
+  const root = path.join(__dirname, '..');
+  const files = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).stdout.split('\0').filter((f) => f && fs.existsSync(path.join(root, f)));
+  assert.ok(files.includes('package.json'), 'the file list was read');
+  // Claude Code installs the packages of a lockfile it finds beside the root package.json.
+  const locks = ['package-lock.json', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb'].filter((f) => files.includes(f));
+  assert.deepEqual(locks, [], 'development packages belong in dev/, with their lockfile');
+  const large = files.filter((f) => !/\.(png|jpe?g|gif|webp)$/.test(f) && fs.statSync(path.join(root, f)).size >= 256 * 1024);
+  assert.deepEqual(large, [], 'split it: evals/report.js reads results-1.json, results-2.json, … as one batch');
+  const icon = fs.readFileSync(path.join(root, '.claude-plugin', 'icon.png'));
+  assert.equal(icon.toString('latin1', 1, 4), 'PNG');
+  assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [1024, 1024]);
+  assert.ok(icon.length < 2 * 1024 * 1024);
+});

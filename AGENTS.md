@@ -6,6 +6,7 @@ A Claude Code hook plugin. README.md explains what it does and why; this file is
 - `hooks/lib/rules.js` is copied into user repositories by `potato init` as their CI runner, which is why it imports nothing but Node built-ins (a test holds that).
 - `hooks/band.tsx` is the one file that is not CommonJS: a hooks module the engine loads to draw the band above the prompt. It computes nothing; it draws what `potato-statusline.js --json` prints. `types/index.d.ts` is its state contract, and `claude plugin test .` runs `hooks/band.test.tsx`.
 - `skills/` and `agents/` are prose shipped to users. Keep them short; a behaviour that can be enforced in a hook belongs in the hook.
+- `dev/` holds what only contributors need: ESLint, its config and lockfile (`npm ci --prefix dev`), and the icon's source. A lockfile beside the root `package.json` would be installed on every user's machine, so run no `npm install` at the root (a test holds that none is committed).
 - Zero runtime dependencies. Node 18+. CommonJS.
 
 Release: bump the version in `package.json` and `.claude-plugin/plugin.json` together and add a `CHANGELOG.md` entry; CI publishes it from `main` (a test holds both).

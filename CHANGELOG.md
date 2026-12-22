@@ -5,6 +5,7 @@
 - **The agent no longer waits for a yes to its test seams.** Since 0.7.0 every prompt in an ordinary session told it to get the human's yes before coding, which stalled unattended work. It now names its seams and carries on.
   - `"tdd": { "confirm": true }` in `.potato/config.json` brings the wait back. A value that is not `true` or `false` is named to the human and ignored.
   - The Stop gate still refuses a logic change with no test change in both settings. The loop never waits.
+- **Installing potato no longer downloads ESLint.** Claude Code installs any lockfile it finds beside a plugin's `package.json`, and potato's held only development tools. They now live in `dev/` (contributors: `npm ci --prefix dev`). The plugin also has an icon.
 
 ## 0.7.0 (2026-12-10)
 

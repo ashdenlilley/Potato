@@ -1,5 +1,6 @@
 {
   "mode": "gate",
+  "onEdit": [{ "name": "eslint", "glob": "{**/*.js,bin/potato}", "run": "npm run --silent eslint --prefix dev -- {file}" }],
   "guard": {
     "exclude": [
       "hooks/lib/rules.js",
