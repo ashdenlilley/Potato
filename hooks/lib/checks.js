@@ -8,6 +8,7 @@ const { stateDir } = require('./runtime');
 const { matchGlob } = require('./rules');
 const { q } = require('./detect');
 const { signature } = require('./failures');
+const { killTree, TIMED_OUT } = require('./tree');
 
 const ENV = { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0', TERM: 'dumb' };
 
@@ -37,25 +38,21 @@ function runCheck(root, check, opts) {
   const timeoutMs = Math.max(1000, Math.min((check.timeout || o.timeout || 300) * 1000, o.budgetMs || Infinity));
   const started = Date.now();
   const posix = process.platform !== 'win32';
-  const r = spawnSync(check.run, {
+  // On Windows a small runner keeps the time, because it can still end the whole tree; see tree.js.
+  const [file, args] = posix ? [check.run, []] : [process.execPath, [path.join(__dirname, 'tree.js'), String(timeoutMs), check.run]];
+  const r = spawnSync(file, args, {
     cwd: path.join(root, check.cwd || '.'),
-    shell: true,
+    shell: posix,
     detached: posix, // its own process group, so a timeout can take the test runner down with the shell
     encoding: 'utf8',
     env: { ...process.env, ...ENV },
-    timeout: timeoutMs,
+    timeout: posix ? timeoutMs : timeoutMs + 5000, // behind the runner's own
     killSignal: 'SIGKILL',
     maxBuffer: 64 * 1024 * 1024,
   });
   const ms = Date.now() - started;
-  const timedOut = !!(r.error && r.error.code === 'ETIMEDOUT');
-  if (timedOut && posix && r.pid) {
-    try {
-      process.kill(-r.pid, 'SIGKILL');
-    } catch {
-      // Group already gone.
-    }
-  }
+  const timedOut = r.error ? r.error.code === 'ETIMEDOUT' : !posix && r.status === TIMED_OUT && ms >= timeoutMs;
+  if (timedOut && posix && r.pid) killTree(r.pid);
   const okExit = check.okExit || [0];
   const ok = !timedOut && !r.error && okExit.includes(r.status);
   const res = { name: check.name, kind: check.kind, run: check.run, ok, ms, timedOut, code: r.status };

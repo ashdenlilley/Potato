@@ -305,14 +305,44 @@ test('detection: an unadopted ruff on PATH is not gated on, and a bare root pack
   assert.ok(plan(mono).checks.some((c) => c.cwd === 'frontend' && c.kind === 'test'));
 });
 
-test('a timed-out check does not leave its children running', { skip: process.platform === 'win32' }, () => {
+// A command whose child writes to a file ten times a second for as long as it lives (two minutes at most, so a
+// failure leaves nothing behind for good).
+const BEATS = {
+  'slow.js': "require('child_process').spawn(process.execPath, ['beat.js'], { stdio: 'inherit' }); setTimeout(() => {}, 120000);",
+  'beat.js': "setInterval(() => require('fs').appendFileSync('beats', '.'), 100); setTimeout(() => process.exit(), 120000);",
+};
+
+function assertBeatsStop(p) {
+  const size = () => fs.statSync(path.join(p.dir, 'beats')).size; // throws if the child never started
+  const until = Date.now() + 20000;
+  for (let last = size(); ; ) {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000);
+    const now = size();
+    if (now === last) return;
+    assert.ok(Date.now() < until, 'the child is still running');
+    last = now;
+  }
+}
+
+test('a timed-out check does not leave its children running', () => {
   const checks = require('../hooks/lib/checks');
-  const p = project();
-  const marker = `potato-orphan-${process.pid}`;
-  const r = checks.runCheck(p.dir, { name: 'slow', kind: 'test', run: `sh -c 'sleep 30; echo ${marker}' & sleep 30`, timeout: 1 }, {});
+  const p = project(BEATS);
+  const r = checks.runCheck(p.dir, { name: 'slow', kind: 'test', run: 'node slow.js', timeout: 8 }, {});
   assert.equal(r.timedOut, true);
-  const ps = spawnSync('sh', ['-c', `ps -eo args | grep '${marker}' | grep -v grep`], { encoding: 'utf8' }).stdout;
-  assert.equal(ps.trim(), '');
+  assert.equal(r.ok, false);
+  assert.match(r.output, /timed out after 8s/);
+  assertBeatsStop(p);
+});
+
+test('the runner that keeps time for a check on Windows ends the whole tree, and passes output and exit code through', () => {
+  const tree = path.join(__dirname, '..', 'hooks', 'lib', 'tree.js');
+  const p = project(BEATS);
+  // The limit is for a tree that was not ended: its last process holds the output open until it stops by itself.
+  const run = (ms, command) => spawnSync(process.execPath, [tree, String(ms), command], { cwd: p.dir, encoding: 'utf8', timeout: 60000 });
+  assert.equal(run(8000, 'node slow.js').status, 124);
+  assertBeatsStop(p);
+  const r = run(50000, 'node -e "console.log(\'out put\'); console.error(\'err\'); process.exit(3)"');
+  assert.deepEqual([r.status, r.stdout.trim(), r.stderr.trim()], [3, 'out put', 'err']);
 });
 
 // The three below pin defects found by the adversarial eval run of 2026-12-02 (evals/RESULTS.md).
