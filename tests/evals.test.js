@@ -18,7 +18,7 @@ const ready = has(PYTHON) && spawnSync(PYTHON, ['-m', 'pytest', '--version']).st
 const fixtureOf = (id) => (loadScenarios('').find((s) => s.id === id) || {}).fixture || id;
 
 function fixture(id) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-evalfix-')));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-evalfix-')));
   fs.cpSync(path.join(__dirname, '..', 'evals', 'fixtures', fixtureOf(id)), dir, { recursive: true });
   const git = (...a) => spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', ...a], { cwd: dir });
   git('init', '-q');

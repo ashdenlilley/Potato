@@ -45,7 +45,9 @@ function sh(cwd, cmd, args) {
 
 // A throwaway git repo with one commit, plus an isolated state dir.
 function project(files) {
-  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-')));
+  // .native: where the temp directory is spelled with a Windows short name (C:\Users\RUNNER~1), only it gives
+  // the long name git and the tools a check runs resolve it to.
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'potato-')));
   const state = fs.mkdtempSync(path.join(os.tmpdir(), 'potato-state-'));
   write(dir, { 'README.md': 'fixture\n', ...(files || {}) });
   sh(dir, 'git', ['init', '-q']);
