@@ -31,9 +31,10 @@ const DEFAULTS = {
   map: { enabled: true, maxLines: 24 },
   // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible driver only.
   loop: { maxCycles: 0, maxCost: 0, maxRedCycles: 2 },
-  // Test-first: every prompt is reminded to agree the seams, the gate refuses a logic change with no test change,
-  // and the loop names its seams before it researches.
-  tdd: { enabled: true },
+  // Test-first: every prompt is reminded to name the seams, the gate refuses a logic change with no test change,
+  // and the loop names its seams before it researches. confirm: the agent also waits for the human's yes to the
+  // seams in an ordinary session.
+  tdd: { enabled: true, confirm: false },
 };
 
 const PROTECTED = [
@@ -172,10 +173,11 @@ function writeJson(file, value) {
 
 const SECTIONS = ['gate', 'ratchet', 'guard', 'prose', 'review', 'report', 'shrink', 'map', 'loop', 'tdd'];
 const LISTS = { gate: ['nonCode'], guard: ['allow', 'exclude', 'protected', 'tests'], prose: ['files'] };
+const BOOLEANS = { tdd: ['confirm'] };
 const isObject = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
 
 // The project's settings over the defaults. Never throws. Whatever cannot be used (a file that cannot be read or
-// parsed, a section or list of the wrong shape, an unknown mode) falls back to the default for that part only,
+// parsed, a section, list or flag of the wrong shape, an unknown mode) falls back to the default for that part only,
 // and is named in `cfg.error`. Callers answering to a human must surface it: the settings they asked for are
 // not the ones in force.
 function loadConfig(root) {
@@ -239,6 +241,12 @@ function loadConfig(root) {
         problems.push(`"${k}.${f}" is not a list`);
         delete section[f];
       }
+    }
+    // The string "false" is truthy, and would turn on what it asks to leave off.
+    for (const f of BOOLEANS[k] || []) {
+      if (section[f] === undefined || typeof section[f] === 'boolean') continue;
+      problems.push(`"${k}.${f}" is not true or false`);
+      delete section[f];
     }
     user[k] = section;
   }

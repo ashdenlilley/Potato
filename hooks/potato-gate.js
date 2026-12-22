@@ -181,7 +181,7 @@ async function gate(input, root, sid, cfg, looping) {
           name: 'tdd',
           body:
             `logic changed with no test changed: ${logic.slice(0, 8).join(', ')}${logic.length > 8 ? ', …' : ''}\n` +
-            'Write the failing test this change should have started from, at a seam the human agreed, and see it pass.\n' +
+            `Write the failing test this change should have started from, at a seam ${cfg.tdd.confirm && !looping ? 'the human agreed' : 'you named'}, and see it pass.\n` +
             'If no test can hold it (a rename, a pure refactor, generated code), put that on the record instead:\n' +
             '  potato debt add --what "no test: <why>" --upgrade "<when it needs one>"',
         });

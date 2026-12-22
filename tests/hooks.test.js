@@ -375,6 +375,33 @@ test('tdd gate: a logic change with no test change blocks; a test, or a "no test
   assert.notEqual((stop(off).json || {}).decision, 'block');
 });
 
+test('tdd.confirm: off by default, the agent states its seams and goes on; on, it waits for a yes; the gate refuses in both and claims no agreement nobody gave', () => {
+  const run = (tdd) => {
+    const p = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify({ tdd, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+    start(p);
+    const prompt = ctx(say(p, 'add a retry to the fetcher'));
+    write(p.dir, { 'src/a.js': 'exports.a = 2;\n' });
+    const gate = stop(p).json;
+    assert.equal(gate.decision, 'block');
+    assert.match(gate.reason, /✗ tdd\nlogic changed with no test changed: src\/a\.js/);
+    return { prompt, gate };
+  };
+  // "false" as a string is not a yes to waiting: the default stands and the human is told.
+  for (const tdd of [undefined, {}, { confirm: false }, { confirm: 'false' }]) {
+    const { prompt, gate } = run(tdd);
+    assert.match(prompt, /name the seams[\s\S]*carry on; do not wait for an answer[\s\S]*at a named seam/);
+    assert.doesNotMatch(prompt, /human|agreed/);
+    assert.match(gate.reason, /at a seam you named/);
+    assert.doesNotMatch(gate.reason, /agreed/);
+    if (tdd && tdd.confirm) assert.match(gate.systemMessage, /"tdd\.confirm" is not true or false/);
+    else assert.equal(gate.systemMessage, undefined);
+  }
+  const { prompt, gate } = run({ confirm: true });
+  assert.match(prompt, /name the seams[\s\S]*get the human's yes[\s\S]*at an agreed seam/);
+  assert.doesNotMatch(prompt, /do not wait/);
+  assert.match(gate.reason, /at a seam the human agreed/);
+});
+
 test('tdd prompt: every ordinary prompt carries the reminder, beside a correction too; off mode and tdd.enabled false are silent', () => {
   const p = project();
   start(p);

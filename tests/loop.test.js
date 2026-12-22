@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { ROOT, project, write, hook, cli, config, sh, FAIL } = require('./helpers');
+const { ROOT, project, write, hook, cli, start, config, sh, FAIL } = require('./helpers');
 
 // Commits are made by the hook, so they need an identity on any machine.
 const GIT = {
@@ -390,4 +390,11 @@ test('loop with tdd: seams come before research, the adversary is given them, an
 
   const q = setup({ tdd: { enabled: true } });
   assert.match(say(q, '/potato loop-fragile').json.hookSpecificOutput.additionalContext, /No goal was given[\s\S]*map the seams/);
+
+  const r = setup({ tdd: { enabled: true, confirm: true } });
+  start(r);
+  say(r, '/potato loop-fragile add a retry');
+  assert.equal(say(r, 'how is it going?').json, null, 'tdd.confirm does not make a loop wait');
+  write(r.dir, { 'src/a.js': 'exports.a = 2;\n' });
+  assert.match(stop(r).json.reason, /✗ tdd[\s\S]*at a seam you named/, 'and no human agreed a seam in one');
 });
