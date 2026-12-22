@@ -9,6 +9,7 @@
 - **The command line tool moved from `bin/potato` to `cli/potato.js`,** because claude.ai refuses plugins with a `bin/` folder. Claude Code no longer puts a bare `potato` on the Bash tool's PATH; hooks, skills and agents give the full `node "<plugin>/cli/potato.js" …` command.
   - **Upgrading:** permission rules such as `Bash(potato:*)` no longer match these commands, and scripts, aliases or links that point at `bin/potato` must point at `cli/potato.js`. `claude plugin list --json` shows the install path, which changes with each version.
   - `/potato …` commands, `.potato/` files and `node .potato/check.js` in CI are unchanged.
+- **The gate now works in a session potato joined partway through,** for example when the plugin was enabled mid-session. It never saved its starting point there, so changes made through the shell, committed or not, were never gated. It now measures from the next prompt, or from the first Stop, where it says once what it could not measure.
 
 ## 0.7.0 (2026-12-10)
 

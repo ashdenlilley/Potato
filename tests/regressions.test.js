@@ -345,3 +345,59 @@ test('state: a write gets through while another process is reading the same file
   assert.equal(rt.readJson(file, {}).i, 299);
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['state.json'], 'no temp file is left behind');
 });
+
+// A session whose SessionStart never ran: the plugin was enabled partway through it.
+const late = (cfg) => {
+  const p = project({ 'src/a.js': 'let a = 1;\n', 'src/b.js': 'let b = 1;\n', 'src/user.js': 'let u = 1;\n' });
+  config(p, { tdd: { enabled: true }, guard: { exclude: [] }, checks: [{ name: 'unit', kind: 'test', run: PASS }], ...cfg });
+  sh(p.dir, 'git', ['add', '-A']);
+  commit(p, 'config');
+  return p;
+};
+const blockedOn = (r, file, not) => {
+  assert.equal(r.json && r.json.decision, 'block', JSON.stringify(r.json));
+  assert.match(r.json.reason, new RegExp(`no test changed: .*${file}`));
+  if (not) assert.doesNotMatch(r.json.reason, new RegExp(not));
+};
+
+test('with no SessionStart, the first Stop says what it cannot know and the next one gates what changed since', () => {
+  for (const [file, other] of [['src/b.js', 'src/a.js'], ['src/a.js', 'src/b.js']]) {
+    const p = late();
+    write(p.dir, { 'src/a.js': 'let a = 2;\n' });
+    const first = stop(p);
+    assert.equal(first.json && first.json.decision, undefined);
+    assert.match(first.json.systemMessage, /measures from here.*not gated: src\/a\.js/);
+    assert.equal(stop(p).json, null, 'said once, and an unchanged tree is clean');
+    write(p.dir, { [file]: 'let changed = 3;\n' });
+    blockedOn(stop(p), file, other);
+  }
+});
+
+test('with no SessionStart, a change committed after the first Stop is gated', () => {
+  const p = late();
+  stop(p);
+  write(p.dir, { 'src/a.js': 'let a = 2;\n' });
+  commit(p, 'untested');
+  blockedOn(stop(p), 'src/a.js');
+});
+
+test('with no SessionStart, a file the edit hook saw is gated at the first Stop, and the rest is left out', () => {
+  const p = late();
+  write(p.dir, { 'src/a.js': 'let a = 2;\n', 'src/user.js': 'let u = 2;\n' });
+  hook(p, 'potato-sense.js', { hook_event_name: 'PostToolUse', tool_name: 'Edit', tool_input: { file_path: path.join(p.dir, 'src/a.js') } });
+  const r = stop(p);
+  blockedOn(r, 'src/a.js', 'src/user.js');
+  assert.match(r.json.systemMessage, /not gated: src\/user\.js/);
+});
+
+test('with no SessionStart, measuring starts at the prompt, so the turn it opens is gated in full', () => {
+  for (const committed of [false, true]) {
+    const p = late();
+    write(p.dir, { 'src/user.js': 'let u = 2;\n' });
+    say(p, 'change a');
+    assert.equal(stop(p).json, null, 'nothing changed since the prompt');
+    write(p.dir, { 'src/a.js': 'let a = 2;\n' });
+    if (committed) sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'a', 'src/a.js']);
+    blockedOn(stop(p), 'src/a.js', 'src/user.js');
+  }
+});

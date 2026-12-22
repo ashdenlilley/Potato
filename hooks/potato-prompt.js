@@ -8,6 +8,7 @@ const instructions = require('./lib/instructions');
 const ledger = require('./lib/ledger');
 const loop = require('./lib/loop');
 const { potato } = require('./lib/command');
+const baselineRun = require('./lib/baseline');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
 const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
@@ -26,6 +27,8 @@ rt.run(async () => {
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  // Before the agent acts on this prompt, so the turn it opens is measured whole.
+  baselineRun.ensure(root, sid, state);
 
   // The loop's commands answer the human directly and never reach the model, except a fragile start,
   // whose first phase is this turn's work.
