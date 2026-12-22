@@ -18,7 +18,6 @@ const reuse = require('./lib/reuse');
 const humanNotes = require('./lib/notes');
 const loop = require('./lib/loop');
 const { potato } = require('./lib/command');
-const crypto = require('crypto');
 
 const BUDGET_MS = 1000 * 1000;
 const REPORT_LABELS = ['Changed', 'Verified', 'Not verified', 'Needs you'];
@@ -32,17 +31,6 @@ function readOr(file) {
     return fs.readFileSync(file, 'utf8');
   } catch {
     return '';
-  }
-}
-
-// Content hash for "has this file changed since the gate last passed".
-function hashFile(file) {
-  try {
-    const st = fs.statSync(file);
-    if (st.size > 5 * 1024 * 1024) return `${st.size}:${st.mtimeMs}`;
-    return crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex');
-  } catch {
-    return 'gone';
   }
 }
 
@@ -69,17 +57,15 @@ function rulesOnlyAdded(root, base) {
 
 // Returns { kind, out }: kind is off, clean, red, released, advised, ask or green; out is what the hook prints.
 // In a loop the report and the large-change review are left to the loop's own audit phase.
-async function gate(input, root, sid, cfg, looping) {
+async function gate(input, root, sid, cfg, looping, state) {
   const started = Date.now();
   const touched = rt.readTouched(root, sid);
   const fp = git.fingerprint(root, touched);
-  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
-  // No SessionStart for this session (plugin enabled mid-way): start measuring from here, unless edits were already seen.
-  if (!state.baseline) state.baseline = { head: git.head(root), dirty: [] };
-  if (state.lastGreen === undefined) state.lastGreen = touched.length ? null : fp;
   const mode = state.mode;
   if (mode === 'off') return { kind: 'off' };
   const baseline = state.baseline;
+  // A late baseline excuses a file only as it was then: changed since, it is this session's work.
+  if (baseline.seen) baseline.dirty = baseline.dirty.filter((p) => !(p in baseline.seen) || baseline.seen[p] === baselineRun.hashFile(path.join(root, p)));
   const base = git.validBase(root, baseline.head);
 
   // In report mode the checks ran once in the background at session start. Files that run left behind
@@ -166,7 +152,7 @@ async function gate(input, root, sid, cfg, looping) {
     }
 
     // What changed since the gate last passed, as opposed to since the session began.
-    sums = Object.fromEntries(mine.map((c) => [c.path, c.code === 'D' ? 'gone' : hashFile(path.join(root, c.path))]));
+    sums = Object.fromEntries(mine.map((c) => [c.path, c.code === 'D' ? 'gone' : baselineRun.hashFile(path.join(root, c.path))]));
     const verified = state.verified || {};
     const delta = Object.keys(sums).filter((p) => sums[p] !== verified[p]).concat(Object.keys(verified).filter((p) => !(p in sums)));
     const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));
@@ -416,9 +402,14 @@ async function gate(input, root, sid, cfg, looping) {
 // Settings or rules that cannot be read mean the checks in force are not the ones the project asked for, and an
 // older vendored runner means CI's are not the hooks'. The human hears each problem once per session, whatever the
 // gate decided; it never blocks, because these files are protected and may be wrong from before the session.
-function unreadConfig(root, sid, cfg, res) {
+// The same goes for work the gate could not measure because potato joined the session at this Stop.
+function tellOnce(root, sid, cfg, res, joined) {
   if (res.kind === 'off') return;
   const said = [];
+  if (joined) {
+    const left = joined.length ? `. Already uncommitted and not gated: ${joined.slice(0, 8).join(', ')}${joined.length > 8 ? ', …' : ''}` : '';
+    said.push(['joined', `potato: it was not running when this session started, so it measures from here and cannot tell what changed before${left}.`]);
+  }
   if (cfg.error) {
     const mode = process.env.POTATO_MODE ? ' (the mode comes from POTATO_MODE, not the file)' : '';
     said.push([cfg.error, `potato: ${cfg.error}. Until it is fixed, potato uses its defaults for those settings${mode}.`]);
@@ -428,8 +419,7 @@ function unreadConfig(root, sid, cfg, res) {
   const stale = rules.staleRunner(root);
   if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message.replace('potato init', () => potato('init'))}`]);
   if (!said.length) return;
-  // With no SessionStart there is no state yet; start one the way gate() does, so "once" holds there too.
-  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  const state = rt.loadSession(root, sid);
   state.noted = state.noted || [];
   const fresh = said.filter(([key]) => !state.noted.includes(key));
   if (!fresh.length) return;
@@ -444,8 +434,10 @@ rt.run(async () => {
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const looping = loop.owns(loop.load(root), sid);
-  const res = await gate(input, root, sid, cfg, looping);
-  unreadConfig(root, sid, cfg, res);
+  const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
+  const joined = state.mode !== 'off' && baselineRun.ensure(root, sid, state);
+  const res = await gate(input, root, sid, cfg, looping, state);
+  tellOnce(root, sid, cfg, res, joined);
   const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
   if (out) rt.emit(out);
 });

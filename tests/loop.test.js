@@ -104,7 +104,7 @@ test('loop fragile: nothing survives the challenge, so the next cycle researches
 test('loop off ends it at once; it only ever drove its own session', () => {
   const p = setup();
   say(p, '/potato loop-fragile');
-  assert.equal(hook(p, 'potato-gate.js', { hook_event_name: 'Stop', session_id: 'other' }).json, null, 'another session is not held');
+  assert.notEqual((hook(p, 'potato-gate.js', { hook_event_name: 'Stop', session_id: 'other' }).json || {}).decision, 'block', 'another session is not held');
   assert.match(say(p, '/potato loop-fragile again').json.reason, /not started: a fragile loop is already running/);
   assert.match(say(p, '/potato loop off').json.reason, /potato loop stopped in cycle 1 \(research\)/);
   assert.notEqual((stop(p).json || {}).decision, 'block');
