@@ -1,12 +1,12 @@
 ---
 name: tdd
-description: Build a feature or fix a bug test-first. Agree the seams with the human, then one failing test and one minimal change per slice. Use when asked for TDD, red-green or a test-first fix, or when the potato gate reports "tdd".
+description: Build a feature or fix a bug test-first. Name the seams, then one failing test and one minimal change per slice. Use when asked for TDD, red-green or a test-first fix, or when the potato gate reports "tdd".
 license: MIT
 ---
 
 The hooks hold what a hook can: every prompt is reminded of this, the Stop gate refuses a logic change that comes with no test change, and the loop names its seams before it researches. This page is the judgment they cannot check.
 
-1. **Agree the seams first.** A seam is a public boundary where behaviour shows without reaching inside: a command, an exported function, an endpoint, a hook's input and output. Before the first test, list the seams you will test at, one line each on what a test there catches and what it misses, and get the human's yes. No test goes at a seam nobody agreed. Take names from `GLOSSARY.md` and the ADRs where the project has them. In the loop the `potato:adversary` subagent confirms the seams instead.
+1. **Name the seams first.** A seam is a public boundary where behaviour shows without reaching inside: a command, an exported function, an endpoint, a hook's input and output. Before the first test, list the seams you will test at, one line each on what a test there catches and what it misses, and carry on. No test goes at a seam you did not name. With `"tdd": { "confirm": true }` in `.potato/config.json`, get the human's yes to the list before the first test. Take names from `GLOSSARY.md` and the ADRs where the project has them. In the loop the `potato:adversary` subagent confirms the seams, whatever `tdd.confirm` says.
 
 2. **One slice at a time.** Write one test, run it, and see it fail for the reason you expected. Write only the code that passes it. Then the next slice, shaped by what this one taught you. Tests written in bulk before any code describe behaviour you imagined.
 

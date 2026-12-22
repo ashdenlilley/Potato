@@ -10,10 +10,12 @@ const loop = require('./lib/loop');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
 const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
-// Said before the agent explores: the seams have to be agreed while changing them is still free.
-const TDD =
-  'potato tdd: if this prompt asks for a change in behaviour, name the seams you will test at before anything else (the public interfaces, one line each on what a test there catches and what it misses) and get the human\'s yes; with nobody to ask, state them and go on. ' +
-  'Then one slice at a time: one failing test at an agreed seam, seen to fail, then only the code that passes it. No refactoring until review. ' +
+// Said before the agent explores: the seams have to be settled while changing them is still free.
+// Waiting for a yes is opt-in (tdd.confirm), because it stops a session nobody is watching.
+const reminder = (confirm) =>
+  'potato tdd: if this prompt asks for a change in behaviour, name the seams you will test at before anything else (the public interfaces, one line each on what a test there catches and what it misses) ' +
+  (confirm ? 'and get the human\'s yes; with nobody to ask, state them and go on. ' : 'and carry on; do not wait for an answer. ') +
+  `Then one slice at a time: one failing test at ${confirm ? 'an agreed' : 'a named'} seam, seen to fail, then only the code that passes it. No refactoring until review. ` +
   'The gate refuses a logic change that comes with no test change. The potato:tdd skill says what a good test is.';
 
 rt.run(async () => {
@@ -87,8 +89,8 @@ rt.run(async () => {
   const first = state.prompts === 1;
   rt.saveSession(root, sid, state);
   if (state.mode === 'off') return;
-  // A loop has nobody to confirm seams with; its own phases carry the same rules.
-  const tdd = cfg.tdd.enabled && !loop.owns(loop.load(root), sid) ? TDD : '';
+  // A loop settles its seams in its own phases, which carry the same rules.
+  const tdd = cfg.tdd.enabled && !loop.owns(loop.load(root), sid) ? reminder(cfg.tdd.confirm) : '';
   const tell = (text) => rt.emitContext('UserPromptSubmit', [text, tdd].filter(Boolean).join('\n\n'));
   if (first || !ledger.looksLikeCorrection(prompt)) {
     if (tdd) tell('');

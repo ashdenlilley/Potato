@@ -137,7 +137,7 @@ The loop keeps the session's mode. With bypassPermissions nothing waits on a pro
 
 On by default; `"tdd": { "enabled": false }` turns all of it off.
 
-- **Every prompt** in an ordinary session carries a short reminder (about 130 tokens) before the agent explores: name the seams it will test at, get your yes, then one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside.
+- **Every prompt** in an ordinary session carries a short reminder (about 130 tokens) before the agent explores: name the seams it will test at and carry on, with one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside. The agent does not wait for you; set `"tdd": { "confirm": true }` to have it get your yes to the seams first.
 - **The Stop gate** refuses a change to logic (a JavaScript, TypeScript, Python, Go or Rust file that is not a test) that comes with no change to a test file since the gate was last green. The only other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`, which covers that change and not the next. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
 - **In the loop** nobody is there to agree seams, so the seams phase writes them down, the research has to name one, and the `potato:adversary` subagent confirms or rejects each in the challenge. The build phase is not done until its note has a `Red:` line naming the failure seen before the fix.
 - **The `potato:tdd` skill** holds what no hook can check: what a good test is, and the tests not worth keeping.
@@ -157,7 +157,7 @@ Skills (in Claude Code):
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers. |
 | `/potato:review` | Independent read of the diff for correctness by a reviewer subagent that did not write it. |
 | `/potato:trim` | Independent read of the diff for code that need not exist, then cut it with the gate as the safety net. |
-| `/potato:tdd` | Test-first: agree the seams, one failing test per slice, and what a good test is. |
+| `/potato:tdd` | Test-first: name the seams, one failing test per slice, and what a good test is. |
 | `/potato:summary` | Project summary; publishes to Notion if you opted in. |
 | `/potato:statusline` | Turn the status line badge on or off. |
 | `/potato-band` | Hide or show the band above the prompt. |
@@ -191,7 +191,7 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
   "shrink": { "enabled": true, "maxChars": 8000 },
   "map": { "enabled": true, "maxLines": 24 },
   "loop": { "maxCycles": 0, "maxCost": 0, "maxRedCycles": 2 },
-  "tdd": { "enabled": true }
+  "tdd": { "enabled": true, "confirm": false }
 }
 ```
 
@@ -199,7 +199,7 @@ The CLI can only tighten. Rules are added by command and removed by a human edit
 - `guard.allow` lists suppression kinds to permit (for example `"rust-allow"` or `"ts-ignore"`; the kinds are named in refusals); `guard.exclude` lists paths the suppression guard skips; `guard.protected` and `guard.tests` add to the built-in globs.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
 - `loop.maxCycles` and `loop.maxCost` (dollars) cap [the loop](#the-loop); `0` means no cap. `loop.maxRedCycles` is how many cycles in a row may end with the gate released red before the loop stops (`0` never stops for that).
-- `tdd.enabled: false` turns [test-first](#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase.
+- `tdd.enabled: false` turns [test-first](#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase. `tdd.confirm: true` has the agent wait for your yes to its seams before coding in an ordinary session; the loop never waits.
 
 Auto-detection covers JavaScript and TypeScript (package scripts, ESLint, Biome, `tsc`; npm, pnpm, yarn, bun), Python (Ruff, mypy, pyright, pytest), Go (`go vet`, `go build`, `go test`, golangci-lint) and Rust (`cargo check`, clippy, `cargo test`), at the repository root and one directory down. Anything else goes in `checks`.
 
