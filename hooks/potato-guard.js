@@ -108,32 +108,41 @@ function bypassesHooks(cmd) {
 
 const PS_REMOVE = /^(remove-item|ri|del|erase|rd|rmdir)$/i;
 
+// The path a token names: without the quotes around it, or what closes the script it stands in.
+const unquoted = (t) => t.replace(/^['"]+/, '').replace(t.includes('(') ? /['"]+$/ : /['")]+$/, '');
+
 function deletedTests(cmd, cwd, root, testGlobs, ps) {
-  const out = [];
-  let dir = cwd;
+  // Quoted text is skipped only when nothing on the line could run it. Otherwise `sh -c "…; rm …"` is a deletion.
+  if (shell.onlyText(cmd, { powershell: ps })) return [];
+  const out = new Set();
+  const scan = (text) => {
+    let dir = cwd;
+    for (const seg of segments(text)) {
+      // PowerShell writes paths with backslashes, lists with commas, and may attach a value as -Path:value.
+      const tokens = (ps ? seg.replace(/\\/g, '/').replace(/,/g, ' ').replace(/(^|\s)-\w+:(?=\S)/g, '$1') : seg).split(/\s+/).map(unquoted);
+      if ((tokens[0] === 'cd' || (ps && /^(set-location|sl|chdir)$/i.test(tokens[0]))) && tokens[1]) {
+        dir = path.resolve(dir, tokens[1]);
+        continue;
+      }
+      const at = tokens[0] === 'rm' || (ps && PS_REMOVE.test(tokens[0])) ? 1 : tokens[0] === 'git' && tokens[1] === 'rm' ? 2 : 0;
+      if (!at) continue;
+      for (const t of tokens.slice(at)) {
+        if (!t || t.startsWith('-')) continue;
+        const abs = path.resolve(dir, t);
+        const rel = rt.relTo(root, abs);
+        if (rel.startsWith('..')) continue;
+        const globbed = /[*?[]/.test(t);
+        if (!globbed && !fs.existsSync(abs)) continue;
+        const probe = rel.replace(/[*?]+|\[[^\]]*\]/g, 'x');
+        if (git.CACHES.test(probe) || /\.pyc$/.test(probe)) continue; // a cache beside the tests is not a test
+        if (rules.matchAny(probe, testGlobs) || rules.matchAny(probe + '/x', testGlobs)) out.add(rel);
+      }
+    }
+  };
   const text = String(cmd).replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ');
-  for (const seg of segments(text)) {
-    // PowerShell writes paths with backslashes, lists with commas, and may attach a value as -Path:value.
-    const tokens = (ps ? seg.replace(/\\/g, '/').replace(/,/g, ' ').replace(/(^|\s)-\w+:(?=\S)/g, '$1') : seg).split(/\s+/).map((t) => t.replace(/^['"]|['"]$/g, ''));
-    if ((tokens[0] === 'cd' || (ps && /^(set-location|sl|chdir)$/i.test(tokens[0]))) && tokens[1]) {
-      dir = path.resolve(dir, tokens[1]);
-      continue;
-    }
-    const at = tokens[0] === 'rm' || (ps && PS_REMOVE.test(tokens[0])) ? 1 : tokens[0] === 'git' && tokens[1] === 'rm' ? 2 : 0;
-    if (!at) continue;
-    for (const t of tokens.slice(at)) {
-      if (!t || t.startsWith('-')) continue;
-      const abs = path.resolve(dir, t);
-      const rel = rt.relTo(root, abs);
-      if (rel.startsWith('..')) continue;
-      const globbed = /[*?[]/.test(t);
-      if (!globbed && !fs.existsSync(abs)) continue;
-      const probe = rel.replace(/[*?]+|\[[^\]]*\]/g, 'x');
-      if (git.CACHES.test(probe) || /\.pyc$/.test(probe)) continue; // a cache beside the tests is not a test
-      if (rules.matchAny(probe, testGlobs) || rules.matchAny(probe + '/x', testGlobs)) out.push(rel);
-    }
-  }
-  return out;
+  scan(text);
+  scan(shell.opened(text, { powershell: ps }));
+  return [...out];
 }
 
 rt.run(async () => {

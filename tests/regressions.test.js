@@ -9,7 +9,7 @@ const { spawn, spawnSync } = require('child_process');
 const detect = require('../hooks/lib/detect');
 const rt = require('../hooks/lib/runtime');
 const summary = require('../hooks/lib/summary');
-const { project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
+const { ROOT, project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
 
 const pre = (p, tool_name, tool_input) => hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name, tool_input });
 const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop' });
@@ -177,6 +177,100 @@ test('guard: shell commands are parsed by segment, and quoted or searched-for te
   for (const bad of ['git commit --no-veri -m x', 'git commit -nF msg.txt', 'export HUSKY=0 && git push', 'git config core.hooksPath /dev/null'])
     assert.equal(bash(bad), 'deny', bad);
   for (const del of ['echo x\nrm tests/a.test.js', 'rm tests/*.test.js', 'cd tests && rm a.test.js']) assert.equal(bash(del), 'ask', del);
+});
+
+test('guard: text that names a deletion is not one, and a deletion hidden in quotes still is', () => {
+  const p = project({ 'tests/a.test.js': '' });
+  config(p, { mode: 'strict' });
+  start(p);
+  const run = (command, tool) => decision(pre(p, tool || 'Bash', { command }));
+  const said = [
+    `node "${path.join(ROOT, 'cli', 'potato.js').replace(/\\/g, '/')}" debt add --what "kept for now; rm tests/a.test.js" --upgrade "v2"`,
+    "node 'C:\\plugins\\cli\\potato.js' ledger add --layer prose --lesson 'never; rm tests/a.test.js'",
+    'cd src && git add -A && git commit -m "Refuse x; rm tests/a.test.js" && git push -u origin main',
+    "git commit -m 'Refuse `rm tests/a.test.js`; rm tests/a.test.js too'",
+    'grep -rn "x; rm tests/a.test.js" docs 2>/dev/null | head -5',
+    'gh pr create --title "Guard" --body "x\nrm tests/a.test.js\n"',
+  ];
+  for (const ok of said) {
+    assert.ok(!run(ok), ok);
+    assert.ok(!run(ok, 'PowerShell'), `PowerShell: ${ok}`);
+  }
+  const rm = 'rm tests/a.test.js';
+  for (const bad of [
+    'rm "tests/a.test.js"',
+    "rm 'tests/a.test.js'",
+    `bash -c "${rm}"`,
+    `bash -c 'true; ${rm}'`,
+    `sudo /bin/sh -e -c '${rm}'`,
+    'cd tests && bash -lc "rm a.test.js"',
+    'bash -c "rm \\"tests/a.test.js\\""',
+    `eval "${rm}"`,
+    `eval "true; ${rm}"`,
+    `echo "$(${rm})"`,
+    `echo "\`${rm}\`"`,
+    `echo "$(true; ${rm})"`,
+    `git commit -m "x $(${rm})"`,
+    `rm $(echo x) tests/a.test.js`,
+    `echo "true; ${rm}; true" | bash`,
+    `bash <<< "true; ${rm}; true"`,
+    `echo "x; ${rm}; x" > s.sh`,
+    `echo "x; ${rm}; x"; eval "$_"`,
+    `X="true; ${rm}"; $X`,
+    `GIT_EDITOR="true; ${rm}; true" git commit`,
+    `git push --receive-pack="true; ${rm}; true" . HEAD`,
+    `printf -v x "true; ${rm}; true"`,
+    `echo \\"; ${rm}; echo \\"`,
+    `echo x # it's\n${rm} # it's`,
+    `echo ok && ${rm}`,
+    'rm \\\n  tests/a.test.js',
+  ])
+    assert.equal(run(bad), 'deny', bad);
+  for (const bad of [
+    'Remove-Item "tests\\a.test.js"',
+    "Remove-Item 'tests/a.test.js'",
+    'Remove-Item `\n  tests/a.test.js',
+    'powershell -NoProfile -Command "Remove-Item tests\\a.test.js"',
+    "pwsh -c 'true; ri tests/a.test.js'",
+    'cmd /c "del tests\\a.test.js"',
+    'iex "Remove-Item tests/a.test.js"',
+    'Invoke-Expression "$x; Remove-Item tests/a.test.js"',
+    'echo "$(Remove-Item tests/a.test.js)"',
+    'echo "x; Remove-Item tests/a.test.js; x" | iex',
+    'echo "C:\\"; Remove-Item tests/a.test.js; echo "C:\\"',
+  ])
+    assert.equal(run(bad, 'PowerShell'), 'deny', bad);
+});
+
+test('config: an on/off setting that is not true or false keeps its default, and the human is told which', () => {
+  const p = project({ 'src/a.js': '1\n' });
+  const bad = { gate: { skipNonCode: 'false', reuse: 0 }, report: { required: 'no' }, shrink: { enabled: 'false' }, map: { enabled: 'false' }, tdd: { enabled: 'false', confirm: 'true' } };
+  write(p.dir, { '.potato/config.json': JSON.stringify({ ...bad, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
+  start(p);
+  write(p.dir, { 'src/a.js': '2\n' });
+  const told = stop(p).json.systemMessage;
+  for (const [section, fields] of Object.entries(bad))
+    for (const f of Object.keys(fields)) {
+      assert.match(told, new RegExp(`"${section}\\.${f}" is not true or false`));
+      assert.equal(rt.loadConfig(p.dir)[section][f], rt.DEFAULTS[section][f]);
+    }
+  // Real booleans, and settings that are not on/off, are left as written.
+  write(p.dir, { '.potato/config.json': JSON.stringify({ gate: { reuse: false, maxAttempts: 2 }, map: { enabled: false }, extraChecks: { name: 'x', run: PASS }, guard: { exclude: 'gen/**' } }) });
+  const cfg = rt.loadConfig(p.dir);
+  assert.equal(cfg.error, null);
+  assert.deepEqual([cfg.gate.reuse, cfg.gate.maxAttempts, cfg.map.enabled, cfg.extraChecks.length, cfg.guard.exclude], [false, 2, false, 1, ['gen/**']]);
+});
+
+test('activity older than 90 days is dropped when a session starts, and the rest is kept as it was', () => {
+  const p = project();
+  const file = path.join(p.state, 'events.jsonl');
+  const line = (days, id) => JSON.stringify({ t: new Date(Date.now() - days * 86400000).toISOString(), type: 'correction', id });
+  fs.writeFileSync(file, [line(200, 'a'), line(91, 'b'), '{"t":"20', line(89, 'c'), line(0, 'd')].join('\n') + '\n');
+  start(p);
+  const left = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(left.trim().split('\n').map((l) => JSON.parse(l).id), ['c', 'd']);
+  start(p);
+  assert.equal(fs.readFileSync(file, 'utf8'), left);
 });
 
 test('CLI: ids, refs and flag values cannot reach outside what they name', () => {
