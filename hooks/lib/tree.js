@@ -53,16 +53,21 @@ function running(pid) {
 // pid alone may by now belong to another program. '' when it is not running, null when that cannot be told.
 function startedAt(pid) {
   if (!running(pid)) return '';
+  // It may end while it is being asked: Windows soon gives a dead process's pid to another, often a short-lived one.
+  return askStart(pid) || (running(pid) ? null : '');
+}
+
+function askStart(pid) {
   try {
-    if (process.platform === 'linux') return procStat(pid)[19] || null;
+    if (process.platform === 'linux') return procStat(pid)[19];
   } catch {
-    return null;
+    return '';
   }
   const opts = { encoding: 'utf8', windowsHide: true, timeout: 5000, env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' } };
   const r = WINDOWS
     ? spawnSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', `(Get-Process -Id ${Number(pid)}).StartTime.ToFileTimeUtc()`], opts)
     : spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], opts);
-  return (r.status === 0 && r.stdout.trim()) || null;
+  return r.status === 0 ? r.stdout.trim() : '';
 }
 
 // The pids below `pid`, and those with `mark` (NAME=value) in their environment together with what is below them. The
