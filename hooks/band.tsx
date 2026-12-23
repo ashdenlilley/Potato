@@ -13,6 +13,10 @@ const isHidden = atom({ plugin: 'potato', key: 'isHidden' } as const, false)
 
 const COMMAND = 'potato-band'
 
+type Part = { text: string; color?: string; dimColor?: boolean }
+const COLOR: Record<string, string | undefined> = { green: 'green', unchecked: 'yellow', idle: undefined }
+const BUTTONS = ' [ Review ][ Trim ][ Hide ]'.length
+
 // 1234 -> "1.2k"
 const compact = (n: number): string =>
   n < 1000 ? String(n) : n < 100000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`
@@ -69,42 +73,54 @@ export const register: Register = on => {
 
     const { Box, Button, Text } = $.ui.resolve(e)
     const cost = await read($, spend)
-    const g = s.gate
     const pct = cost?.percent == null ? null : Math.round(cost.percent)
+    const room = e.props.bodyColumns
+    const size = (parts: Part[]): number => parts.reduce((n, p) => n + p.text.length, 0)
+
+    const open: Part[] = [
+      s.corrections > 0 && { text: ` · ${s.corrections} correction${s.corrections > 1 ? 's' : ''} open`, color: 'yellow' },
+      s.debt > 0 && { text: ` · ${s.debt} debt`, color: 'yellow' },
+    ].filter(p => p !== false)
+    const label: Part = { text: 'potato ', dimColor: true }
+    const gate: Part = { text: s.gate.text, color: COLOR[s.gate.result] ?? 'red' }
+    // Long check names give way, so that what is open stays on the row.
+    const names = s.gate.failed.join(', ')
+    const left = Math.max(12, room - size([label, gate, ...open]) - 2)
+    const failing: Part[] = names ? [{ text: `: ${names.length > left ? `${names.slice(0, left - 1)}…` : names}`, color: 'red' }] : []
+
     const own = [
       s.addedTokens ? `+${compact(s.addedTokens)}` : '',
       s.foldedTokens ? `−${compact(s.foldedTokens)} folded` : '',
     ].filter(Boolean)
+    const row: Part[] = [label, gate, ...failing, ...open]
+    const add = (text: string | false, style: Omit<Part, 'text'> = {}): void => {
+      if (text && size(row) + text.length <= room) row.push({ text, ...style })
+    }
+
+    // Most useful first: each is drawn only if it fits in what is left.
+    add(pct !== null && ` · ctx ${pct}%${pct >= 80 ? ' high' : ''}`, { color: pct === null || pct < 60 ? undefined : pct >= 80 ? 'red' : 'yellow' })
+    add(cost?.usd != null && ` · $${cost.usd.toFixed(2)}`)
+    const hasButtons = size(row) + BUTTONS <= room
+    const facts = hasButtons ? room - BUTTONS : room
+    for (const text of [
+      ` · mode ${s.mode}`,
+      own.length > 0 && ` · potato ${own.join(' ')} tok`,
+      s.reused > 0 && ` · ${s.reused} run${s.reused > 1 ? 's' : ''} reused`,
+      s.inChecks !== null && ` · ${s.inChecks}% in checks`,
+    ])
+      if (text && size(row) + text.length <= facts) add(text, { dimColor: true })
 
     return (
       <Box>
-        <Text dimColor>potato {s.mode} · </Text>
-        {g === null ? (
-          <Text dimColor>gate idle</Text>
-        ) : g.result === 'green' ? (
-          <Text color="green">✓ green {g.age}</Text>
-        ) : (
-          <Text color="red">
-            ✗ {g.result === 'released' ? `handed back red ${g.age}` : `red ${g.attempt}/${g.max}`}
-            {g.failed.length > 0 ? ` ${g.failed.join(', ')}` : ''}
-          </Text>
-        )}
-        {cost?.usd == null ? null : <Text> · ${cost.usd.toFixed(2)}</Text>}
-        {pct === null ? null : <Text color={pct >= 80 ? 'red' : pct >= 60 ? 'yellow' : undefined}> · ctx {pct}%</Text>}
-        {own.length > 0 ? <Text dimColor> · potato {own.join(' ')} tok</Text> : null}
-        {s.reused > 0 ? <Text dimColor> · {s.reused} run{s.reused > 1 ? 's' : ''} reused</Text> : null}
-        {s.corrections > 0 ? (
-          <Text color="yellow">
-            {' '}
-            · {s.corrections} correction{s.corrections > 1 ? 's' : ''} open
-          </Text>
-        ) : null}
-        {s.inChecks === null ? null : <Text> · {s.inChecks}% in checks</Text>}
-        {s.debt > 0 ? <Text color="yellow"> · {s.debt} debt</Text> : null}
-        <Text> </Text>
-        <Button key="review" label="Review" onPress={() => void $.prompt.submit({ text: '/potato:review' })} />
-        <Button key="trim" label="Trim" onPress={() => void $.prompt.submit({ text: '/potato:trim' })} />
-        <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} />
+        <Text wrap="truncate">
+          {row.map(({ text, ...style }) => (
+            <Text {...style}>{text}</Text>
+          ))}
+        </Text>
+        {hasButtons ? <Text> </Text> : null}
+        {hasButtons ? <Button key="review" label="Review" onPress={() => void $.prompt.submit({ text: '/potato:review' })} /> : null}
+        {hasButtons ? <Button key="trim" label="Trim" onPress={() => void $.prompt.submit({ text: '/potato:trim' })} /> : null}
+        {hasButtons ? <Button key="hide" label="Hide" onPress={() => update($, isHidden, () => true)} /> : null}
       </Box>
     )
   })

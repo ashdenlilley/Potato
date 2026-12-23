@@ -33,14 +33,9 @@ function readOr(file) {
 // The file's content if this edit is applied.
 function resulting(tool, ti, before) {
   if (tool === 'Write') return ti.content || '';
-  const edits = tool === 'MultiEdit' && Array.isArray(ti.edits) ? ti.edits : [ti];
-  let text = before;
-  for (const e of edits) {
-    if (typeof e.old_string !== 'string' || !e.old_string) continue;
-    const to = e.new_string || '';
-    text = e.replace_all ? text.split(e.old_string).join(to) : text.replace(e.old_string, () => to);
-  }
-  return text;
+  if (typeof ti.old_string !== 'string' || !ti.old_string) return before;
+  const to = ti.new_string || '';
+  return ti.replace_all ? before.split(ti.old_string).join(to) : before.replace(ti.old_string, () => to);
 }
 
 // The current source of one notebook cell, or null if it cannot be found.
@@ -56,8 +51,6 @@ function notebookCell(abs, cellId) {
 
 function editPairs(tool, ti, abs) {
   if (tool === 'Edit') return [{ before: ti.old_string || '', after: ti.new_string || '' }];
-  if (tool === 'MultiEdit' && Array.isArray(ti.edits))
-    return ti.edits.map((e) => ({ before: e.old_string || '', after: e.new_string || '' }));
   if (tool === 'Write') return [{ before: readOr(abs), after: ti.content || '' }];
   if (tool === 'NotebookEdit') {
     if (ti.edit_mode === 'insert') return [{ before: '', after: ti.new_source || '' }];

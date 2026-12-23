@@ -18,6 +18,15 @@ function compact(n) {
   return n < 1000 ? String(Math.round(n)) : n < 100000 ? `${(n / 1000).toFixed(1)}k` : `${Math.round(n / 1000)}k`;
 }
 
+// The last gate in words, for both. A sign and a word as well as a colour, for whoever cannot tell the colours apart.
+function gateText(g) {
+  if (!g) return '○ gate idle';
+  if (g.result === 'green') return `✓ green ${ago(g.at)}`;
+  if (g.result === 'unchecked') return '○ nothing checked';
+  if (g.result === 'released') return `✗ handed back red ${ago(g.at)}`;
+  return `✗ red${g.attempt ? ` ${g.attempt}/${g.max}` : ''}`; // no attempts are counted in advise mode
+}
+
 // Everything the status line and the band show that potato itself knows, as plain data.
 function snapshot(input) {
   const ws = input.workspace || {};
@@ -30,7 +39,7 @@ function snapshot(input) {
   const s = ledger.stats(root);
   return {
     mode,
-    gate: g && { result: g.result, age: ago(g.at), attempt: g.attempt || 0, max: g.max || 0, failed: (g.failed || []).slice(0, 2) },
+    gate: { result: g ? g.result : 'idle', text: gateText(g), failed: ((g && g.failed) || []).slice(0, 2) },
     corrections: ledger.listOpen(root, sid).length,
     inChecks: s.total ? s.share : null,
     debt: ledger.listDebt(root).length,
@@ -45,10 +54,8 @@ function render(input) {
   if (s.mode === 'off') return `${C.dim}potato off${C.off}`;
   const parts = [`potato ${s.mode}`];
   const g = s.gate;
-  if (!g) parts.push(`${C.dim}gate idle${C.off}`);
-  else if (g.result === 'green') parts.push(`${C.green}✓ green${C.off} ${C.dim}${g.age}${C.off}`);
-  else if (g.result === 'released') parts.push(`${C.red}✗ released red${C.off} ${C.dim}${g.age}${C.off}`);
-  else parts.push(`${C.red}✗ red${C.off}${g.attempt ? ` ${g.attempt}/${g.max}` : ''}${g.failed.length ? ` ${C.dim}${g.failed.join(', ')}${C.off}` : ''}`);
+  const color = { green: C.green, unchecked: C.yellow, idle: C.dim }[g.result] || C.red;
+  parts.push(`${color}${g.text}${C.off}${g.failed.length ? ` ${C.dim}${g.failed.join(', ')}${C.off}` : ''}`);
 
   // What the session costs, from Claude Code's own figures, then potato's share of the context.
   const usd = input.cost && typeof input.cost.total_cost_usd === 'number' ? input.cost.total_cost_usd : null;

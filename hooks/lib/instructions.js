@@ -114,7 +114,7 @@ function carried(root, sid, state) {
   if (files.length) rows.push(`- Changed this session: ${files.slice(0, 12).join(', ')}${files.length > 12 ? ` and ${files.length - 12} more` : ''}`);
   const g = state && state.gate;
   const failing = g && g.failed && g.failed.length ? `, failing: ${g.failed.join(', ')}` : '';
-  if (g) rows.push(`- Last gate: ${g.result === 'green' ? 'green' : g.result === 'released' ? `handed back RED${failing}` : `RED${failing}`}`);
+  if (g) rows.push(`- Last gate: ${g.result === 'green' ? 'green' : g.result === 'unchecked' ? 'nothing was checked' : g.result === 'released' ? `handed back RED${failing}` : `RED${failing}`}`);
   for (const e of ledger.listOpen(root, sid).slice(0, 3)) rows.push(`- Open correction ${e.id}: "${e.prompt.replace(/\s+/g, ' ').slice(0, 140)}"`);
   return rows.join('\n');
 }

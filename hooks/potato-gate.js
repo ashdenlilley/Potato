@@ -36,6 +36,12 @@ function readOr(file) {
   }
 }
 
+// The line of a check's output that says what went wrong, as well as a pattern can tell: not a banner or a passing test.
+function firstFailure(output) {
+  const lines = output.split('\n').map((l) => l.trim()).filter((l) => l && !/^(?:[✔✓√>]|ok\b|[=_-]{3}|New since)/.test(l));
+  return (lines.find((l) => /could not run|error|fail|not ok|expected|[✖✗✕×]/i.test(l)) || lines[0] || output).slice(0, 200);
+}
+
 function secs(ms) {
   return (ms / 1000).toFixed(1) + 's';
 }
@@ -58,6 +64,7 @@ function rulesOnlyAdded(root, base) {
 }
 
 // Returns { kind, out }: kind is off, clean, red, released, advised, ask or green; out is what the hook prints.
+// detail is what an advised red would tell the agent.
 // Kind is moved when the checks passed but files changed under them, so what passed is not what is there now.
 // In a loop the report and the large-change review are left to the loop's own audit phase.
 // away: this is a tree Claude left. again: the second pass, after files changed during the first.
@@ -86,7 +93,17 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   // Open corrections are the session's, so the tree Claude is in answers for them.
   const open = away ? [] : ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
-  if (!dirty && !open.length && !state.reportDue) return { kind: 'clean' };
+  // Whether a check has passed on this work: a pass on which none ran leaves that as it was.
+  const standing = (checked) => ({ result: checked ? 'green' : 'unchecked', at: Date.now() });
+  const checkedBefore = !!state.fullGreen || state.scopedGreens > 0;
+  if (!dirty && !open.length && !state.reportDue) {
+    // The change that was red has been undone.
+    if (state.gate && ['red', 'released'].includes(state.gate.result)) {
+      state.gate = standing(checkedBefore);
+      rt.saveSession(root, sid, state);
+    }
+    return { kind: 'clean' };
+  }
   // "Already handed back" is specific to this tree and these open corrections; anything new is gated again.
   const settledKey = (print) => `${print}|${open.map((e) => e.id).sort().join(',')}`;
   if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return { kind: 'clean' };
@@ -102,6 +119,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   let glance = [];
   let sums = null;
   let ranFull = false;
+  let bare = false; // the project has no checks to run
   let fpEnd = fp;
   let shifted = []; // files that changed while the checks ran, less those the checks write themselves
 
@@ -112,6 +130,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     // session without a yes was written by the agent, and approves nothing.
     const given = approvals.given(root, sid);
     let forged = [];
+    bare = !plan.checks.length;
     // Files moved with a plain mv are paired as moves, so their old lines are not new and a moved test is not deleted.
     const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
       mine = git.sessionChanges(root, state, touched, env);
@@ -206,7 +225,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
             `  ${potato('debt add --what "no test: <why>" --upgrade "<when it needs one>"')}`,
         });
     }
-    if (nonCodeOnly) notes.push('only non-code files changed since the last green gate, so lint, types and tests were not re-run.');
+    if (nonCodeOnly && !bare) notes.push(checkedBefore ? 'only non-code files changed since the checks last passed, so they were not run again.' : 'only non-code files changed, so no checks were run.');
 
     // Scoping is for the retries. Until the whole suite has been green once in this session, the gate runs
     // every check in full: that is what catches a suite that was already red, and a break outside the
@@ -266,7 +285,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
           res.output = `New since this session started (the rest was already failing):\n${fresh.slice(0, 20).map((s) => `  ${s}`).join('\n')}\n\n${res.output}`;
         }
       }
-      problems.push({ name: `${res.name}  \`${res.run}\`  (${res.timedOut ? 'timed out' : 'exit ' + res.code}, ${secs(res.ms)})`, body: res.output });
+      problems.push({ cannot: !!res.cannot, first: firstFailure(res.output), name: `${res.name}${res.cannot ? ' (could not run)' : ''}  \`${res.run}\`  (${res.timedOut ? 'timed out' : 'exit ' + res.code}, ${secs(res.ms)})`, body: res.output });
       if (later) testRed = true;
       else staticRed = true;
     }
@@ -301,10 +320,6 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     // Everything the baseline run found red, whether or not a scoped gate happened to run it again.
     if (reportOnly && known && known.done)
       for (const [name, c] of Object.entries(known.checks || {})) if (!c.ok && !c.tainted && !old.includes(name)) old.push(name);
-    if (!plan.checks.length && !scan.ruleCount && !state.warnedEmpty) {
-      state.warnedEmpty = true;
-      notes.push('nothing to gate on, no lint, type or test command was detected. Run /potato:init.');
-    }
   }
 
   if (open.length) {
@@ -325,6 +340,8 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     state.blocks = (state.blocks || 0) + 1;
     const max = cfg.gate.maxAttempts;
     const failed = problems.map((p) => p.name.split('  ')[0]);
+    const notStarted = problems.every((p) => p.cannot);
+    const gist = `Not passing: ${failed.join(', ')}. First problem: ${(problems[0].first || problems[0].body.split('\n')[0]).replace(/[.:]$/, '')}.`;
     let body = problems.map((p) => `✗ ${p.name}\n${p.body}`).join('\n\n');
     if (waiting.length) body += `\n\n○ not run until the above is green: ${waiting.join(', ')}`;
     if (body.length > 8500) body = body.slice(0, 8500) + '\n… (truncated; full logs are at the paths above)';
@@ -338,9 +355,10 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       return {
         kind: 'advised',
         out: {
-          systemMessage: `potato (advise): checks are red: ${failed.join(', ')}`,
-          hookSpecificOutput: { hookEventName: 'Stop', additionalContext: `potato gate (advise): RED. Nothing blocks in this mode, but this is not done.\n\n${body}` },
+          // Only for the human: at Stop, anything handed to the agent makes it carry on working.
+          systemMessage: `potato (advise): ${notStarted ? 'a check could not run' : 'the checks are RED'}, so this work is not verified. ${gist}`,
         },
+        detail: `potato gate (advise): ${notStarted ? 'NOT VERIFIED' : 'RED'}. Nothing blocks in this mode, but this is not done.\n\n${body}`,
       };
     }
 
@@ -367,7 +385,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       return {
         kind: 'released',
         out: {
-          systemMessage: `potato: gate still RED after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' and no further change' : ''}, handing back to you. Failing: ${failed.join(', ')}. This work is not verified.`,
+          systemMessage: `potato: ${notStarted ? 'a check still could not run' : 'gate still RED'} after ${attempts} attempt${attempts === 1 ? '' : 's'}${stuck ? ' and no further change' : ''}, handing back to you. ${gist} This work is not verified.`,
         },
       };
     }
@@ -380,9 +398,12 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       out: {
         decision: 'block',
         reason:
-          `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.\n\n${body}\n\n` +
+          (notStarted
+            ? `potato gate: NOT VERIFIED (attempt ${state.blocks}/${max}). You cannot finish yet: a check could not run, so it says nothing about your change. Get it running as described below, then stop again.`
+            : `potato gate: RED (attempt ${state.blocks}/${max}). You cannot finish yet. Fix the root cause of each failure, then stop again.`) +
+          `\n\n${body}\n\n` +
           (repeated ? `These are exactly the failures from before your last change, so that change did not reach the cause. Read the first failure again before editing${base ? `; \`git diff ${base.slice(0, 10)}\` shows everything this session has changed` : ''}.\n\n` : '') +
-          `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
+          `Do not suppress, skip or weaken a check to get green. If a failure cannot be fixed from here (a test that contradicts the spec, a tool you cannot install, something only the human can decide), change nothing more, say so plainly and stop: the gate hands back to the human when you stop without a further change, or after ${max} attempts.`,
       },
     };
   }
@@ -407,10 +428,10 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     state.fullGreen = true;
     state.scopedGreens = 0;
   } else if (ran.length) state.scopedGreens = (state.scopedGreens || 0) + 1;
+  state.gate = standing(ran.length ? ran.some((r) => r.ok) : checkedBefore && !bare);
   if (ran.length) {
     const reused = ran.filter((r) => r.reused).map((r) => r.name);
     if (reused.length) rt.count(root, sid, { reused: reused.length });
-    state.gate = { result: 'green', at: Date.now(), checks: ran.length };
     rt.logEvent(root, { sid, type: 'gate', result: 'green', firstTry, checks: ran.map((r) => r.name), reused, ms: tookMs });
   }
 
@@ -421,8 +442,8 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       state.reviewAsked = true;
       rt.saveSession(root, sid, state);
       const ask = `potato: the gate is green, and this is a large change (${lines} lines). Before finishing, get a read from someone who did not write it: launch the potato:reviewer subagent on the diff, fix any blocker it reports, then stop again. It checks correctness and missing verification, not style.`;
-      if (mode === 'advise') return { kind: 'ask', out: { hookSpecificOutput: { hookEventName: 'Stop', additionalContext: ask } } };
-      return { kind: 'ask', out: { decision: 'block', reason: ask } };
+      if (mode !== 'advise') return { kind: 'ask', out: { decision: 'block', reason: ask } };
+      notes.push(`this is a large change (${lines} lines). /potato:review has it read by someone who did not write it.`);
     }
   }
 
@@ -455,7 +476,8 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       ledger.addDebt(root, { what, upgrade: 'before relying on this check to catch new breakage', auto: true });
       state.lastGreen = git.fingerprint(root, touched);
     }
-    notes.push(`${old.join(', ')} was already failing when this session started and was left as it was. Recorded as debt.`);
+    const unable = new Map(ran.filter((r) => r.cannot).map((r) => [r.name, r.cannot]));
+    notes.push(`${old.map((n) => (unable.has(n) ? `${n} (could not run: ${unable.get(n).replace(/\.$/, '')})` : n)).join(', ')} was already failing when this session started and was left as it was. Recorded as debt.`);
   }
 
   // Said once per session each: a note repeated on every turn stops being read.
@@ -474,7 +496,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   }
   if (ran.length) parts.push(`potato ${summary} (${secs(tookMs)})${wrote}`);
   for (const n of notes) parts.push(`potato: ${n}`);
-  return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n'), suppressOutput: true } : null };
+  return { kind: 'green', out: parts.length ? { systemMessage: parts.join('\n') } : null };
 }
 
 // Settings or rules that cannot be read mean the checks in force are not the ones the project asked for, and an
@@ -496,7 +518,10 @@ function tellOnce(root, sid, cfg, res, joined, slow) {
     const mode = process.env.POTATO_MODE ? ' (the mode comes from POTATO_MODE, not the file)' : '';
     said.push([cfg.error, `potato: ${cfg.error}. Until it is fixed, potato uses its defaults for those settings${mode}.`]);
   }
-  const { error } = rules.loadRules(root);
+  const { error, rules: own } = rules.loadRules(root);
+  // A Stop with nothing to judge stays quiet; the session start has already said this.
+  if (res.kind !== 'clean' && !detect.resolve(root, cfg).checks.length)
+    said.push(['no checks', `potato: ${own.length ? "only potato's own rules were" : 'nothing was'} checked, because no lint, type or test command was found. /potato:init sets them up.`]);
   if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
   for (const s of slow) said.push([`slow ${s.id} ${s.file}`, `potato: ${s.message}. Until then CI fails wherever this happens.`]);
   const stale = rules.staleRunner(root);
@@ -522,9 +547,7 @@ function together(res, its, left) {
   const said = join(res.out && res.out.systemMessage, its.out.systemMessage);
   if (said) out.systemMessage = said;
   if (out.reason) out.reason = `${about(out.reason)}\n\nThe files and checks above are in that worktree. Go back there to fix them.`;
-  const context = (o) => o && o.hookSpecificOutput && o.hookSpecificOutput.additionalContext;
-  if (context(its.out)) out.hookSpecificOutput = { hookEventName: 'Stop', additionalContext: join(context(res.out), context(its.out)) };
-  return { kind: its.kind === 'green' || its.kind === 'clean' ? res.kind : its.kind, out };
+  return { kind: its.kind === 'green' || its.kind === 'clean' ? res.kind : its.kind, out, detail: join(res.detail, its.detail) };
 }
 
 rt.run(async () => {

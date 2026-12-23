@@ -37,6 +37,13 @@
 - **You can approve a skipped test or a suppression.** In `gate` mode, in a terminal session, the guard now shows you the exact lines and asks, where it used to refuse even what you had asked for.
   - Your yes holds for those lines in that session, and is recorded in `.potato/debt/`. Commit that entry with the change and CI accepts them too, once you re-run `potato init` and commit `.potato/check.js`.
   - It is still refused in `strict` mode, the loop, `claude -p`, `bypassPermissions` and `dontAsk`, and in the VS Code and desktop apps, where potato cannot yet tell that a person would see the question.
+- **Potato says plainly when nothing was checked, and why.**
+  - A project with no lint, type or test command is named at session start and at the first Stop after a change. Before, that note could be lost behind a red result.
+  - A check that could not start, because its command or the project's packages are not installed, is reported as that, with what to install. It still blocks and is never counted as verified.
+  - When the gate hands back, it includes the first line of the first problem.
+  - The status line and band follow every Stop. They stayed red after a pass that ran no check; they now show green only if checks passed, and `○ nothing checked` otherwise.
+  - `advise` mode reports to you only. What it told the agent at Stop kept the agent working.
+  - The band is one line that fits the terminal. At 80 columns its buttons are not drawn; `/potato-band` still hides it.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
 - **The unattended loop (`/potato loop-indestructible`) needs a cost cap and can be stopped at once.**
   - **It does not start without a cap:** `loop.maxCost`, or `--max-cost <dollars>` when starting it. Each session gets what is left as `--max-budget-usd`. **Upgrading:** a loop that ran without a cap is refused until you set one.
