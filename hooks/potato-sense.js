@@ -59,8 +59,10 @@ rt.run(async () => {
     nudge = `potato: ${rel} is prose, layer 4. Every line is re-read on every task and can still be missed.${over} If what you added is a rule with no exceptions, make it a check (\`${potato('rule add')}\`, a lint rule, a type, a test) and delete the line. Keep prose for judgment only.`;
   }
 
-  if (!sections.length && !nudge) return;
+  if (!sections.length && !nudge && !scan.slow.length) return;
   const out = {};
+  // For the human, not the agent, which did not write the rule. Said each time, as each edit waited for it.
+  if (scan.slow.length) out.systemMessage = scan.slow.map((s) => `potato: ${s.message}.`).join('\n');
   if (sections.length) {
     rt.logEvent(root, { sid, type: 'sense', file: rel, failed: sections.map((s) => s.split(':')[0]) });
     const text = `potato: ${rel} fails a check. Fix the root cause now, before building on it.\n\n${sections.join('\n\n')}`;

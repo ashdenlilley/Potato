@@ -117,6 +117,7 @@ potato ledger resolve c-4f2a91 --layer static --ref rule:no-raw-fetch \
 ```
 
 - `potato rule add` is the quick way into the static layer for any language: a regex, the paths it applies to, and a message written for the next agent that trips it. `--bad` is required and `--good` is optional. The pattern is proven against a line it must catch before it is saved.
+- A rule may run for 2 seconds over a change. One that needs longer, which nearly always means a repeat inside a repeat such as `(a+)+`, is stopped. The gate and the edit hook then tell you which rule and where, without blocking the agent; `potato check` and CI fail until the pattern is fixed. `potato rule add` refuses such a pattern to begin with.
 - Rules gate **newly added lines only**. Existing violations are reported as a backlog (`potato check --all`), so a rule applies to new code at once and cleanup follows.
 - The `--ref` has to exist: a file, a `file:line`, or `rule:<id>`. Recording a lesson as `prose` or `human` requires `--why-not`, the reason no check could hold it.
 - Each lesson is one small JSON file in `.potato/ledger/`, so parallel agents on different branches do not conflict. It includes the first 300 characters of the correction.

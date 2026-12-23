@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A rule with a runaway pattern no longer freezes potato.** A pattern such as `(a+)+$` could spin on one line until Claude Code cancelled the hook, and nothing was reported. A rule is now stopped after 2 seconds, and named with the file and line it was stopped at.
+  - The Stop gate and the edit hook tell the human and do not block, because the agent did not write the rule. `potato check` and the CI runner fail, because a check that did not finish is not a pass.
+  - `potato rule add` refuses such a pattern.
+  - Re-run `potato init` and commit `.potato/check.js` to get this in CI.
 - **The agent no longer waits for a yes to its test seams.** Since 0.7.0 every prompt in an ordinary session told it to get the human's yes before coding, which stalled unattended work. It now names its seams and carries on.
   - `"tdd": { "confirm": true }` in `.potato/config.json` brings the wait back. A value that is not `true` or `false` is named to the human and ignored.
   - The Stop gate still refuses a logic change with no test change in both settings. The loop never waits.

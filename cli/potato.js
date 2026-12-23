@@ -195,8 +195,8 @@ function cmdCheck(root, flags) {
   }
   const res = rules.scanFiles(root, files, opts);
   if (res.hits.length) console.error(rules.formatHits(res.hits, 200));
-  // Rules that cannot be read did not run, so this cannot say "clean".
-  if (res.error) fail(`${res.error}\nThose rules did not run. Fix .potato/rules.json.`);
+  // Rules that cannot be read did not run and slow ones did not finish, so this cannot say "clean".
+  if (res.error) fail(`${res.error}\nThose rules did not run, or did not finish. Fix .potato/rules.json.`);
   if (res.hits.length) fail(`${res.hits.length} violation(s) in ${flags.all ? 'tracked files' : 'changed lines'}.`);
   console.log(`potato: ${res.ruleCount} rule(s), ${files.length} file(s), clean.`);
 }
@@ -258,6 +258,11 @@ function cmdRule(root, sub, flags) {
   } catch (e) {
     fail(`--pattern is not a valid regular expression: ${e.message}`);
   }
+  // The usual runaway: a repeat inside a repeat, on a long run of one character that then fails to match. The bad
+  // line leads the pattern to the repeat; stretch it at each character and time the lot. Nothing honest comes close.
+  const bad = typeof flags.bad === 'string' ? flags.bad.slice(0, 200) : '';
+  const probes = [...bad].map((c, i) => bad.slice(0, i) + c.repeat(60) + '\0').concat(['a', '0', ' '].map((c) => c.repeat(60) + '\0'), flags.good || '', flags.bad || '');
+  if (!rules.inTime(() => probes.forEach((s) => re.test(s)))) fail('--pattern can take almost forever on an ordinary line. Write it without a repeat inside a repeat: (a+)+ is a+, and (\\w+\\s?)* is [\\w\\s]*.');
   if (re.test('')) fail('--pattern matches the empty string, so it would flag every line. Anchor it on the thing that is wrong.');
   for (const g of (list(flags.paths) || []).concat(list(flags.except) || [])) {
     try {
@@ -282,10 +287,9 @@ function cmdRule(root, sub, flags) {
   if (rule.except)
     console.log(`Note: --except switches the rule off in ${rule.except.join(', ')}. Old lines never fail a rule, so legacy files need no exception; keep --except only where the pattern is correct.`);
   if (git.isRepo(root)) {
-    let backlog = 0;
-    for (const f of rules.listTracked(root) || []) {
-      if (rules.ruleApplies(rule, f)) backlog += rules.allLines(root, f).filter((l) => re.test(l.text)).length;
-    }
+    const now = rules.scanFiles(root, rules.listTracked(root) || [], { mode: 'all' });
+    const backlog = now.hits.filter((h) => h.id === rule.id).length;
+    for (const s of now.slow) console.log(`Warning: ${s.message}.`);
     if (backlog) console.log(`Backlog: ${backlog} existing line(s) already match. New code is stopped now; clean up the old with \`${potato('check --all')}\`.`);
   }
   console.log(`Record the lesson:  ${potato(`ledger resolve <id> --layer static --ref rule:${rule.id} --lesson "..."`)}`);
