@@ -6,12 +6,13 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
 const { spawnSync } = require('child_process');
 
 const VERSION = 2;
 // The potato release this runner's code last changed in; tests/release.test.js makes every change bump it. A vendored copy keeps it,
 // so an older .potato/check.js can be told from a newer one whatever else (formatting, line endings) differs.
-const RUNNER = '0.6.13';
+const RUNNER = '0.7.0';
 
 // [major, minor, patch] of the RUNNER a runner's text carries, or null for a copy from before it was marked.
 function runnerVersion(text) {
@@ -198,18 +199,56 @@ function ruleApplies(rule, rel) {
   return !matchAny(rel, rule.except);
 }
 
-// lines: [{ n, text }]
-function scanRules(lines, rel, rules) {
-  const hits = [];
-  for (const rule of rules) {
-    if (!ruleApplies(rule, rel)) continue;
-    for (const l of lines) {
-      if (rule.re.test(l.text)) {
-        hits.push({ file: rel, line: l.n, id: rule.id, message: rule.message, text: l.text.trim().slice(0, 160) });
-      }
-    }
+// How long one rule may run over a change (or over one file, when whole files are scanned). An honest rule takes
+// milliseconds; a pattern such as (a+)+$ can take years on one unlucky line.
+const SLOW_MS = 2000;
+
+// Runs fn, and is false if it was stopped after SLOW_MS. Nothing in JavaScript can interrupt a regular expression
+// that is running except vm's timeout. A worker or child process could be killed instead, but costs tens of
+// milliseconds on every scan; this costs a tenth of one.
+let sandbox;
+function inTime(fn) {
+  sandbox = sandbox || vm.createContext({});
+  sandbox.fn = fn;
+  try {
+    vm.runInContext('fn()', sandbox, { timeout: SLOW_MS });
+    return true;
+  } catch (e) {
+    if (e && e.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return false;
+    throw e;
   }
-  return hits;
+}
+
+// lines: [{ n, text }]. clock, kept over the files of one scan: spent is each rule's time so far; slow is the
+// rules that ran out of it and where. Those are skipped from then on; what they had already found still counts.
+function scanRules(lines, rel, rules, clock) {
+  const todo = rules.filter((r) => !clock.slow.has(r));
+  const found = new Map();
+  let i = 0;
+  let line;
+  const run = () => {
+    for (; i < todo.length; i++) {
+      const rule = todo[i];
+      const began = performance.now();
+      const hits = [];
+      found.set(rule, hits);
+      line = 1;
+      if (ruleApplies(rule, rel))
+        for (const l of lines) {
+          line = l.n;
+          if (rule.re.test(l.text)) hits.push({ file: rel, line, id: rule.id, message: rule.message, text: l.text.trim().slice(0, 160) });
+        }
+      const spent = (clock.spent.get(rule) || 0) + performance.now() - began;
+      clock.spent.set(rule, spent);
+      if (spent > SLOW_MS) clock.slow.set(rule, { file: rel, line });
+    }
+  };
+  while (i < todo.length) {
+    const first = i;
+    // Only the first rule of a run had all the time to itself. One stopped later gets a run of its own.
+    if (!inTime(run) && i === first) clock.slow.set(todo[i++], { file: rel, line });
+  }
+  return [...found.values()].flat();
 }
 
 // [{ id, what, count }] for the markers present in `text`, as they apply to file `rel`.
@@ -338,9 +377,11 @@ function formatHits(hits, limit) {
 // opts.renames maps a new path to the path it had at base; opts.env carries the temporary index under which
 // a plainly moved (untracked) file was paired, for reading its lines. opts.notes is a second set of rules
 // ({ id, re, paths, message }) whose matches come back as `noted`: things to mention, never failures.
+// slow: [{ id, file, message }] for each rule that was stopped. They are in `error` too, as rules that did not check everything.
 function scanFiles(root, files, opts) {
   const o = opts || {};
   const { rules, error } = loadRules(root);
+  const clock = { spent: new Map(), slow: new Map() };
   const hits = [];
   const noted = [];
   for (const rel of files) {
@@ -348,11 +389,17 @@ function scanFiles(root, files, opts) {
     const from = o.renames && o.renames[rel];
     const env = from ? o.env : undefined; // a new file that is not a move reads as all new, without a diff
     const lines = o.mode === 'all' ? allLines(root, rel) : addedLines(root, rel, o.base, from, env);
-    if (lines.length) hits.push(...scanRules(lines, rel, rules));
-    if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes));
+    if (o.mode === 'all') clock.spent.clear(); // a large repository is not a slow rule
+    if (lines.length) hits.push(...scanRules(lines, rel, rules, clock));
+    if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes, clock));
     if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from, env }));
   }
-  return { hits, noted, error, ruleCount: rules.length };
+  const slow = [...clock.slow].map(([{ id }, { file, line }]) => ({
+    id,
+    file,
+    message: `rule "${id}" was stopped after ${SLOW_MS / 1000} s at ${file}:${line}, so it has not checked everything. For the human: rewrite its pattern in .potato/rules.json (the usual cause is a repeat inside a repeat: (a+)+ is a+), or list the file under the rule's "except"`,
+  }));
+  return { hits, noted, slow, error: [error, ...slow.map((s) => s.message)].filter(Boolean).join('\n') || null, ruleCount: rules.length };
 }
 
 function listTracked(root) {
@@ -413,9 +460,9 @@ function main(argv) {
     console.error(formatHits(res.hits, 200));
     console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'this change' : 'tracked files'}.`);
   }
-  // Rules that cannot be read did not run, and a check that did not run must not pass.
+  // Rules that cannot be read did not run, slow ones did not finish, and a check that did not run must not pass.
   if (res.error) {
-    console.error(`${res.hits.length ? '\n' : ''}${res.error}\npotato: the rules above did not run. Fix .potato/rules.json.`);
+    console.error(`${res.hits.length ? '\n' : ''}${res.error}\npotato: the rules above did not run, or did not finish. Fix .potato/rules.json.`);
     process.exit(2);
   }
   if (res.hits.length) process.exit(1);
@@ -440,8 +487,7 @@ module.exports = {
   loadRules,
   parseRules,
   compileRule,
-  ruleApplies,
-  scanRules,
+  inTime,
   suppressionsIn,
   newSuppressions,
   addedLines,

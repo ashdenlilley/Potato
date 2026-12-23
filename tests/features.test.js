@@ -267,5 +267,5 @@ test('the trimmer keeps its own report format, like the reviewer', () => {
 test('this repository keeps its own rule: the vendored runner uses only Node built-ins', () => {
   const src = fs.readFileSync(path.join(ROOT, 'hooks/lib/rules.js'), 'utf8');
   const required = [...src.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
-  assert.deepEqual(required.sort(), ['child_process', 'fs', 'path']);
+  assert.deepEqual(required.sort(), ['child_process', 'fs', 'path', 'vm']);
 });

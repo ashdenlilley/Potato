@@ -79,12 +79,16 @@ function env(p, extra) {
   return gitConfig({ ...e, POTATO_STATE_DIR: p.state, ...rest }, own);
 }
 
+// A hook or command that never ends fails its test instead of hanging the whole run.
+const HANG_MS = 300000;
+
 function hook(p, script, input, extraEnv) {
   const r = spawnSync(process.execPath, [path.join(ROOT, 'hooks', script)], {
     cwd: p.dir,
     input: JSON.stringify({ session_id: p.sid, cwd: p.dir, ...input }),
     encoding: 'utf8',
     env: env(p, extraEnv),
+    timeout: HANG_MS,
   });
   let json;
   try {
@@ -96,7 +100,7 @@ function hook(p, script, input, extraEnv) {
 }
 
 function cli(p, args, extraEnv) {
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), ...args], { cwd: p.dir, encoding: 'utf8', env: env(p, extraEnv) });
+  const r = spawnSync(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), ...args], { cwd: p.dir, encoding: 'utf8', env: env(p, extraEnv), timeout: HANG_MS });
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 

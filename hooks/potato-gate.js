@@ -60,7 +60,8 @@ function rulesOnlyAdded(root, base) {
 // Kind is moved when the checks passed but files changed under them, so what passed is not what is there now.
 // In a loop the report and the large-change review are left to the loop's own audit phase.
 // away: this is a tree Claude left. again: the second pass, after files changed during the first.
-async function gate(input, root, sid, cfg, looping, state, { started = Date.now(), away, again } = {}) {
+// slow: filled with the rules the scan had to stop.
+async function gate(input, root, sid, cfg, looping, state, { started = Date.now(), away, again, slow = [] } = {}) {
   const touched = rt.readTouched(root, sid);
   const fp = git.fingerprint(root, touched);
   const mode = state.mode;
@@ -117,6 +118,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
         { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG, env }
       );
     });
+    slow.push(...scan.slow);
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
     glance = humanNotes.collect(root, base, mine, scan.noted, cfg);
 
@@ -281,7 +283,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
         // Judge the tree again as it is now, keeping what already ran on it. Docs cannot turn a check red.
         const matters = (p) => !state.outputs.includes(p) && !(cfg.gate.skipNonCode && rules.matchAny(p, cfg.gate.nonCode));
         const kept = ran.filter((r) => r.ok && !git.differing(r.at, now).some(matters));
-        return gate(input, root, sid, cfg, looping, state, { started, away, again: { shifted, kept } });
+        return gate(input, root, sid, cfg, looping, state, { started, away, slow, again: { shifted, kept } });
       }
       state.moving = shifted;
     }
@@ -467,8 +469,10 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
 // Settings or rules that cannot be read mean the checks in force are not the ones the project asked for, and an
 // older vendored runner means CI's are not the hooks'. The human hears each problem once per session, whatever the
 // gate decided; it never blocks, because these files are protected and may be wrong from before the session.
+// A rule stopped for taking too long is the same: the agent did not write it, so it is told to the human for each file,
+// and CI, which fails on it, is what keeps it from going unfixed.
 // The same goes for work the gate could not measure because potato joined the session at this Stop.
-function tellOnce(root, sid, cfg, res, joined) {
+function tellOnce(root, sid, cfg, res, joined, slow) {
   if (res.kind === 'off') return;
   const said = [];
   if (joined) {
@@ -483,6 +487,7 @@ function tellOnce(root, sid, cfg, res, joined) {
   }
   const { error } = rules.loadRules(root);
   if (error) said.push([error, `potato: ${error}. Those rules are not being checked here, and CI fails until the file is fixed.`]);
+  for (const s of slow) said.push([`slow ${s.id} ${s.file}`, `potato: ${s.message}. Until then CI fails wherever this happens.`]);
   const stale = rules.staleRunner(root);
   if (stale) said.push([`runner ${stale.have} ${stale.want}`, `potato: ${stale.message.replace('potato init', () => potato('init'))}`]);
   if (!said.length) return;
@@ -522,12 +527,16 @@ rt.run(async () => {
   const looping = !!loopRoot;
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
   const joined = state.mode !== 'off' && (baselineRun.ensure(root, sid, state) || state.leftOut);
-  let res = await gate(input, root, sid, cfg, looping, state, { started });
-  tellOnce(root, sid, cfg, res, joined);
+  const slow = [];
+  let res = await gate(input, root, sid, cfg, looping, state, { started, slow });
+  tellOnce(root, sid, cfg, res, joined, slow);
   // Moving to another worktree does not finish the work in the one that was left.
   for (const left of res.kind === 'off' ? [] : baselineRun.owed(root, sid)) {
     if (holds(res)) break;
-    const its = await gate(input, left, sid, rt.loadConfig(left), looping, rt.loadSession(left, sid), { started, away: true });
+    const leftCfg = rt.loadConfig(left);
+    const leftSlow = [];
+    const its = await gate(input, left, sid, leftCfg, looping, rt.loadSession(left, sid), { started, slow: leftSlow, away: true });
+    if (leftSlow.length) tellOnce(left, sid, leftCfg, its, null, leftSlow);
     if (!holds(its) && its.kind !== 'moved') baselineRun.settle(root, sid, left);
     res = together(res, its, left);
   }
