@@ -9,7 +9,7 @@ const path = require('path');
 const NEGATION = /\b(?:don'?t|do not|never|without|not|no|avoid|keep|leave|except)\b/;
 const REMOVE = /\b(?:remove|delete|drop|get rid of|rip out|prune|retire)\b/;
 const CHANGE =
-  /\b(?:turn (?:on|off)|enable|disable|add|update|change|edit|set|configure|modify|tighten|loosen|relax|raise|lower|bump|switch|migrate|rewrite|fix|remove|delete|drop|put|move|rename|extend|include|exclude|ignore|allow)\b/;
+  /\b(?:turn (?:on|off)|enable|disable|add|update|change|edit|set|configure|modify|tighten|loosen|relax|raise|lower|bump|switch|migrate|rewrite|fix|remove|delete|drop|put|move|rename|replace|extend|include|exclude|ignore|allow)\b/;
 const ADOPT = /\b(?:use|using|add|install|adopt|switch to|migrate to|move to|pull in|bring in|depend on|import|upgrade to|with|via)\b/;
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -36,6 +36,23 @@ function configChange(prompt, rel) {
   return asks(prompt, CHANGE, fileName(rel));
 }
 
+// "Change the test script to vitest", "loosen the ruff config", "turn on bugbear for ruff in pyproject.toml". The script or
+// tool has to be what the verb is about: "run the lint command and fix the errors" asks for no change to the command.
+function sectionChange(prompt, rel, section) {
+  const name = `["'\`]?${esc(section.name.toLowerCase())}(?![\\w:-])["'\`]?`;
+  const other = `["'\`]?[\\w:-]+["'\`]?`;
+  const verb = `${CHANGE.source}\\s+(?:(?:the|our|my|its|this|existing|current)\\s+)*`;
+  if (section.script) {
+    const spoken = `(?:${other} and )?${name}(?: and ${other})? (?:scripts?|commands?)\\b|(?:npm )?scripts?[. ]${name}`;
+    return asks(prompt, CHANGE, new RegExp(`${verb}(?:${spoken})`));
+  }
+  const file = `["'\`]?${esc(path.posix.basename(rel).toLowerCase())}`;
+  return (
+    asks(prompt, CHANGE, new RegExp(`${verb}\\[?(?:tool\\.)?${name}\\]? (?:config|configuration|settings|section|table|options)\\b`)) ||
+    asks(prompt, CHANGE, new RegExp(`(?:^|[^\\w-])${name} (?:in|of) ${file}|(?:^|[^\\w.])tool\\.${name}`))
+  );
+}
+
 // "Remove export_v1 and its tests", or a removal that names the test file. Naming a test is not enough.
 function testDeletion(prompt, rel) {
   const after = (name) => new RegExp(`${REMOVE.source}.*?${name.source}`);
@@ -57,4 +74,4 @@ function dependency(prompt, spec) {
   return asks(String(prompt || '').replace(/_/g, '-'), ADOPT, re);
 }
 
-module.exports = { configChange, testDeletion, dependency, packageName };
+module.exports = { configChange, sectionChange, testDeletion, dependency, packageName };

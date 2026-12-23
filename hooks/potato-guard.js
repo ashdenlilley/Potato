@@ -7,6 +7,7 @@ const path = require('path');
 const rt = require('./lib/runtime');
 const rules = require('./lib/rules');
 const deps = require('./lib/deps');
+const sections = require('./lib/sections');
 const git = require('./lib/git');
 const shell = require('./lib/shell');
 const asked = require('./lib/asked');
@@ -174,8 +175,16 @@ rt.run(async () => {
     return warn(`potato: ${what}. ${ladder}`);
   };
 
-  const protectedFile = (rel) => {
-    const what = `${rel} configures the checks this work is gated on`;
+  // An existing check config. potato's own settings are protected before they exist: they name commands that the
+  // hooks run, outside Claude Code's sandbox and with no permission prompt.
+  const isProtected = (rel) => shell.SETTINGS.test(rel) || (rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)));
+
+  const protectedFile = (rel, parts) => {
+    const what = parts
+      ? `this changes what the checks run or enforce, in ${rel}: ${parts.join(', ')}`
+      : shell.SETTINGS.test(rel)
+        ? `${rel} sets the checks this work is gated on, and the commands potato runs outside the sandbox`
+        : `${rel} configures the checks this work is gated on`;
     if (mode === 'strict') {
       log('protected', 'deny', rel);
       return decide(
@@ -211,7 +220,7 @@ rt.run(async () => {
     }
     // A file written from the shell gets the same answer as the same file written with an edit tool.
     const written = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
-    const config = written.find((rel) => rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)) && !asked.configChange(prompt, rel));
+    const config = written.find((rel) => isProtected(rel) && !asked.configChange(prompt, rel));
     if (config) return protectedFile(config);
     const manifest = cfg.guard.dependencies === 'allow' ? null : written.find((rel) => deps.isManifest(rel));
     if (manifest) {
@@ -239,14 +248,24 @@ rt.run(async () => {
     }
   }
 
-  if (rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(abs)) {
+  if (isProtected(rel)) {
     if (!asked.configChange(prompt, rel)) return protectedFile(rel);
     log('protected', 'asked', rel);
   }
 
+  if (!sections.holds(rel) && !deps.isManifest(rel)) return;
+  // The edit tools match text whatever the file's line endings, so the comparison does too.
+  const before = readOr(abs).replace(/\r\n/g, '\n');
+  const after = resulting(tool, ti, before);
+  const parts = sections.changed(rel, before, after, cfg, path.dirname(abs));
+  if (parts.length) {
+    const unasked = parts.filter((s) => !asked.sectionChange(prompt, rel, s));
+    if (unasked.length) return protectedFile(rel, unasked.map((s) => s.label));
+    log('protected', 'asked', rel);
+  }
+
   if (cfg.guard.dependencies !== 'allow' && deps.isManifest(rel)) {
-    const before = readOr(abs);
-    const added = deps.added(rel, before, resulting(tool, ti, before));
+    const added = deps.added(rel, before, after);
     if (added.length) return dependency(added);
   }
 });

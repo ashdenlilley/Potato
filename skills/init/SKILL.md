@@ -23,7 +23,7 @@ Set this project up so an agent can be held to its checks. Do each step and show
    }
    ```
 
-   `checks` replaces detection; `extraChecks` adds to it. Kinds run cheapest first: `lint` and `types`, then `test`, then `verify`. Use `cwd` for a sub-package. Prefer commands that are quiet on success and exit non-zero on failure. The config file is protected, so the human will be asked to approve the edit.
+   `checks` replaces detection; `extraChecks` adds to it. Kinds run cheapest first: `lint` and `types`, then `test`, then `verify`. Use `cwd` for a sub-package. Prefer commands that are quiet on success and exit non-zero on failure. The config file is protected, because the hooks run its commands outside the sandbox: the human will be asked to approve the edit. Always let step 1 create it; writing it by hand asks as well.
 
 3. Add at least one `verify` check if the project has any way to prove it runs: an end-to-end suite, a smoke script, a build plus boot. If none exists, say so; that is the largest gap in the pyramid.
 
