@@ -37,7 +37,7 @@ const LOOP = {
 
 // Facts, not orders: this is read once, before anybody has said what the session is for.
 const testFirst = (mode, confirm) =>
-  `Test-first: the gate ${mode === 'advise' ? 'reports' : 'refuses'} a logic change with no test change (comments, types and removed functions need none). ` +
+  `Test-first: the gate ${mode === 'advise' ? 'reports' : 'refuses'} a logic change with no test change (exempt: comments, types, removed functions, bugs whose test you first saw fail). ` +
   `Work starts by naming the seams, the public interfaces its tests will use, ${confirm ? "and getting the human's yes to them (with nobody to ask, they are stated)" : 'without waiting for an answer'}; ` +
   'then one failing test at a time, each with only the code that passes it. The potato:tdd skill has the rest.';
 

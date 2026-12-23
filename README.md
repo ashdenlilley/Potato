@@ -34,7 +34,7 @@ If the agent cannot get to green, Potato hands back to you after five attempts, 
 - **The gate.** Lint, types and tests run when the agent stops. The first gate of a session runs everything. Later ones run what relates to the change, and docs-only changes run nothing. It follows Claude into another worktree.
 - **Guards.** `--no-verify` is refused. In a terminal session you are asked to approve a new suppression or skipped test; elsewhere it is refused. Changing check config, deleting tests and adding a dependency ask you first, unless your prompt asked for it by name.
 - **Corrections.** When you correct the agent, Potato suggests turning the lesson into a type, a check or a test. That holds up finishing only with `ratchet.block`, `strict` mode or the loop.
-- **Test-first.** The agent is asked to start from a failing test. The gate sends back a logic change with no test change, unless you said you want no tests.
+- **Test-first.** The agent is asked to start from a failing test. The gate sends back a logic change with no test change, unless a test that was already failing covers it or you said you want no tests.
 - **The loop.** `/potato loop-fragile` and `/potato loop-indestructible` build, review and commit in cycles with nobody watching. The second turns permission prompts off and needs a cost cap. Read [the loop](docs/loop-and-test-first.md#the-loop) first.
 - **Reviews.** `/potato:review` looks for bugs, `/potato:trim` for code you do not need. A change of 400 lines or more goes to a reviewer subagent once.
 - **Less noise.** Long output from successful commands is shortened for the agent and kept in full on disk.

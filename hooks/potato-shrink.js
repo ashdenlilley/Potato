@@ -1,11 +1,12 @@
 'use strict';
 // PostToolUse on the shell tools: success should be quiet. Long output from a command that succeeded is
 // folded to its head and tail before the model reads it; the full text stays on disk.
-// Failed commands never pass through here (they arrive as PostToolUseFailure), so errors are never folded.
+// A failed command arrives as PostToolUseFailure and is never folded, only looked at for tests that were already red.
 // (A few commands whose non-zero exit is not an error, such as diff and grep, do arrive here; they are folded like any other.)
 
 const path = require('path');
 const rt = require('./lib/runtime');
+const seenred = require('./lib/seenred');
 
 function cutHead(text, n) {
   const s = text.slice(0, n);
@@ -28,7 +29,9 @@ rt.run(async () => {
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(cfg);
-  if (mode === 'off' || !cfg.shrink.enabled || !resp || typeof resp.stdout !== 'string' || resp.isImage) return;
+  if (mode === 'off') return;
+  if (cfg.tdd.enabled) seenred.note(root, sid, state, cfg, input);
+  if (!cfg.shrink.enabled || !resp || typeof resp.stdout !== 'string' || resp.isImage) return;
   const ti = input.tool_input || {};
 
   const max = Math.max(1000, cfg.shrink.maxChars);

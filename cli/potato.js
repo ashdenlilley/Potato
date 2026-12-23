@@ -59,7 +59,8 @@ Run every command below as:  ${potato('<command>')}
                                         the indestructible loop: research, challenge, build, audit, commit, repeat,
                                         each cycle in a fresh \`claude -p\` with bypassPermissions, on a new branch.
                                         Needs a cost cap: --max-cost or loop.maxCost. Resumes a loop that is already
-                                        running. /potato loop-indestructible starts it too
+                                        running. /potato loop-indestructible starts it too.
+                                        For a person: an agent that runs it is refused
   potato loop stop | status             end the running loop (fragile or indestructible) and its session | where it is
 `;
 

@@ -47,7 +47,7 @@ function runBaseline(root, sid) {
     // If the agent has started changing things, this run no longer describes "before".
     const tainted = trackedPrint(root) !== print || rt.readTouched(root, sid).length > 0;
     if (tainted) out.clean = false;
-    out.checks[check.name] = { ok: res.ok, tainted, sig: res.sig || [] };
+    out.checks[check.name] = { ok: res.ok, tainted, sig: res.sig || [], norun: !!res.cannot || res.timedOut };
     rt.writeJson(file(root, sid), out);
   }
   out.done = true;

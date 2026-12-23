@@ -167,10 +167,82 @@ function deletedTests(cmd, cwd, root, testGlobs, ps) {
   return [...out];
 }
 
+// potato's CLI, by the name it is run by. A glob may stand for it too.
+function isCli(token) {
+  const name = token.replace(/\\/g, '/').split('/').pop();
+  return /^potato(?:\.js)?$/i.test(name) || (/^[\w.*?-]*[*?][\w.*?-]*$/.test(name) && rules.globToRegExp(name).test('potato.js'));
+}
+
+// Programs that only read or store the text they are given, so a command quoted to them is not run.
+const QUOTES_TEXT = /^(?:git|gh|grep|egrep|fgrep|rg|sed)$/;
+const PRINTS_TEXT = /^(?:echo|printf|cat|write-output|write-host)$/i;
+const TO_SHELL = /\|\s*(?:\S+\s+)*?(?:\S*\/)?(?:(?:ba|z|da|k)?sh|xargs|powershell|pwsh|iex|invoke-expression)\b/i;
+
+// Whether a command runs `potato.js loop run`, the loop whose sessions have no permission prompts. Only a person may
+// start that. Read as the CLI reads its arguments, so flags may stand before or between the two words.
+function startsLoop(command, ps) {
+  const opts = { powershell: ps };
+  if (!/loop/i.test(command) || shell.onlyText(command, opts)) return false;
+  // A heredoc is data unless the line that opens it has a shell to read it.
+  const cmd = command.replace(/^(.*)<<-?\s*(['"]?)([A-Za-z_]\w*)\2(.*)\n([\s\S]*?)\n[ \t]*\3(?=\s|$)/gm, (m, before, q, tag, after, body) =>
+    /(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b/.test(`${before} ${after}`) ? `${before}${after}\n${body}\n` : `${before}${after}\n`
+  );
+  const piped = TO_SHELL.test(unquote(cmd));
+  const vars = Object.create(null);
+  const scan = (text, depth) => {
+    const quoted = [];
+    // PowerShell has no backslash escapes, and its paths are full of backslashes.
+    const held = text.replace(ps ? /'[^']*'|"[^"]*"/g : /\\[\s\S]|'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, (q) => (q[0] === '\\' ? q[1] : `\uE000${quoted.push(q.slice(1, -1)) - 1}\uE000`));
+    const plain = (t) => t.replace(/\uE000(\d+)\uE000/g, (m, i) => quoted[Number(i)]).replace(/\$\{?(?:env:)?(\w+)\}?/gi, (m, name) => (name in vars ? vars[name] : m));
+    for (const seg of held.split(/\d?>&\d|&>>?|[;|&\n(){}](?!\w+\})/)) {
+      const raw = (ps ? seg.replace(/,/g, ' ') : seg).trim().split(/\s+/);
+      const set = ps ? seg.match(/^\s*\$(?:env:)?(\w+)\s*=\s*(\S+)/i) : null;
+      if (set) vars[set[1]] = plain(set[2]);
+      for (const t of raw) {
+        const m = t.match(/^(\w+)=(.*)$/);
+        if (m) vars[m[1]] = plain(m[2]);
+      }
+      // A variable may hold several words; a quoted string is one.
+      const words = raw.flatMap((t) => (t.startsWith('$') ? plain(t).split(/\s+/) : [plain(t)]));
+      const at = words.findIndex(isCli);
+      if (at >= 0) {
+        const pos = [];
+        for (let i = at + 1; i < words.length; i++) {
+          if (!words[i].startsWith('--')) pos.push(words[i]);
+          else if (!/^--(?:all|publish|help|tokens|rules)$/.test(words[i])) i++;
+        }
+        if (pos[0] === 'loop' && pos[1] === 'run') return true;
+      }
+      const program = seg.trim().slice(seg.trim().match(LEAD)[0].length).split(/\s+/)[0];
+      if (depth > 2 || QUOTES_TEXT.test(program) || (PRINTS_TEXT.test(program) && !piped)) continue;
+      // Anything else may run what it is given: tmux, setsid, Start-Process, a script in another language.
+      for (const [, i] of seg.matchAll(/\uE000(\d+)\uE000/g)) if (/\s/.test(quoted[Number(i)]) && scan(quoted[Number(i)], depth + 1)) return true;
+    }
+    return false;
+  };
+  // A substitution is run even where the text around it is only printed: echo "$(…)".
+  const substituted = [...cmd.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)].map((m) => m[1] || m[2] || '');
+  return [shell.opened(cmd, opts), ...substituted].some((text) => scan(text, 0));
+}
+
+function refuseLoop(root, sid) {
+  rt.logEvent(root, { sid, type: 'guard', kind: 'loop', decision: 'deny' });
+  return decide(
+    'deny',
+    'potato: refused. This starts the unattended loop, whose sessions run with no permission prompts, and only a person may start it. If it would help, tell the human they can type `/potato loop-indestructible --max-cost <dollars> <goal>`. `loop status` and `loop stop` are open to you.'
+  );
+}
+
 rt.run(async () => {
   const input = await rt.readStdin();
-  // These are only noted: what they might write is for the gate to judge.
-  if (/^(Monitor$|mcp__)/.test(input.tool_name)) return others.noteCommand(rt.findRoot(input.cwd), input.session_id || 'none', input.tool_name, input.tool_input || {});
+  // These are only noted, as what they might write is for the gate to judge. But Monitor runs a shell command.
+  if (/^(Monitor$|mcp__)/.test(input.tool_name)) {
+    const at = rt.findRoot(input.cwd);
+    const id = input.session_id || 'none';
+    others.noteCommand(at, id, input.tool_name, input.tool_input || {});
+    const off = (rt.loadSession(at, id) || { mode: rt.defaultMode(rt.loadConfig(at)) }).mode === 'off';
+    return !off && input.tool_name === 'Monitor' && startsLoop(String((input.tool_input || {}).command || ''), false) ? refuseLoop(at, id) : undefined;
+  }
   const edited = input.tool_input && (input.tool_input.file_path || input.tool_input.notebook_path);
   // A file is guarded by the worktree it is in, which need not be the one Claude is in.
   const root = enter(input, edited && path.dirname(path.resolve(input.cwd || '', edited)));
@@ -227,6 +299,7 @@ rt.run(async () => {
   if (tool === 'Bash' || tool === 'PowerShell') {
     const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
+    if (startsLoop(cmd, ps)) return refuseLoop(root, sid);
     if (bypassesHooks(cmd, ps)) {
       const msg =
         'potato: refused. This command bypasses the repository\'s commit hooks, which are part of the static-analysis layer. Run it without the bypass, read what the hook reports, and fix that.';

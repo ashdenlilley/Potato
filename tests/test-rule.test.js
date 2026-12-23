@@ -318,3 +318,100 @@ test('logic that hides where a comment, a type or a removed function could be is
     assert.equal(logic.removed(`f.${ext}`, a, b), null, a);
   assert.deepEqual(logic.removed('f.js', 'const f1 = (a) => a + 1;\nb();', 'b();'), ['f1']);
 });
+
+// A project whose test already fails: a() should be 2. The check is the project's own runner, as npm test would be.
+const RUN = 'node test/run.js';
+const bug = (extra) =>
+  project({
+    'src/a.js': 'exports.a = () => 1;\n',
+    'src/b.js': 'exports.b = () => 1;\n',
+    'test/run.js':
+      "const bad = [];\nif (require('../src/a').a() !== 2) bad.push('a is 2');\nif (require('../src/b').b() !== 1) bad.push('b is 1');\n" +
+      "for (const n of bad) console.log(`not ok 1 - ${n}`);\nprocess.exit(bad.length ? 1 : 0);\n",
+    '.potato/config.json': JSON.stringify({ checks: [{ name: 'unit', kind: 'test', run: RUN }], ...extra }),
+  });
+// The suite run for real in the agent's shell, and what Claude Code then tells the hook.
+function shellRun(p, command = RUN, before = () => {}, after = () => {}) {
+  before();
+  const r = require('child_process').spawnSync(process.execPath, ['test/run.js'], { cwd: p.dir, encoding: 'utf8' });
+  after();
+  const at = { tool_name: 'Bash', tool_input: { command }, tool_use_id: 't1' };
+  const failed = r.status !== 0 && !command.includes('|');
+  const event = failed ? { hook_event_name: 'PostToolUseFailure', error: `Exit code ${r.status}\n${r.stdout}` } : { hook_event_name: 'PostToolUse', tool_response: { stdout: r.stdout, stderr: '' } };
+  const h = hook(p, 'potato-shrink.js', { ...at, ...event });
+  assert.equal(h.stderr, '');
+  assert.equal(h.json, null, 'it is only noted');
+}
+const A2 = { 'src/a.js': 'exports.a = () => 2;\n' };
+
+test('hooks.json sends failed shell commands to the hook that notes a red test', () => {
+  const hooks = require('../hooks/hooks.json').hooks;
+  assert.equal(hooks.PostToolUseFailure[0].matcher, 'Bash|PowerShell');
+  assert.match(hooks.PostToolUseFailure[0].hooks[0].args[0], /potato-shrink\.js$/);
+});
+
+test('fixing a bug that a failing test already covers needs no new test', () => {
+  for (const command of [RUN, `${RUN} 2>&1 | tail -20`]) {
+    const p = bug();
+    start(p);
+    shellRun(p, command);
+    write(p.dir, { 'src/a.js': 'exports.a = () => 3;\n' });
+    const red = stop(p);
+    assert.match(red.reason, /a is 2/);
+    assert.doesNotMatch(red.reason, /no test changed/, 'while the test is red there is nothing to say yet');
+    write(p.dir, A2);
+    assert.notEqual(stop(p).decision, 'block', command);
+    // The evidence is used up: what comes after a green gate needs a test of its own.
+    write(p.dir, { 'src/b.js': 'exports.b = () => 0 + 1;\n' });
+    assert.deepEqual(held(stop(p)), ['src/b.js']);
+  }
+});
+
+test('a red test counts from the baseline run too', () => {
+  const p = bug({ gate: { preexisting: 'report' } });
+  start(p, { POTATO_MODE: 'off' }); // so the run in the background does not race the one below
+  const r = require('child_process').spawnSync(process.execPath, [path.join(__dirname, '..', 'hooks', 'lib', 'baseline.js'), p.dir, p.sid], { encoding: 'utf8', env: { ...process.env, POTATO_STATE_DIR: p.state } });
+  assert.equal(r.stderr, '');
+  say(p, '/potato gate');
+  write(p.dir, { 'src/b.js': 'exports.b = () => 0 + 1;\n' });
+  assert.deepEqual(held(stop(p)), ['src/b.js'], 'the red test is still red, so this change is not what it asked for');
+  write(p.dir, { ...A2, 'src/b.js': 'exports.b = () => 1;\n' });
+  assert.notEqual(stop(p).decision, 'block');
+  write(p.dir, { 'src/b.js': 'exports.b = () => 0 + 1;\n' });
+  assert.deepEqual(held(stop(p)), ['src/b.js']);
+});
+
+test('breaking code and mending it does not count as a test that was red before', () => {
+  const GREEN = 'exports.a = () => 2;\n';
+  const broken = () => {
+    const p = bug();
+    write(p.dir, { 'src/a.js': GREEN });
+    require('./helpers').sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-qam', 'fixed']);
+    start(p);
+    return p;
+  };
+  const mended = { 'src/a.js': 'exports.a = () => 1 + 1;\n' };
+
+  let p = broken();
+  write(p.dir, { 'src/a.js': 'exports.a = () => 5;\n' });
+  shellRun(p);
+  assert.match(stop(p).reason, /a is 2/, 'the gate itself saw it red as well');
+  write(p.dir, mended);
+  assert.deepEqual(held(stop(p)), ['src/a.js'], 'broken by the session');
+
+  // Broken and put back inside one command, so the tree looks untouched when the hook sees it.
+  for (const command of [`echo "exports.a = 5" > src/a.js; ${RUN}; git checkout src/a.js`, `git apply bad.patch; ${RUN}; git apply -R bad.patch`]) {
+    p = broken();
+    shellRun(p, command, () => write(p.dir, { 'src/a.js': 'exports.a = () => 5;\n' }), () => write(p.dir, { 'src/a.js': GREEN }));
+    write(p.dir, mended);
+    assert.deepEqual(held(stop(p)), ['src/a.js'], command);
+  }
+
+  // Reading an old log is not running a test, and a linter's failure is not a test's.
+  p = bug();
+  start(p);
+  shellRun(p, 'cat test.log');
+  hook(p, 'potato-shrink.js', { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', tool_input: { command: 'eslint src test' }, error: 'Exit code 1\n✖ 3 problems (3 errors, 0 warnings)\n' });
+  write(p.dir, A2);
+  assert.deepEqual(held(stop(p)), ['src/a.js']);
+});

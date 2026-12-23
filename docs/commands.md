@@ -43,7 +43,7 @@ The agent is given the full path at session start and in every message that name
 | `debt add\|list\|pay` | Record, list or clear shortcuts. |
 | `prose` | Lint CLAUDE.md, AGENTS.md and `.claude/rules`. Dead references, duplicated lines and files over budget fail. Lines that read as hard rules and could be checks are listed. |
 | `summary [--publish] [--page <url>]` | Project summary as markdown. `--publish` appends it to Notion, but [needs a token that only hooks are given](configuration.md#notion-summaries). |
-| `loop run [--goal "<goal>"] [--max-cost <dollars>]`, `loop stop`, `loop status` | Run, stop or show the loop. |
+| `loop run [--goal "<goal>"] [--max-cost <dollars>]`, `loop stop`, `loop status` | Run, stop or show the loop. `loop run` is for you: the agent is refused it. |
 | `help` | Every flag. |
 
 The tool can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.

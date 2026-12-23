@@ -21,6 +21,7 @@ const loop = require('./lib/loop');
 const approvals = require('./lib/approvals');
 const logicOf = require('./lib/logic');
 const others = require('./lib/others');
+const seenred = require('./lib/seenred');
 const background = require('./lib/background');
 const { potato } = require('./lib/command');
 
@@ -233,6 +234,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
 
     // Test-first, as far as a gate can see it: logic changed since the last green gate comes with a test change,
     // or with a debt entry that says why it has none. An entry covers the files it was written for while it is on record.
+    let unproven = [];
     if (cfg.tdd.enabled) {
       const live = delta.filter((p) => p in sums && sums[p] !== 'gone');
       const src = live.filter((p) => rules.isCode(p) && kind(p) === 'src');
@@ -244,15 +246,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       const untested = logic.filter((p) => !waived.has(p));
       const excused = state.noTests && mode !== 'strict' && !looping;
       if (untested.length && excused) glance.push('you asked for no tests, so logic changed without one is let through in this session. Ask for tests to bring the check back.');
-      else if (untested.length)
-        problems.push({
-          name: 'tdd',
-          body:
-            `logic changed with no test changed: ${untested.slice(0, 8).join(', ')}${untested.length > 8 ? ', …' : ''}\n` +
-            `Write the failing test this change should have started from, at a seam ${cfg.tdd.confirm && !looping ? 'the human agreed' : 'you named'}, and see it pass.\n` +
-            'If no test can hold it (a rename, a pure refactor, generated code), put that on the record once for these files instead:\n' +
-            `  ${potato('debt add --what "no test: <why>" --upgrade "<when it needs one>"')}`,
-        });
+      else unproven = untested;
     }
     if (nonCodeOnly && !bare) notes.push(checkedBefore ? 'only non-code files changed since the checks last passed, so they were not run again.' : 'only non-code files changed, so no checks were run.');
 
@@ -261,7 +255,10 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     // changed files' own tests. (In report mode the background run at session start was that full run.)
     // A long session would otherwise never see the whole suite again, so every so often a gate is full.
     const fullDue = cfg.gate.fullEvery > 0 && (state.scopedGreens || 0) >= cfg.gate.fullEvery;
-    const scoped = cfg.gate.scope === 'changed' && !fullDue && (state.fullGreen || (reportOnly && known && known.done && known.clean));
+    // A test that was red before the work has to be seen green, and the scoped run may leave it out.
+    if (unproven.length && known && !known.done) known = baselineRun.wait(root, sid, 90000);
+    const redBefore = unproven.length > 0 && (seenred.seen(root, sid) || seenred.known(known, state).length > 0);
+    const scoped = cfg.gate.scope === 'changed' && !fullDue && !redBefore && (state.fullGreen || (reportOnly && known && known.done && known.clean));
     ranFull = !scoped && !nonCodeOnly && plan.checks.length > 0;
     // Checks `potato doctor` already ran green, in full and with the gate's own runner, on exactly this tree.
     const already = cfg.gate.reuse && git.isRepo(root) ? reuse.green(root, fp, plan.checks) : new Set();
@@ -318,6 +315,18 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
       if (later) testRed = true;
       else staticRed = true;
     }
+    // Judged last, as whether an existing test covers the change shows only once the tests have run. While they are red
+    // or held up, the gate is red anyway and this can wait.
+    const undecided = redBefore && (testRed || plan.checks.some((c) => c.kind === 'test' && waiting.includes(c.name)));
+    if (unproven.length && !undecided && !seenred.fixed(root, sid, state, known, ran))
+      problems.push({
+        name: 'tdd',
+        body:
+          `logic changed with no test changed: ${unproven.slice(0, 8).join(', ')}${unproven.length > 8 ? ', …' : ''}\n` +
+          `Write the failing test this change should have started from, at a seam ${cfg.tdd.confirm && !looping ? 'the human agreed' : 'you named'}, and see it pass.\n` +
+          'If no test can hold it (a rename, a pure refactor, generated code), put that on the record once for these files instead:\n' +
+          `  ${potato('debt add --what "no test: <why>" --upgrade "<when it needs one>"')}`,
+      });
     // Green counts for the tree the checks started on. The fingerprint comes first, so a change after it is either
     // seen in the snapshot or makes the next gate run.
     fpEnd = git.fingerprint(root, touched);
@@ -456,6 +465,7 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     state.verified = sums;
     if (cfg.tdd.enabled) state.prints = logicOf.prints(root, Object.keys(sums).filter((p) => kind(p) === 'src'));
   }
+  if (ran.length) seenred.spend(root, sid, state, ran);
   if (ranFull) {
     state.fullGreen = true;
     state.scopedGreens = 0;
