@@ -190,7 +190,7 @@ test('gate: after maxAttempts it releases to the human instead of looping foreve
   write(p.dir, { 'x.js': '3\n' });
   const released = stop(p);
   assert.equal(released.json.decision, undefined);
-  assert.match(released.json.systemMessage, /still RED after 2 attempts/);
+  assert.match(released.json.systemMessage, /still RED after 2 attempts.*First problem: boom: expected 1 got 2/);
   assert.equal(stop(p).json, null, 'same tree after release: do not nag');
   const debt = cli(p, ['debt', 'list']).out;
   assert.match(debt, /Gate released red after 2 attempts; failing: unit/);
@@ -211,14 +211,21 @@ test('gate: stopping again without changing anything is "I cannot fix this", so 
   assert.equal(stop(p).json, null);
 });
 
-test('gate: advise mode reports without blocking', () => {
+test('gate: advise mode tells the human and hands the agent nothing, which would keep it working', () => {
   const p = project();
   config(p, { mode: 'advise', checks: [{ name: 'unit', kind: 'test', run: FAIL }] });
   start(p);
   write(p.dir, { 'x.js': '1\n' });
   const r = stop(p);
   assert.equal(r.json.decision, undefined);
-  assert.match(ctx(r), /RED/);
+  assert.match(r.json.systemMessage, /RED, so this work is not verified\. Not passing: unit\. First problem: boom: expected 1 got 2/);
+  assert.equal(r.json.hookSpecificOutput, undefined);
+
+  config(p, { mode: 'advise', checks: [{ name: 'unit', kind: 'test', run: PASS }], review: { suggestAtLines: 1 } });
+  write(p.dir, { 'x.js': '1\n2\n' });
+  const large = stop(p);
+  assert.match(large.json.systemMessage, /✓ unit[\s\S]*large change \(\d+ lines\)\. \/potato:review/);
+  assert.equal(large.json.hookSpecificOutput, undefined);
 });
 
 test('gate: a suppression written around the guard (via the shell) is still caught in the diff', () => {

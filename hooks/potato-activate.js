@@ -9,6 +9,7 @@ const git = require('./lib/git');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
 const map = require('./lib/map');
+const rules = require('./lib/rules');
 const { enter } = require('./lib/baseline');
 
 rt.run(async () => {
@@ -58,7 +59,8 @@ rt.run(async () => {
     const child = spawn(process.execPath, [path.join(__dirname, 'lib', 'baseline.js'), root, sid], { detached: true, stdio: 'ignore', env: process.env });
     child.unref();
   }
-  let text = instructions.full(mode, root, cfg, detect.resolve(root, cfg));
+  const plan = detect.resolve(root, cfg);
+  let text = instructions.full(mode, root, cfg, plan);
   if (cfg.map.enabled && process.env.POTATO_MAP !== '0') {
     const m = map.build(root, { maxLines: cfg.map.maxLines });
     if (m) text += `\n\n${m}`;
@@ -67,5 +69,6 @@ rt.run(async () => {
     const facts = instructions.carried(root, sid, state);
     if (facts) text += `\n\nCarried across compaction by potato (read from disk, not from the summary):\n${facts}`;
   }
-  rt.emitContext('SessionStart', text);
+  const none = `potato: no lint, type or test command was found, so ${rules.loadRules(root).rules.length ? "only potato's own rules will be checked" : 'nothing will be verified'}. /potato:init sets them up.`;
+  rt.emit({ ...(plan.checks.length || keep ? {} : { systemMessage: none }), hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: text } });
 });

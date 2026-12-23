@@ -60,16 +60,18 @@ When the agent stops, the gate looks at what changed in the session. If nothing 
 
 **What it runs.** By default a docs-only change runs nothing. The first gate of a session runs every check in full, and stays full until the suite has been green once. Later gates run the linter on changed files and the tests related to them. After five scoped green gates the next one is full. A check that `potato doctor` ran green on an unchanged tree is reused. Each of these is [a setting](configuration.md#cost-settings).
 
-**When it gives up.** The agent gets five attempts per turn (`gate.maxAttempts`). Then the gate releases and tells you the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as [debt](#debt). It does not re-run on a tree it has already verified. When the same failures come back after a change, the agent is told so once, with where to look.
+**When it gives up.** The agent gets five attempts per turn (`gate.maxAttempts`). Then the gate releases and tells you the work is not verified, what did not pass and the first problem. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as [debt](#debt). It does not re-run on a tree it has already verified. When the same failures come back after a change, the agent is told so once, with where to look.
+
+**When a check cannot start.** If its command or this project's packages are not installed, the agent is told so and what to install, not to fix a failure. It still blocks and uses up attempts like any other check that did not pass.
 
 **When files change while the checks run.** Green counts only for the files the checks started on. If something changed meanwhile, the gate judges the tree once more, re-running only the checks the change could affect. That settles formatters and new snapshots, and a file the checks write anew each time, such as a dated report, is recognised as theirs. If files are still changing after that, the gate says the work is not verified and runs again at the next stop.
 
 **What it asks for once green.**
 
 - *The report.* After a turn that changed files, the final message must contain `Changed:`, `Verified:`, `Not verified:` and `Needs you:`. If it does not, the agent is asked for it, twice at most, and then you are told. Not in `advise` mode or inside a loop. `report.required: false` turns it off.
-- *The reviewer.* A change of 400 lines or more is sent to the independent `potato:reviewer` subagent once per session. `review.suggestAtLines: 0` turns that off.
+- *The reviewer.* A change of 400 lines or more is sent to the independent `potato:reviewer` subagent once per session. In `advise` mode it is only suggested to you. `review.suggestAtLines: 0` turns that off.
 
-**What it tells you.** One line with the checks, the time and the size of the change. `potato size` gives the agent the same size figures. Changed check config, deleted tests and new dependencies are called out; in `strict` mode they block unless your prompt asked for them. These are mentioned once and never block: assertions changed in existing tests, a new test with no assertion, source files deleted, debugger statements, and `.orig`, `.rej`, `.bak`, `.tmp` or `~` files left behind.
+**What it tells you.** If no lint, type or test command is found, you are told when the session starts and again when the agent first stops after a change. Otherwise, one line with the checks, the time and the size of the change. `potato size` gives the agent the same size figures. Changed check config, deleted tests and new dependencies are called out; in `strict` mode they block unless your prompt asked for them. These are mentioned once and never block: assertions changed in existing tests, a new test with no assertion, source files deleted, debugger statements, and `.orig`, `.rej`, `.bak`, `.tmp` or `~` files left behind.
 
 **Test-first** adds one more check here: a logic change needs a test change. See [the loop and test-first](loop-and-test-first.md#test-first).
 
@@ -95,7 +97,7 @@ The guard reads each edit and shell command before it runs. Commands run through
 | Mode | Edit checks | Stop gate | Weakening a check |
 |---|---|---|---|
 | `off` | none | none | allowed |
-| `advise` | reported | reported, never blocks | warned |
+| `advise` | reported | reported to you only, never blocks | warned |
 | `gate` (default) | block | blocks until green | suppressions, config edits, test deletions and new dependencies ask you |
 | `strict` | block | blocks until green | all refused, nothing waits for approval. For unattended runs. |
 
@@ -159,7 +161,7 @@ potato gate · ✓ green 2m · $4.12 · ctx 41% · potato +1.3k −12.0k folded 
 
 The cost and context figures are Claude Code's own. `potato +1.3k` is what Potato has put into the context this session, and `−12.0k folded` is what it kept out, at about four characters per token.
 
-On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are drawn as a band above the prompt, with buttons for the reviewer, the trim review and hiding it. `/potato-band` hides or shows it.
+On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are drawn as a one-line band above the prompt. The gate, the failing check and open items come first; the cost, the other figures and buttons for the reviewer, the trim review and hiding it are drawn where the terminal is wide enough. `○ nothing checked` means the last stop ran no check, and none had passed before it. `/potato-band` hides or shows it.
 
 ## Limits
 

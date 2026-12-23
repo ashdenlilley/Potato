@@ -42,6 +42,12 @@ function hasGlobbed(dir, re) {
   }
 }
 
+function packageManager(dir) {
+  if (exists(dir, 'pnpm-lock.yaml')) return 'pnpm';
+  if (exists(dir, 'yarn.lock')) return 'yarn';
+  return exists(dir, 'bun.lockb') || exists(dir, 'bun.lock') ? 'bun' : 'npm';
+}
+
 // The package scripts that are this project's lint, types and test checks, by kind.
 function scriptNames(scripts) {
   return {
@@ -61,13 +67,7 @@ function detectJs(dir, given) {
     pkg = {};
   }
   const scripts = pkg.scripts || {};
-  const pm = exists(dir, 'pnpm-lock.yaml')
-    ? 'pnpm'
-    : exists(dir, 'yarn.lock')
-      ? 'yarn'
-      : exists(dir, 'bun.lockb') || exists(dir, 'bun.lock')
-        ? 'bun'
-        : 'npm';
+  const pm = packageManager(dir);
   const bin = (name) => {
     const p = path.join(dir, 'node_modules', '.bin', process.platform === 'win32' ? `${name}.cmd` : name);
     return fs.existsSync(p) ? p : null;
@@ -236,4 +236,4 @@ function resolve(root, cfg) {
   return { stacks: auto.stacks, checks, onEdit, gaps: [...new Set(gaps)], pinned: Array.isArray(cfg.checks) };
 }
 
-module.exports = { autodetect, detectJs, scriptNames, resolve, onPath, q, JS_EXT };
+module.exports = { autodetect, detectJs, scriptNames, packageManager, resolve, onPath, q, JS_EXT };

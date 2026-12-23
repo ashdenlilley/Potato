@@ -289,7 +289,7 @@ function nextCycle(root, loop, input) {
   loop.nudges = 0;
 }
 
-// Stop hook, after the gate. `res` is the gate's outcome: { kind, out }. Returns what the hook prints.
+// Stop hook, after the gate. `res` is the gate's outcome: { kind, out, detail }. Returns what the hook prints.
 function afterGate(root, sid, cfg, input, res) {
   const loop = load(root);
   if (!owns(loop, sid)) return res.out;
@@ -303,7 +303,6 @@ function afterGate(root, sid, cfg, input, res) {
 
   const cycleNow = loop.cycle;
   const said = res.out && res.out.systemMessage;
-  const advised = res.out && res.out.hookSpecificOutput && res.out.hookSpecificOutput.additionalContext;
   const letGo = (why) => ({ systemMessage: [said, why].filter(Boolean).join('\n') });
   // The human may have stopped the loop while this hook ran (a commit can take a while). Never write over that.
   const live = () => {
@@ -314,7 +313,7 @@ function afterGate(root, sid, cfg, input, res) {
   const keep = (reason) => {
     if (!live()) return stopped();
     save(root, loop);
-    return { ...(said ? { systemMessage: said } : {}), decision: 'block', reason: advised ? `${advised}\n\n${reason}` : reason };
+    return { ...(said ? { systemMessage: said } : {}), decision: 'block', reason: res.detail ? `${res.detail}\n\n${reason}` : reason };
   };
   const finish = (why) => {
     if (!live()) return stopped();

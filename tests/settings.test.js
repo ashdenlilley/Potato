@@ -9,7 +9,7 @@ const detect = require('../hooks/lib/detect');
 const rt = require('../hooks/lib/runtime');
 const scope = require('../hooks/lib/scope');
 const { signature } = require('../hooks/lib/failures');
-const { project, write, hook, cli, start, config, sh, FAIL } = require('./helpers');
+const { project, write, hook, cli, start, config, sh, PASS, FAIL } = require('./helpers');
 
 const stop = (p) => hook(p, 'potato-gate.js', { hook_event_name: 'Stop' });
 const say = (p, prompt) => hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt });
@@ -108,9 +108,13 @@ test('skipNonCode: a docs-only change does not re-run the checks; a code change 
   write(p.dir, { 'README.md': 'fixture, corrected\n', 'docs/guide.md': '# guide\n' });
   const docs = stop(p);
   assert.equal(docs.json.decision, undefined);
-  assert.match(docs.json.systemMessage, /only non-code files changed/);
+  assert.match(docs.json.systemMessage, /only non-code files changed, so no checks were run/);
   write(p.dir, { 'src/a.js': '2\n' });
   assert.equal(stop(p).json.decision, 'block');
+  config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+  assert.match(stop(p).json.systemMessage, /✓ unit/);
+  write(p.dir, { 'README.md': 'again\n' });
+  assert.match(stop(p).json.systemMessage, /only non-code files changed since the checks last passed, so they were not run again/);
 
   const dflt = project();
   config(dflt, { checks: [{ name: 'unit', kind: 'test', run: FAIL }] });

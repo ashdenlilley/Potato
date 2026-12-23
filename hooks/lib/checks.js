@@ -5,8 +5,8 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { stateDir } = require('./runtime');
-const { matchGlob } = require('./rules');
-const { q } = require('./detect');
+const { matchGlob, parseJson } = require('./rules');
+const { q, packageManager } = require('./detect');
 const { signature } = require('./failures');
 const { killTree, TIMED_OUT } = require('./tree');
 
@@ -56,10 +56,57 @@ function run(command, args, { cwd, timeoutMs, maxBuffer }) {
   return { ...r, ms, timedOut };
 }
 
+// Packages package.json asks for when none are installed here or in a folder above, else [].
+function uninstalled(dir) {
+  let pkg;
+  try {
+    pkg = parseJson(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')) || {};
+  } catch {
+    return [];
+  }
+  for (let d = path.resolve(dir); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, 'node_modules'))) return [];
+    if (d === path.dirname(d)) return Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
+  }
+}
+
+// How shells, env, cmd.exe, npx and Python say that the command itself is missing.
+const NOT_FOUND = [
+  /(?:^|: )([^\s:]+): (?:command )?not found$/m,
+  /command not found: (\S+)$/m,
+  /^env: \W?([\w./-]+)\W?: No such file or directory$/m,
+  /: ([^\s:]+): No such file or directory$/m,
+];
+const NO_TOOL = [/^'([^'\n]+)' is not recognized as an internal or external command/m, /missing packages and no YES option: \["(@?[^"@]+)/, /^.*python[\w.]*: No module named ([\w.]+)$/im];
+
+// Why a check could not start and what to do about it, or '' when it ran and failed. Only the wording depends on
+// this: the check still counts as not passed. So when the output names a real failure, that wins.
+function cannotRun(cwd, check, status, text, sig) {
+  if (!fs.existsSync(cwd)) return `the folder ${check.cwd} does not exist.`;
+  const packages = uninstalled(cwd);
+  const install = `this project's packages are not installed. Run \`${packageManager(cwd)} install\`.`;
+  for (const m of text.matchAll(/Cannot find (?:module|package) '([^'\n]+)'/g)) {
+    const id = m[1].replace(/\\+/g, '/').split('node_modules/').pop();
+    if (packages.some((p) => id === p || id.startsWith(`${p}/`))) return install;
+  }
+  if (sig.some((s) => !s.startsWith('#'))) return '';
+  const find = (list) => list.map((re) => (text.match(re) || [])[1]).find(Boolean);
+  // A Python tool's launcher whose own package is gone; any other missing module is the code's failure.
+  const python = (text.match(/^ModuleNotFoundError: No module named '(\w+)'/m) || [])[1];
+  const own = python && new RegExp(`^\\S*\\b${python}(?:\\.exe)?(?:\\s|$)`).test(check.run.trim()) ? python : '';
+  const gone = status === 127 || status === 9009; // how a shell exits when it finds no such command
+  const missing = (gone && find(NOT_FOUND)) || find(NO_TOOL) || own;
+  if (!missing && !gone) return '';
+  if (packages.length) return install;
+  if (!missing) return `a command it uses was not found (exit ${status}). Install it, or have the human correct the command.`;
+  return /[\\/]/.test(missing) ? `${missing} was not found. Put it back, or have the human correct the command.` : `${missing} is not installed. Install ${missing}, or have the human correct the command.`;
+}
+
 function runCheck(root, check, opts) {
   const o = opts || {};
   const timeoutMs = Math.max(1000, Math.min((check.timeout || o.timeout || 300) * 1000, o.budgetMs || Infinity));
-  const r = run(check.run, null, { cwd: path.join(root, check.cwd || '.'), timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+  const cwd = path.join(root, check.cwd || '.');
+  const r = run(check.run, null, { cwd, timeoutMs, maxBuffer: 64 * 1024 * 1024 });
   const { ms, timedOut } = r;
   const okExit = check.okExit || [0];
   const ok = !timedOut && !r.error && okExit.includes(r.status);
@@ -72,6 +119,8 @@ function runCheck(root, check, opts) {
     fs.writeFileSync(res.log, full);
     res.sig = signature(full);
     res.output = trim(full, o.outputChars || 3000, res.log) || `(no output, exit ${r.status})`;
+    res.cannot = timedOut ? '' : cannotRun(cwd, check, r.status, stripAnsi(full).replace(/\r/g, ''), res.sig);
+    if (res.cannot) res.output = `Could not run: ${res.cannot}\n${res.output}`;
   }
   return res;
 }

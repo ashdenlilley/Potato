@@ -435,11 +435,21 @@ function hanging(p) {
     "const { spawn } = require('child_process');",
     run('inherit', false),
     ...(all === 1 ? [] : [run('inherit', true), `spawnSync(process.execPath, ['-e', ${JSON.stringify(`require('child_process').${run('ignore', true)} process.exit()`)}]);`]),
-    'spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 120000)"]);',
+    // Not a child to wait for: Windows ends the children first, and this would go on and report a cost.
+    'Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 120000);',
   ].join('\n');
   return driverEnv(p, { FAKE_DO: code });
 }
-const beating = (p) => waitFor('the session to be at work', () => fs.existsSync(path.join(p.dir, 'beats')) && fs.statSync(path.join(p.dir, 'beats')).size > 10);
+// Nobody sees a detached driver, so when it does not get there the failure shows what it left behind.
+function beating(p) {
+  try {
+    waitFor('the session to be at work', () => fs.existsSync(path.join(p.dir, 'beats')) && fs.statSync(path.join(p.dir, 'beats')).size > 10);
+  } catch (e) {
+    const left = fs.readdirSync(p.state).filter((n) => /^(loop\.|budgets)/.test(n));
+    e.message += left.map((n) => `\n--- ${n}\n${fs.readFileSync(path.join(p.state, n), 'utf8')}`).join('');
+    throw e;
+  }
+}
 function startDetached(p, e, args) {
   const said = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: `/potato loop-indestructible ${args || ''}` }, e).json.reason;
   assert.match(said, /driver pid \d+/);
@@ -491,6 +501,19 @@ test('loop: when the driver died, the session it left is still ended, by loop of
   assertBeatsStop(p);
   assert.equal(state(p).active, true, 'and the loop can be taken up again');
   assert.match(cli(p, ['loop', 'run', '--max-cost', '5'], driverEnv(p)).out, /allowed \$2\.00[\s\S]*loop ended: reached loop\.maxCycles/);
+});
+
+test('a process that ends while it is asked when it started has ended; that is not "cannot tell"', () => {
+  const code = `
+    if (process.platform !== 'win32') Object.defineProperty(process, 'platform', { value: 'darwin' });
+    const kill = process.kill;
+    let looks = 0;
+    process.kill = (pid, name) => (name === 0 && !looks++ ? true : kill.call(process, pid, name));
+    const { startedAt } = require(${JSON.stringify(path.join(ROOT, 'hooks', 'lib', 'tree.js'))});
+    const gone = require('child_process').spawnSync(process.execPath, ['-e', '']).pid;
+    console.log(JSON.stringify([startedAt(gone), typeof startedAt(process.pid)]), looks);`;
+  const r = spawnSync(process.execPath, ['-e', code], { encoding: 'utf8' });
+  assert.match(r.stdout, /^\["","string"\] [2-9]/, r.stderr);
 });
 
 test('loop indestructible: a second driver is refused however old the lock looks, as it does after the machine slept', () => {

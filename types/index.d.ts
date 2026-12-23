@@ -3,7 +3,7 @@
 
 export type Snapshot = {
   mode: string
-  gate: { result: string; age: string; attempt: number; max: number; failed: string[] } | null
+  gate: { result: string; text: string; failed: string[] }
   corrections: number
   inChecks: number | null
   debt: number
