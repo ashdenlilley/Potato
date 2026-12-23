@@ -4,7 +4,7 @@
 
 - **An agent can no longer switch Potato off by editing its state, and has to ask before doing it in Claude Code's settings.**
   - Writing, moving or deleting files in `~/.claude/potato` (or `POTATO_STATE_DIR`) is refused in every mode except `off`. That is where the mode and your approvals are kept. Reading them and Potato's own commands work as before.
-  - Setting `POTATO_MODE`, `POTATO_STATE_DIR` or `disableAllHooks`, or disabling or removing the plugin, in a Claude Code settings file asks you first; `strict` refuses. Other edits to those files pass without a word. [What the guard still cannot see](docs/how-it-works.md#limits).
+  - Setting `POTATO_MODE`, `POTATO_STATE_DIR` or `disableAllHooks`, or disabling or removing the plugin, in a Claude Code settings file asks you first, and so does `claude plugin disable`; `strict` refuses. Other edits to those files pass without a word. [What the guard still cannot see](docs/how-it-works.md#limits).
 - **An agent can no longer start the unattended loop, and a bug that a failing test already covers needs no new test.**
   - `potato loop run` from the agent's shell is refused in every mode except `off`, and the agent is told what you can type. `/potato loop-indestructible` and your own terminal work as before.
   - A fix is accepted without a test change when a test was red before the session changed anything and the tests pass after it. Breaking code and mending it does not count. [Where the line is](docs/loop-and-test-first.md#a-test-that-was-already-failing).

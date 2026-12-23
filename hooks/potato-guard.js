@@ -181,9 +181,37 @@ const TO_SHELL = /\|\s*(?:\S+\s+)*?(?:\S*\/)?(?:(?:ba|z|da|k)?sh|xargs|powershel
 
 // Whether a command runs `potato.js loop run`, the loop whose sessions have no permission prompts. Only a person may
 // start that. Read as the CLI reads its arguments, so flags may stand before or between the two words.
-function startsLoop(command, ps) {
+const startsLoop = (command, ps) =>
+  /loop/i.test(command) &&
+  runs(command, ps, (words) => {
+    const at = words.findIndex(isCli);
+    if (at < 0) return false;
+    const pos = [];
+    for (let i = at + 1; i < words.length; i++) {
+      if (!words[i].startsWith('--')) pos.push(words[i]);
+      else if (!/^--(?:all|publish|help|tokens|rules)$/.test(words[i])) i++;
+    }
+    return pos[0] === 'loop' && pos[1] === 'run';
+  });
+
+// Whether a command has Claude Code disable or remove this plugin: alone, with all others, or with its marketplace.
+const disablesPlugin = (command, ps) =>
+  /plugin/i.test(command) &&
+  runs(command, ps, (words) => {
+    const at = words.findIndex((w) => /(?:^|[\\/])claude(?:\.(?:exe|cmd|ps1))?$/i.test(w));
+    if (at < 0) return false;
+    const rest = words.slice(at + 1);
+    const [group, ...pos] = rest.filter((w) => !w.startsWith('-'));
+    if (!/^plugins?$/.test(group)) return false;
+    if (pos[0] === 'disable' && rest.some((w) => w === '--all' || /^-\w*a/.test(w))) return true;
+    if (pos[0] === 'marketplace') pos.shift();
+    return /^(?:disable|uninstall|remove|rm)$/.test(pos[0]) && pos.slice(1).some((w) => /^potato(?:@|$)/i.test(w));
+  });
+
+// Whether any program that a command starts, however it is wrapped or quoted, has words that `hit` accepts.
+function runs(command, ps, hit) {
   const opts = { powershell: ps };
-  if (!/loop/i.test(command) || shell.onlyText(command, opts)) return false;
+  if (shell.onlyText(command, opts)) return false;
   // A heredoc is data unless the line that opens it has a shell to read it.
   const cmd = command.replace(/^(.*)<<-?\s*(['"]?)([A-Za-z_]\w*)\2(.*)\n([\s\S]*?)\n[ \t]*\3(?=\s|$)/gm, (m, before, q, tag, after, body) =>
     /(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b/.test(`${before} ${after}`) ? `${before}${after}\n${body}\n` : `${before}${after}\n`
@@ -205,15 +233,7 @@ function startsLoop(command, ps) {
       }
       // A variable may hold several words; a quoted string is one.
       const words = raw.flatMap((t) => (t.startsWith('$') ? plain(t).split(/\s+/) : [plain(t)]));
-      const at = words.findIndex(isCli);
-      if (at >= 0) {
-        const pos = [];
-        for (let i = at + 1; i < words.length; i++) {
-          if (!words[i].startsWith('--')) pos.push(words[i]);
-          else if (!/^--(?:all|publish|help|tokens|rules)$/.test(words[i])) i++;
-        }
-        if (pos[0] === 'loop' && pos[1] === 'run') return true;
-      }
+      if (hit(words)) return true;
       const program = seg.trim().slice(seg.trim().match(LEAD)[0].length).split(/\s+/)[0];
       if (depth > 2 || QUOTES_TEXT.test(program) || (PRINTS_TEXT.test(program) && !piped)) continue;
       // Anything else may run what it is given: tmux, setsid, Start-Process, a script in another language.
@@ -330,6 +350,10 @@ rt.run(async () => {
     const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
     if (startsLoop(cmd, ps)) return refuseLoop(root, sid);
+    if (disablesPlugin(cmd, ps)) {
+      if (!asked.switchOff(prompt, 'potato')) return protectedFile('`claude plugin`', ['the potato plugin'], 'switches potato off');
+      log('protected', 'asked', 'claude plugin');
+    }
     const paths = written(cmd, input.cwd || root, ps);
     if (paths.some(([abs, gone]) => self.isState(abs, gone))) return refuseState(root, sid);
     if (bypassesHooks(cmd, ps)) {

@@ -132,6 +132,44 @@ test('guard: the same from the shell, as far as the command names it or deletes 
     assert.equal(run(c), null, c);
 });
 
+test('guard: having Claude Code disable or remove the plugin asks too', () => {
+  const p = project();
+  start(p);
+  const run = (command, tool = 'Bash') => pre(p, tool, { command });
+  for (const c of [
+    'claude plugin disable potato',
+    'claude plugins disable potato@potato --scope user',
+    'claude plugin disable -s local potato@potato',
+    'claude plugin disable --all',
+    'claude plugin disable -a',
+    'cd /tmp && claude plugin uninstall "potato@potato"',
+    'claude plugin marketplace remove potato',
+    `bash -c 'claude plugin disable potato'`,
+    'P=potato; /usr/local/bin/claude plugin disable $P',
+  ]) {
+    const r = run(c);
+    assert.equal(answer(r), 'ask', c);
+    assert.match(why(r), /switches potato off/);
+  }
+  assert.equal(answer(run('claude.exe plugin disable potato', 'PowerShell')), 'ask');
+  for (const c of [
+    'claude plugin disable other@x',
+    'claude plugin enable potato',
+    'claude plugin list --all',
+    'claude plugin update potato@potato',
+    'claude plugin validate .',
+    'grep -rn "claude plugin disable potato" docs',
+    'git commit -m "say what claude plugin disable potato does"',
+  ])
+    assert.equal(answer(run(c)), null, c);
+  say(p, 'Disable the potato plugin for now.');
+  assert.equal(answer(run('claude plugin disable potato')), null, 'the human asked for it');
+  config(p, { mode: 'strict' });
+  start(p);
+  say(p, 'go on');
+  assert.equal(answer(run('claude plugin disable potato')), 'deny');
+});
+
 test('guard: settings follow the mode, and only a prompt that asks for the change approves it', () => {
   for (const [mode, want] of [['strict', 'deny'], ['advise', 'warn'], ['gate', 'ask']]) {
     const p = project({ '.claude/settings.json': json() });
