@@ -42,7 +42,7 @@ The rule the plugin automates: **when you correct your agent, turn the correctio
 | Codebase | `PreToolUse` | Adding a dependency asks you first. See [the guard](#the-guard). |
 | Static analysis | `PostToolUse` on every edit | Your linter runs on the edited file (ESLint or Biome, Ruff, `go vet`) along with the project's potato rules. A failure goes straight back to the agent. Silent when clean. A linter that cannot run or takes over 20 seconds is skipped, and the gate is the backstop. |
 | Static analysis | `Stop` | [The gate](#the-gate). |
-| Static analysis | `PreToolUse` | [The guard](#the-guard) refuses suppressions and skipped tests. |
+| Static analysis | `PreToolUse` | [The guard](#the-guard) asks about suppressions and skipped tests, or refuses them. |
 | Verification | `Stop` | Any `verify` command you configure (end-to-end, smoke run, property tests) is part of the gate. |
 | Prose | `SessionStart`, `PostToolUse` | One short injection instead of a rules file. Instruction files are linted like code: a dead file reference or a duplicated line comes back on edit. Growing CLAUDE.md or AGENTS.md gets a nudge to make the line a check instead. |
 | Human review | `Stop`, `SessionEnd` | The end-of-task report, notes for you, one reviewer subagent on a large change, and opt-in [Notion summaries](configuration.md#notion-summaries). |
@@ -79,7 +79,7 @@ The guard reads each edit and shell command before it runs. Commands run through
 
 | The agent tries to | `gate` mode |
 |---|---|
-| Add `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(`, `.only(` or similar | Refused. Each marker only counts in its own language, and moving a line that already had one is not adding one. |
+| Add `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(`, `.only(` or similar | Asks you, showing the lines, [where you would see the question](#approving-a-suppression). Refused everywhere else. Each marker only counts in its own language, and moving a line that already had one is not adding one. |
 | Skip the commit hooks (`--no-verify`, `HUSKY=0`, `core.hooksPath`) | Refused. |
 | Change an existing lint, type, test or CI config file, by an edit or by a shell command (a redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, an inline script) | Asks you. |
 | Create or change `.potato/config.json`, by an edit or by a shell command | Asks you, because it can name commands that the hooks then run outside Claude Code's sandbox. `potato init` does not ask: it writes a fixed file with no commands in it. |
@@ -96,12 +96,21 @@ The guard reads each edit and shell command before it runs. Commands run through
 |---|---|---|---|
 | `off` | none | none | allowed |
 | `advise` | reported | reported, never blocks | warned |
-| `gate` (default) | block | blocks until green | suppressions refused; config edits, test deletions and new dependencies ask you |
+| `gate` (default) | block | blocks until green | suppressions, config edits, test deletions and new dependencies ask you |
 | `strict` | block | blocks until green | all refused, nothing waits for approval. For unattended runs. |
 
 Where a mode says "ask", an interactive session shows you a permission prompt. A headless run (`claude -p`, CI) has nobody to ask, so the call is refused and the agent reports what it needed.
 
-**Your prompt is an approval.** If the prompt for the turn asks for the thing by name, nothing more is asked, in `gate` or `strict`. "Remove `export_v1` and its tests" allows the test files to be deleted. "Remove the `console.log` calls from the tests" does not: the tests, or that file by name, have to be what is removed. "Turn on bugbear in `ruff.toml`" allows that file to change. "Change the test script to vitest" allows that script to change, but naming only `package.json` or `pyproject.toml` does not. "Use python-dateutil" allows that dependency. It lasts for that turn. A file that is only mentioned ("`ruff.toml` is too strict, get CI green") is not approved, and neither is anything after a negation ("do not touch `ruff.toml`"). Suppressions and skipped tests are never approved this way; those are refused unless `guard.allow` permits them.
+**Your prompt is an approval.** If the prompt for the turn asks for the thing by name, nothing more is asked, in `gate` or `strict`. "Remove `export_v1` and its tests" allows the test files to be deleted. "Remove the `console.log` calls from the tests" does not: the tests, or that file by name, have to be what is removed. "Turn on bugbear in `ruff.toml`" allows that file to change. "Change the test script to vitest" allows that script to change, but naming only `package.json` or `pyproject.toml` does not. "Use python-dateutil" allows that dependency. It lasts for that turn. A file that is only mentioned ("`ruff.toml` is too strict, get CI green") is not approved, and neither is anything after a negation ("do not touch `ruff.toml`"). Suppressions and skipped tests are never approved this way.
+
+### Approving a suppression
+
+When an edit would skip, focus or silence something, `gate` mode shows you the exact lines and asks. It asks only where the question is known to reach a person: a terminal session of Claude Code in the default, accept-edits or auto permission mode. In `strict` mode, the loop, `claude -p`, `bypassPermissions`, `dontAsk` and plan mode, and in the VS Code and desktop apps and SDK programs, the edit is refused as before. So is one that adds more than 12 such lines, one in a notebook, and one in a protected config file.
+
+- **Your yes covers those lines in that file**, for that session. The Stop gate still refuses any other, and one written through the shell.
+- **It is recorded as debt.** The entry in `.potato/debt/` has an `accepts` list naming the file, the kind and the lines. Commit it with the change: `potato check` and `.potato/check.js` accept those lines because of it, and print them.
+- **CI cannot tell who wrote the entry.** The Stop gate refuses one that appeared in the session without your yes, but in a pull request the reviewer is the check. An entry counts only in the change that adds it.
+- A `PermissionRequest` hook or a mod of your own that approves calls also approves this one.
 
 ## The ratchet
 

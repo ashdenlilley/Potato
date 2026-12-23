@@ -10,6 +10,8 @@ const rules = require('./lib/rules');
 const detect = require('./lib/detect');
 const checks = require('./lib/checks');
 const prose = require('./lib/prose');
+const approvals = require('./lib/approvals');
+const ledger = require('./lib/ledger');
 const { enter } = require('./lib/baseline');
 
 rt.run(async () => {
@@ -28,6 +30,21 @@ rt.run(async () => {
   const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(cfg);
   if (mode === 'off') return;
+
+  // The guard asked about this call and it ran, so a person said yes. On record for the gate, for CI and for whoever
+  // builds on it.
+  const marks = approvals.approve(root, sid, input.tool_use_id);
+  if (marks) {
+    const at = rules.allLines(root, rel).find((l) => marks.some((m) => m.lines.includes(l.text.trim())));
+    ledger.addDebt(root, {
+      what: `Approved by a person: ${marks.map((m) => `${m.what} (${m.id}) in ${rel}: ${m.lines.join(' / ')}`).join('; ')}`,
+      upgrade: 'when what it hides is fixed: take the marker out and pay this entry',
+      ref: at ? `${rel}:${at.n}` : rel,
+      auto: true,
+      accepts: marks,
+    });
+    rt.logEvent(root, { sid, type: 'guard', kind: 'suppression', decision: 'approved', target: rel });
+  }
 
   const sections = [];
   const base = git.validBase(root, state && state.baseline ? state.baseline.head : null);

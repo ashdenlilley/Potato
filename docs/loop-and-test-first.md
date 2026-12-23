@@ -49,7 +49,7 @@ It stops:
 
 `/potato loop` or `potato loop status` says where it is. The driver logs to `loop.log` in [Potato's state directory](configuration.md#files).
 
-With `bypassPermissions` Claude Code itself asks nothing. Potato's hooks still run. In `gate` mode, Potato's own questions (check config, deleted tests, new dependencies) are refused in a headless session and asked in an interactive one, so a fragile loop in `gate` mode can stop to ask you. Use `strict` if that matters.
+With `bypassPermissions` Claude Code itself asks nothing. Potato's hooks still run. In `gate` mode, Potato's own questions (check config, deleted tests, new dependencies) are refused in a headless session and asked in an interactive one (a suppression is refused in both), so a fragile loop in `gate` mode can stop to ask you. Use `strict` if that matters.
 
 ## Test-first
 

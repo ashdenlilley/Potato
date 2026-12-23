@@ -342,8 +342,59 @@ function addedLines(root, rel, base, from, env) {
   return lines;
 }
 
+// A line as it is compared with an approved one: a formatter may re-indent it or change its quotes.
+const plainLine = (text) => String(text).replace(/[\s'"`;,]+/g, '');
+
+// Markers `after` has more of than `before`: [{ file, id, what, lines, n }], n of which are new. When a line that had
+// one is reworded in the same edit, it cannot be told from the new one, so `lines` holds both.
+function addedMarks(before, after, rel, allow) {
+  const had = new Map(suppressionsIn(before, rel, allow).map((s) => [s.id, s.count]));
+  const old = before.split('\n').map(plainLine);
+  const fresh = after.split('\n').filter((l) => {
+    const at = old.indexOf(plainLine(l));
+    if (at >= 0) old.splice(at, 1);
+    return at < 0;
+  });
+  return suppressionsIn(after, rel, allow)
+    .map((s) => ({
+      file: rel,
+      id: s.id,
+      what: s.what,
+      lines: fresh.filter((l) => suppressionsIn(l, rel, allow).some((m) => m.id === s.id)).map((l) => l.trim()),
+      n: s.count - (had.get(s.id) || 0),
+    }))
+    .filter((m) => m.n > 0);
+}
+
+// Debt entries written since base that say a person approved a suppression: [{ path, marks }]. One already there at
+// base was for a marker that is there too, and must not cover the same line added again.
+function acceptedIn(root, base) {
+  const dir = '.potato/debt/';
+  let names;
+  try {
+    names = fs.readdirSync(path.join(root, dir)).filter((n) => n.endsWith('.json'));
+  } catch {
+    return [];
+  }
+  const was = names.length ? new Set(git(root, ['ls-tree', '--name-only', '-z', base || 'HEAD', '--', dir]).out.split('\0')) : null;
+  return names
+    .filter((n) => !was.has(dir + n))
+    .map((n) => {
+      let marks;
+      try {
+        marks = parseJson(fs.readFileSync(path.join(root, dir, n), 'utf8')).accepts;
+      } catch {
+        marks = null;
+      }
+      return { path: dir + n, marks: Array.isArray(marks) ? marks.filter((m) => m && Array.isArray(m.lines) && m.n > 0) : [] };
+    })
+    .filter((e) => e.marks.length);
+}
+
 // Suppressions this change introduces: a net increase per marker against the base version of the file.
 // Counting, not line-matching, so editing or moving a line that already carried a marker is not "new".
+// o.accepted: marks a person approved (addedMarks). Each covers its own lines, n of them, while they are there; those
+// come back in o.passed, if given, and not as hits.
 function newSuppressions(root, rel, opts) {
   const o = opts || {};
   if (!isCode(rel)) return [];
@@ -356,11 +407,20 @@ function newSuppressions(root, rel, opts) {
   const hits = [];
   let added = null;
   for (const s of suppressionsIn(after, rel, o.allow)) {
-    const extra = s.count - (had.get(s.id) || 0);
+    let extra = s.count - (had.get(s.id) || 0);
     if (extra <= 0) continue;
     if (!added) added = shown.ok ? addedLines(root, rel, baseRef, o.from, o.env) : allLines(root, rel);
     const marker = SUPPRESSIONS.find((m) => m.id === s.id);
-    const where = added.filter((l) => marker.re.test(l.text)).slice(-extra);
+    let where = added.filter((l) => marker.re.test(l.text));
+    for (const a of (o.accepted || []).filter((m) => m.file === rel && m.id === s.id)) {
+      const lines = a.lines.map(plainLine);
+      const used = where.filter((l) => lines.includes(plainLine(l.text))).slice(0, a.n);
+      where = where.filter((l) => !used.includes(l));
+      extra -= used.length;
+      if (o.passed) o.passed.push(...used.map((l) => ({ file: rel, line: l.n, what: s.what, text: l.text.trim().slice(0, 160) })));
+    }
+    if (extra <= 0) continue;
+    where = where.slice(-extra);
     for (const l of where.length ? where : [{ n: 1, text: `(${extra} more than before)` }])
       hits.push({ file: rel, line: l.n, id: 'no-new-suppression', message: `New ${s.what}. Fix the root cause instead of silencing the check.`, text: l.text.trim().slice(0, 160) });
   }
@@ -374,10 +434,16 @@ function formatHits(hits, limit) {
   return rows.join('\n');
 }
 
+// Said wherever they pass, so that a reviewer sees what is switched off and on whose word.
+function formatAccepted(list) {
+  return `potato: accepted, because .potato/debt/ records a person's approval:\n${list.map((a) => `  ${a.file}:${a.line}  ${a.what}: ${a.text}`).join('\n')}`;
+}
+
 // Scan a set of files. mode 'added' = only what changed since base (the ratchet); 'all' = whole files.
 // opts.renames maps a new path to the path it had at base; opts.env carries the temporary index under which
 // a plainly moved (untracked) file was paired, for reading its lines. opts.notes is a second set of rules
 // ({ id, re, paths, message }) whose matches come back as `noted`: things to mention, never failures.
+// opts.accepted: suppressions a person approved; the ones found come back as `accepted`.
 // slow: [{ id, file, message }] for each rule that was stopped. They are in `error` too, as rules that did not check everything.
 function scanFiles(root, files, opts) {
   const o = opts || {};
@@ -385,6 +451,7 @@ function scanFiles(root, files, opts) {
   const clock = { spent: new Map(), slow: new Map() };
   const hits = [];
   const noted = [];
+  const accepted = [];
   for (const rel of files) {
     if (rel.startsWith('.potato/')) continue;
     const from = o.renames && o.renames[rel];
@@ -393,14 +460,14 @@ function scanFiles(root, files, opts) {
     if (o.mode === 'all') clock.spent.clear(); // a large repository is not a slow rule
     if (lines.length) hits.push(...scanRules(lines, rel, rules, clock));
     if (lines.length && o.notes) noted.push(...scanRules(lines, rel, o.notes, clock));
-    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, from, env }));
+    if (o.suppressions && !matchAny(rel, o.exclude)) hits.push(...newSuppressions(root, rel, { base: o.base, allow: o.allow, accepted: o.accepted, passed: accepted, from, env }));
   }
   const slow = [...clock.slow].map(([{ id }, { file, line }]) => ({
     id,
     file,
     message: `rule "${id}" was stopped after ${SLOW_MS / 1000} s at ${file}:${line}, so it has not checked everything. For the human: rewrite its pattern in .potato/rules.json (the usual cause is a repeat inside a repeat: (a+)+ is a+), or list the file under the rule's "except"`,
   }));
-  return { hits, noted, slow, error: [error, ...slow.map((s) => s.message)].filter(Boolean).join('\n') || null, ruleCount: rules.length };
+  return { hits, noted, accepted, slow, error: [error, ...slow.map((s) => s.message)].filter(Boolean).join('\n') || null, ruleCount: rules.length };
 }
 
 function listTracked(root) {
@@ -456,7 +523,9 @@ function main(argv) {
   } catch {
     guard = {};
   }
-  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude, renames });
+  const accepted = mode === 'added' ? acceptedIn(root, base).flatMap((e) => e.marks) : [];
+  const res = scanFiles(root, files, { mode, base, suppressions: mode === 'added', allow: guard.allow, exclude: guard.exclude, accepted, renames });
+  if (res.accepted.length) console.log(formatAccepted(res.accepted));
   if (res.hits.length) {
     console.error(formatHits(res.hits, 200));
     console.error(`\npotato: ${res.hits.length} violation(s) in ${mode === 'added' ? 'this change' : 'tracked files'}.`);
@@ -490,6 +559,9 @@ module.exports = {
   compileRule,
   inTime,
   suppressionsIn,
+  addedMarks,
+  acceptedIn,
+  formatAccepted,
   newSuppressions,
   addedLines,
   allLines,

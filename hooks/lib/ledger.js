@@ -183,6 +183,7 @@ function addDebt(root, opts) {
   const date = new Date().toISOString().slice(0, 10);
   const entry = { id: 'd-' + crypto.randomBytes(3).toString('hex'), date, what: what.slice(0, 400), upgrade: upgrade.slice(0, 300), ref: opts.ref || null };
   if (opts.auto) entry.auto = true;
+  if (opts.accepts) entry.accepts = opts.accepts; // read by rules.acceptedIn
   writeJson(path.join(debtDir(root), `${date}-${entry.id}.json`), entry);
   return { entry };
 }

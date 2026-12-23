@@ -34,6 +34,9 @@
   - Skipping the commit hooks is now also seen inside `bash -c "…"` and `(…)`, after `env`, `time`, `timeout` or `then`, and with `core.hookspath` in any case.
   - "Remove the console.log calls from the tests" no longer counts as a yes to deleting the tests. The tests, or the file by name, must be what the prompt asks to remove.
   - Re-run `potato init` and commit `.potato/check.js` to get the `fit(` change in CI.
+- **You can approve a skipped test or a suppression.** In `gate` mode, in a terminal session, the guard now shows you the exact lines and asks, where it used to refuse even what you had asked for.
+  - Your yes holds for those lines in that session, and is recorded in `.potato/debt/`. Commit that entry with the change and CI accepts them too, once you re-run `potato init` and commit `.potato/check.js`.
+  - It is still refused in `strict` mode, the loop, `claude -p`, `bypassPermissions` and `dontAsk`, and in the VS Code and desktop apps, where potato cannot yet tell that a person would see the question.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
 - **The unattended loop (`/potato loop-indestructible`) needs a cost cap and can be stopped at once.**
   - **It does not start without a cap:** `loop.maxCost`, or `--max-cost <dollars>` when starting it. Each session gets what is left as `--max-budget-usd`. **Upgrading:** a loop that ran without a cap is refused until you set one.
