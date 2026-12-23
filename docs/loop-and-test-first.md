@@ -6,6 +6,8 @@ Neither of these has been through [the evals](../evals/RESULTS.md).
 
 ## The loop
 
+Only a person starts it: type the command, or run `potato loop run` in your own terminal. When the agent runs that in its shell, the guard refuses it in every mode except `off`, and it is told to ask you. `loop stop` and `loop status` stay open to it. The guard reads the command as written, so one hidden in a script file gets past it.
+
 Only start it on a repository you trust an unattended agent with. It works until something stops it, and with `loop-indestructible` no permission prompt protects you: a cost cap and Potato's own hooks are what holds it.
 
 `/potato loop-fragile [goal]` and `/potato loop-indestructible [goal]` put the agent in a cycle with no human in between:
@@ -56,7 +58,7 @@ With `bypassPermissions` Claude Code itself asks nothing. Potato's hooks still r
 On by default. `"tdd": { "enabled": false }` turns all of it off.
 
 - **At session start**, and again after a resume or compaction, the agent is told how work goes here (about 80 tokens): it names the seams it will test at and carries on, with one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside. The agent does not wait for you; set `"tdd": { "confirm": true }` to have it get your yes to the seams first.
-- **The Stop gate** refuses a change to logic that comes with no change to a test file since the gate was last green. Logic is a JavaScript, TypeScript, Vue, Svelte, Astro, Python, notebook, Go or Rust file that is not a test. Some changes [need no test](#what-needs-no-test). For the rest, the other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`. One entry covers the files changed at that point, for the rest of the session or until `potato debt pay` removes it. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
+- **The Stop gate** refuses a change to logic that comes with no change to a test file since the gate was last green. Logic is a JavaScript, TypeScript, Vue, Svelte, Astro, Python, notebook, Go or Rust file that is not a test. Some changes [need no test](#what-needs-no-test), and neither does a fix that [a failing test already covers](#a-test-that-was-already-failing). For the rest, the other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`. One entry covers the files changed at that point, for the rest of the session or until `potato debt pay` removes it. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
 - **You can call it off.** "Quick prototype, no tests please" in your prompt lets logic through without a test for that session, and the gate tells you so once. Asking for tests ("now add tests") brings it back. Only your own words count, not pasted text or anything the agent says, and it does nothing in `strict` mode or in the loop.
 - **In the loop** nobody is there to agree seams, so the seams phase writes them down, the research has to name one, and the `potato:adversary` subagent confirms or rejects each in the challenge. The build phase is not done until its note has a `Red:` line naming the failure seen before the fix.
 - **The `potato:tdd` skill** holds what no hook can check: what a good test is, and the tests not worth keeping.
@@ -71,4 +73,17 @@ Potato compares each changed file with what it was when the gate last passed. It
 - **Type annotations.** In TypeScript: interfaces, type aliases, `import type`, and the types of variables, parameters and results. In Python: hints on functions and on variables outside classes, and the `typing` imports for them. Not in a TypeScript file with decorators, on a decorated Python function, or in a Python file using a library that reads hints, such as pydantic or typer. Casts (`x as T`), class fields and a changed default value still need a test.
 - **Whole top-level functions removed**, with nothing added. Their names in an export list and imports only they used may go too. No other source or settings file may still mention the name, and it must not be one a framework calls by name, such as `GET` or `main`. With an earlier green change to the same file in the session, a test is needed.
 
-Everything else needs one: a condition, guard clause, line, method or class removed from code that stays, any new or moved file, and any change to a `.vue`, `.svelte`, `.astro` or `.ipynb` file.
+### A test that was already failing
+
+When a test was red before the work and the test checks pass after it, that test covers the change, and no new one is asked for. Red "before the work" means one of:
+
+- the run at session start (`gate.preexisting: "report"`) found that test check red, and no gate has seen it pass since;
+- the agent ran the tests in its shell and the output named a failing test, while the session had not yet changed any code, check config or other tracked file (docs aside). The command must not itself edit code or swap files with git, such as `git stash` or `git checkout`.
+
+Anything else does not count. Breaking code and then mending it still needs a test, even when the gate saw the red. So does a bug nobody ran the test for before changing code. One green gate uses the evidence up, and the next logic change needs its own test. The gate runs the tests in full to judge this.
+
+As with a changed test, Potato does not check that the test is about the lines that changed. A test that failed at first for another reason, such as a service that was down, counts as well.
+
+### Everything else
+
+Everything else needs a test: a condition, guard clause, line, method or class removed from code that stays, any new or moved file, and any change to a `.vue`, `.svelte`, `.astro` or `.ipynb` file.

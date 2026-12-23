@@ -77,7 +77,7 @@ When the agent stops, the gate looks at what changed in the session. If nothing 
 
 **What it tells you.** If no lint, type or test command is found, you are told when the session starts and again when the agent first stops after a change. Otherwise, one line with the checks, the time and the size of the change. `potato size` gives the agent the same size figures. Changed check config, deleted tests and new dependencies are called out; in `strict` mode they block unless your prompt asked for them. These are mentioned once and never block: assertions changed in existing tests, a new test with no assertion, source files deleted, debugger statements, and `.orig`, `.rej`, `.bak`, `.tmp` or `~` files left behind.
 
-**Test-first** adds one more check here: a logic change needs a test change. Comments, type annotations and removed functions do not. See [the loop and test-first](loop-and-test-first.md#test-first).
+**Test-first** adds one more check here: a logic change needs a test change. Comments, type annotations and removed functions do not, nor does a fix that a test already failing covers. See [the loop and test-first](loop-and-test-first.md#test-first).
 
 ## The guard
 
@@ -87,6 +87,7 @@ The guard reads each edit and shell command before it runs. Commands run through
 |---|---|
 | Add `eslint-disable`, `@ts-ignore`, `# type: ignore`, `# noqa`, `#[allow(`, `.skip(`, `.only(` or similar | Asks you, showing the lines, [where you would see the question](#approving-a-suppression). Refused everywhere else. Each marker only counts in its own language, and moving a line that already had one is not adding one. |
 | Skip the commit hooks (`--no-verify`, `HUSKY=0`, `core.hooksPath`) | Refused. |
+| Start the unattended loop from its shell (`potato loop run`) | Refused, in `advise` mode too. Only you [start it](loop-and-test-first.md#the-loop). |
 | Change an existing lint, type, test or CI config file, by an edit or by a shell command (a redirect, `tee`, `sed -i`, `cp`, `mv`, `rm`, an inline script) | Asks you. |
 | Create or change `.potato/config.json`, by an edit or by a shell command | Asks you, because it can name commands that the hooks then run outside Claude Code's sandbox. `potato init` does not ask: it writes a fixed file with no commands in it. |
 | Change, with an edit, a part of a shared file that the checks rely on: the lint, type and test scripts in `package.json` and the scripts they run, its ESLint or test runner settings, the Ruff, mypy, pyright, pytest or flake8 sections of `pyproject.toml` and `setup.cfg`, or `[lints]` in `Cargo.toml`. Scripts and `[tool.…]` sections named by your own `checks` count too | Asks you, naming the part. Dependencies, versions, other scripts and a check that was not there before pass. |

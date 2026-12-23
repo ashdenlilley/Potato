@@ -49,7 +49,7 @@ Cost rises as you go down. Most effort belongs at the top.
 
 ## Commands
 
-`node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" <command>`, where the command is `status`, `doctor` (`--tokens` for what potato has put into context), `check`, `size`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop run|stop|status` or `help` (every flag).
+`node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" <command>`, where the command is `status`, `doctor` (`--tokens` for what potato has put into context), `check`, `size`, `rule add|list`, `ledger resolve|add|dismiss|open|list`, `debt add|list|pay`, `prose`, `summary`, `loop stop|status` or `help` (every flag).
 Long output from a command that succeeded is folded to its head and tail before you see it; the marker names the file holding the full text. Search that file instead of running the command again. Failed commands are never folded.
 
 Skills: `potato:init` (set a project up), `potato:promote` (turn a mistake into a check), `potato:audit` (find what can move up), `potato:review` (independent read of a diff for correctness), `potato:trim` (independent read for code that need not exist), `potato:tdd` (test-first: seams, slices, what a good test is), `potato:summary` (project summary, optionally to Notion), `potato:statusline` (status line badge).
