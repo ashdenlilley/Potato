@@ -94,7 +94,7 @@ All numbers are in [evals/RESULTS.md](evals/RESULTS.md), with a comparison plugi
 
 **Runs on your machine**, through hooks, without a permission prompt:
 
-- Your project's lint, type, test and `verify` commands: the linter after each edit, all of them when the agent stops. The commands come from the repository (`package.json`, `.potato/config.json` and similar), so use Potato only in repositories you trust. They inherit the hooks' environment, minus the Notion token.
+- Your project's lint, type, test and `verify` commands: the linter after each edit, all of them when the agent stops. **They run outside Claude Code's sandbox, even if you have turned the sandbox on.** The commands come from the repository (`package.json`, `.potato/config.json` and similar), so use Potato only in repositories you trust. Creating or changing `.potato/config.json`, or changing a script the checks run, asks you first. They inherit the hooks' environment, minus the Notion token.
 - `git`, to see what changed.
 - If `gate.preexisting` is `"report"`: one detached background run of all checks at session start.
 - For the band: a local script that reads Potato's own state, at session start and after each turn.

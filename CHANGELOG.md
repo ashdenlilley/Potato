@@ -22,6 +22,9 @@
 - **The gate no longer passes code it never checked** in two cases:
   - When Claude enters another git worktree during a session, edits there are now linted, guarded and gated in that worktree. Before, Potato kept watching only the one the session started in. A tree left with ungated changes is still gated at the next stop.
   - When files change while the checks run, the gate checks again instead of calling the new state green. If they keep changing it says the work is not verified. Files the checks write themselves do not count.
+- **The guard and the Stop gate now see a check being hollowed out in a shared file,** such as `"test": "true"` in `package.json` or `ignore = ["ALL"]` under Ruff in `pyproject.toml`. Before, both were silent and the gate was green.
+  - The guard asks before an edit changes a script or tool section the checks rely on; `strict` refuses. The Stop gate names any that differ from the commit the session started at, however they were changed; `strict` blocks. Dependencies, versions, other scripts and new checks pass as before.
+  - Creating `.potato/config.json` now asks too, not only changing it, because the hooks run its commands outside Claude Code's sandbox. `/potato:init` still creates it without a question.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
 
 ## 0.7.0 (2026-12-10)

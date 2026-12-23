@@ -78,7 +78,7 @@ In your repository, meant to be committed and shared by every teammate and cloud
 
 | Path | |
 |---|---|
-| `.potato/config.json`, `.potato/rules.json` | Settings and pattern rules. Protected files: the agent asks before it edits them. |
+| `.potato/config.json`, `.potato/rules.json` | Settings and pattern rules. Protected files: the agent asks before it edits them, or creates `config.json` by hand. |
 | `.potato/ledger/`, `.potato/backlog/` | Lessons, and corrections waiting to become checks. Both hold the first 300 characters of the message that corrected the agent. |
 | `.potato/debt/` | Shortcuts on record, some written by the gate itself. |
 | `.potato/loop/` | The notes of each loop cycle. The loop commits them. |

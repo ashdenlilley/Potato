@@ -42,11 +42,21 @@ function hasGlobbed(dir, re) {
   }
 }
 
-function detectJs(dir) {
+// The package scripts that are this project's lint, types and test checks, by kind.
+function scriptNames(scripts) {
+  return {
+    lint: scripts.lint ? 'lint' : undefined,
+    types: ['typecheck', 'type-check', 'check-types', 'types', 'tsc'].find((s) => scripts[s]),
+    test: scripts.test && !/no test specified/.test(scripts.test) ? 'test' : undefined,
+  };
+}
+
+// given: read this instead of the package.json on disk.
+function detectJs(dir, given) {
   if (!exists(dir, 'package.json')) return null;
-  let pkg;
+  let pkg = given;
   try {
-    pkg = parseJson(read(path.join(dir, 'package.json')));
+    pkg = pkg || parseJson(read(path.join(dir, 'package.json')));
   } catch {
     pkg = {};
   }
@@ -77,14 +87,14 @@ function detectJs(dir) {
   if (eslintCfg && bin('eslint')) onEdit.push({ name: 'eslint', exts: JS_EXT, argv: [bin('eslint')] });
   else if (biomeCfg && bin('biome')) onEdit.push({ name: 'biome', exts: JS_EXT, argv: [bin('biome'), 'lint'] });
 
-  const tscript = ['typecheck', 'type-check', 'check-types', 'types', 'tsc'].find((s) => scripts[s]);
+  const { types: tscript, test } = scriptNames(scripts);
   if (tscript) checks.push({ name: 'types', kind: 'types', run: `${pm} run ${tscript}` });
   else if (exists(dir, 'tsconfig.json') && bin('tsc'))
     checks.push({ name: 'tsc', kind: 'types', run: 'npx --no-install tsc --noEmit' });
   else if (exists(dir, 'tsconfig.json')) gaps.push('tsconfig.json present but no typecheck script');
   else gaps.push('no static types for JS (TypeScript would move mistakes up the pyramid)');
 
-  if (scripts.test && !/no test specified/.test(scripts.test)) {
+  if (test) {
     // Each runner's own way of running only what a change touches.
     const scoped = /\bvitest\b/.test(scripts.test)
       ? 'npx --no-install vitest related --run --passWithNoTests {files}'
@@ -226,4 +236,4 @@ function resolve(root, cfg) {
   return { stacks: auto.stacks, checks, onEdit, gaps: [...new Set(gaps)], pinned: Array.isArray(cfg.checks) };
 }
 
-module.exports = { autodetect, resolve, onPath, q, JS_EXT };
+module.exports = { autodetect, detectJs, scriptNames, resolve, onPath, q, JS_EXT };

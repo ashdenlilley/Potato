@@ -11,6 +11,8 @@ const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2(?=
 const INTERPRETER = /^(?:\w+=\S*\s+)*(?:python[\d.]*|node|perl|ruby|bash|sh|zsh)\b/;
 const INLINE = /\b(?:python[\d.]*|node|perl|ruby)\b[^|;&\n]*?\s-[A-Za-z]*[ce]\s+(['"])([\s\S]*?)\1/g;
 const WRITES = /write_text|write_bytes|\.write\(|\.dump\(|open\([^)]*,\s*['"][wax+]|writeFile|appendFile|createWriteStream|File\.write|>\s*['"]?[\w./-]/;
+// potato's own settings, wherever the project root is.
+const SETTINGS = /(^|[\\/])\.potato[\\/]config\.json$/;
 const IN_PLACE = { sed: /^(?:-[a-zA-Z]*i|--in-place)/, perl: /^-[a-zA-Z]*i/ };
 
 // PowerShell. A here-string is data, a backtick continues a line, and a string has no backslash escapes.
@@ -143,7 +145,8 @@ function writes(cmd, cwd, root, opts) {
 
   for (const body of scripts) {
     if (!WRITES.test(body)) continue;
-    for (const m of body.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) if (isFile(path.resolve(cwd, m[2]))) add(cwd, m[2]);
+    // Only an existing file counts, as most strings are not paths. potato's own settings count before they exist.
+    for (const m of body.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) if (isFile(path.resolve(cwd, m[2])) || SETTINGS.test(m[2])) add(cwd, m[2]);
   }
   return [...found];
 }
@@ -203,4 +206,4 @@ function opened(cmd, opts) {
   return ps ? text.replace(PS_SHELL_C, '\n') : text.replace(SHELL_C, '\n').replace(/\\(["'])/g, '$1');
 }
 
-module.exports = { writes, onlyText, opened };
+module.exports = { SETTINGS, writes, onlyText, opened };

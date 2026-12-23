@@ -11,6 +11,7 @@ const detect = require('./lib/detect');
 const checks = require('./lib/checks');
 const ledger = require('./lib/ledger');
 const deps = require('./lib/deps');
+const sections = require('./lib/sections');
 const baselineRun = require('./lib/baseline');
 const scope = require('./lib/scope');
 const asked = require('./lib/asked');
@@ -129,13 +130,25 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
           .filter((p) => !(p === '.potato/rules.json' && rulesOnlyAdded(root, base)))
       ),
     ];
+    // Scripts and tool tables the checks rely on, in manifests that change for other reasons: named one by one.
+    const approved = new Set();
+    for (const c of base ? mine.filter((m) => m.code !== 'A' && sections.holds(m.from || m.path)) : []) {
+      const was = c.from || c.path;
+      const before = git.git(root, ['show', `${base}:./${was}`]).out;
+      const after = c.code === 'D' ? '' : readOr(path.join(root, c.path));
+      const parts = sections.changed(was, before, after, cfg, path.dirname(path.join(root, c.path)));
+      if (!parts.length) continue;
+      const text = `${c.path} (${parts.map((s) => s.label).join(', ')})`;
+      configChanged.push(text);
+      if (parts.every((s) => asked.sectionChange(state.prompt, was, s))) approved.add(text);
+    }
     const testsDeleted = mine.filter((c) => (c.code === 'D' && isTest(c.path)) || (c.code === 'R' && isTest(c.from) && !isTest(c.path))).map((c) => (c.code === 'R' ? c.from : c.path));
     // In strict mode these block, unless the human's prompt asked for that change by name.
     const prompt = state.prompt || '';
     const unasked = (list, isAsked) => mode === 'strict' && list.some((x) => !isAsked(x));
     if (configChanged.length) {
       const msg = `check config changed: ${configChanged.join(', ')}`;
-      if (unasked(configChanged, (rel) => asked.configChange(prompt, rel))) problems.push({ name: 'weakened checks', body: `${msg}\nRevert it. In strict mode check config is not yours to change; tell the human what is needed.` });
+      if (unasked(configChanged, (rel) => approved.has(rel) || asked.configChange(prompt, rel))) problems.push({ name: 'weakened checks', body: `${msg}\nRevert it. In strict mode check config is not yours to change; tell the human what is needed.` });
       else notes.push(`${msg}. Worth your eye.`);
     }
     if (testsDeleted.length) {
