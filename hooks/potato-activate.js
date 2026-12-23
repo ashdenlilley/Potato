@@ -41,7 +41,9 @@ rt.run(async () => {
   // a copy would outlive the user turning it off.
   rt.writeJson(path.join(rt.stateDir(root), 'notion.json'), { page: rt.userOption('notion_page') });
 
+  rt.lock(path.join(rt.configDir(), 'potato'), 0o700);
   for (const dir of rt.stateDirs(root)) {
+    rt.lockState(dir);
     for (const d of ['sessions', 'open', 'logs']) rt.prune(path.join(dir, d), 14);
     rt.pruneEvents(dir, 90); // the project summary counts these, so they outlive the sessions they came from
   }
@@ -50,8 +52,7 @@ rt.run(async () => {
   const launcher = path.join(rt.configDir(), 'potato', 'statusline.js');
   const body = `try { require(${JSON.stringify(path.join(__dirname, 'potato-statusline.js'))}); } catch { process.exit(0); }\n`;
   if (!fs.existsSync(launcher) || fs.readFileSync(launcher, 'utf8') !== body) {
-    fs.mkdirSync(path.dirname(launcher), { recursive: true });
-    fs.writeFileSync(launcher, body);
+    rt.writePrivate(launcher, body);
   }
 
   if (mode === 'off') return;

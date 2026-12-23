@@ -60,8 +60,11 @@ rt.run(async () => {
   }
   if (scan.hits.length) sections.push(`potato rules:\n${rules.formatHits(scan.hits, 15)}`);
 
-  const failures = checks.runOnEdit(root, rel, detect.resolve(root, cfg).onEdit);
-  for (const f of failures) sections.push(`${f.name}:\n${f.output}`);
+  const ran = checks.runOnEdit(root, rel, detect.resolve(root, cfg).onEdit);
+  // For the human, not the agent, which did not write the rule or the command and cannot mend either by editing.
+  const forHuman = scan.slow.map((s) => `potato: ${s.message}.`);
+  for (const f of ran.filter((x) => x.cannot)) forHuman.push(`potato: the edit check "${f.name}" did not run: ${f.cannot.replace('have the human correct', 'correct')}`);
+  for (const f of ran.filter((x) => !x.cannot)) sections.push(`${f.name}:\n${f.output}`);
 
   let nudge = '';
   const isProse = cfg.prose.files.includes(rel) || rules.matchGlob(rel, '.claude/rules/**');
@@ -76,10 +79,10 @@ rt.run(async () => {
     nudge = `potato: ${rel} is prose, layer 4. Every line is re-read on every task and can still be missed.${over} If what you added is a rule with no exceptions, make it a check (\`${potato('rule add')}\`, a lint rule, a type, a test) and delete the line. Keep prose for judgment only.`;
   }
 
-  if (!sections.length && !nudge && !scan.slow.length) return;
+  if (!sections.length && !nudge && !forHuman.length) return;
   const out = {};
-  // For the human, not the agent, which did not write the rule. Said each time, as each edit waited for it.
-  if (scan.slow.length) out.systemMessage = scan.slow.map((s) => `potato: ${s.message}.`).join('\n');
+  // Said each time, as each edit waited for it or went unchecked.
+  if (forHuman.length) out.systemMessage = forHuman.join('\n');
   if (sections.length) {
     rt.logEvent(root, { sid, type: 'sense', file: rel, failed: sections.map((s) => s.split(':')[0]) });
     const text = `potato: ${rel} fails a check. Fix the root cause now, before building on it.\n\n${sections.join('\n\n')}`;

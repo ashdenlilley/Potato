@@ -4,7 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { stateDir } = require('./runtime');
+const { stateDir, privateDir, writePrivate } = require('./runtime');
 const { matchGlob, parseJson } = require('./rules');
 const { q, packageManager } = require('./detect');
 const { signature } = require('./failures');
@@ -30,7 +30,7 @@ function trim(text, max, logPath) {
 function logFile(root, rawName) {
   const name = String(rawName || 'check');
   const dir = path.join(stateDir(root), 'logs');
-  fs.mkdirSync(dir, { recursive: true });
+  privateDir(dir);
   return path.join(dir, name.replace(/[^A-Za-z0-9_.-]+/g, '_') + '.log');
 }
 
@@ -116,7 +116,7 @@ function runCheck(root, check, opts) {
     if (timedOut) full += `\n[potato] timed out after ${Math.round(timeoutMs / 1000)}s`;
     else if (r.error) full += `\n[potato] could not run: ${r.error.message}`;
     res.log = logFile(root, check.name);
-    fs.writeFileSync(res.log, full);
+    writePrivate(res.log, full);
     res.sig = signature(full);
     res.output = trim(full, o.outputChars || 3000, res.log) || `(no output, exit ${r.status})`;
     res.cannot = timedOut ? '' : cannotRun(cwd, check, r.status, stripAnsi(full).replace(/\r/g, ''), res.sig);
@@ -129,7 +129,8 @@ function ext(file) {
   return path.extname(file).toLowerCase();
 }
 
-// Fast per-file sensors for one edited file. rel is posix-relative to root.
+// Fast per-file sensors for one edited file. rel is posix-relative to root. An entry with `cannot` is about a command
+// that could not start: that says nothing about the edit.
 function runOnEdit(root, rel, sensors, opts) {
   const o = opts || {};
   const failures = [];
@@ -153,7 +154,8 @@ function runOnEdit(root, rel, sensors, opts) {
     // A sensor that cannot run or times out says nothing: the Stop gate is the backstop.
     if (r.error || r.timedOut || r.status === 0 || r.status === null) continue;
     const text = stripAnsi(`${r.stdout || ''}\n${r.stderr || ''}`).trim();
-    failures.push({ name: s.name, output: text.length > 2000 ? text.slice(0, 2000) + '\n… (truncated)' : text });
+    const cannot = cannotRun(at.cwd, { ...s, run: String(s.run || s.argv[0]) }, r.status, text.replace(/\r/g, ''), signature(text));
+    failures.push({ name: s.name, cannot, output: text.length > 2000 ? text.slice(0, 2000) + '\n… (truncated)' : text });
   }
   return failures;
 }

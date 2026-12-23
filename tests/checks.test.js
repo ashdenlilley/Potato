@@ -5,7 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { ROOT, project, write, hook, start, config, BEATS, assertBeatsStop } = require('./helpers');
+const { ROOT, project, write, hook, start, config, FAIL, BEATS, assertBeatsStop } = require('./helpers');
 
 // Starts the same child as slow.js, waits until it is running, then prints 1 MB at a time for as long as it is read.
 const FLOOD = {
@@ -58,4 +58,19 @@ test('the runner that keeps the limits on Windows ends the tree when it prints t
   assertBeatsStop(p);
   const r = run('node -e "process.stdout.write(\'x\'.repeat(3e6)); process.exitCode = 3"', 3e6);
   assert.deepEqual([r.error, r.status, r.stdout.length], [undefined, 3, 3e6]);
+});
+
+test('an edit check that cannot start is told to the human and does not count against the edit; one that fails still does', () => {
+  const p = project({ 'x.js': 'a\n' });
+  const missing = { name: 'gone', glob: '*.js', run: 'no-such-linter {file}' };
+  config(p, { onEdit: [missing] });
+  start(p);
+  const alone = edit(p).json;
+  assert.equal(alone.decision, undefined);
+  assert.match(alone.systemMessage, /edit check "gone" did not run: no-such-linter is not installed/);
+  config(p, { onEdit: [missing, { name: 'real', glob: '*.js', run: FAIL }] });
+  const both = edit(p).json;
+  assert.equal(both.decision, 'block');
+  assert.match(both.reason, /real:\nboom/);
+  assert.doesNotMatch(both.reason, /no-such-linter/);
 });

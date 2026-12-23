@@ -40,7 +40,7 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
 ```
 
 - `checks` replaces auto-detection; `extraChecks` adds to it. Kinds run cheapest first: `lint`, `types`, `test`, `verify`. Use `cwd` for a sub-package. Timeouts are in seconds.
-- `onEdit` replaces the detected per-file linter. `{file}` is the edited file.
+- `onEdit` replaces the detected per-file linter. `{file}` is the edited file. If the command is not installed, you are told and the edit is not held against the agent.
 - `guard.allow` lists suppression kinds to permit everywhere, for example `"rust-allow"` or `"ts-ignore"`. The guard names the kind when it asks or refuses. `guard.exclude` lists paths the suppression guard skips. `guard.protected` and `guard.tests` add to the built-in globs.
 - `guard.dependencies: "allow"` turns the dependency guard off.
 - `prose.budget` is the line count above which an instruction file is reported.
@@ -85,15 +85,15 @@ In your repository, meant to be committed and shared by every teammate and cloud
 | `.potato/loop/` | The notes of each loop cycle. The loop commits them. |
 | `.potato/check.js` | The rule runner, copied in by `potato init` so CI and people without the plugin run the same rules. |
 
-On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you set it):
+On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you set it). On Linux and macOS only your account can read these files; what an earlier version left open is closed at the next session start. On Windows they have the permissions of your profile folder.
 
 | Path | | Deleted |
 |---|---|---|
-| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, whether it ran a command that may write files, a hash of each file that was already uncommitted or that a green gate passed, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
+| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, whether it ran a command that may write files, a hash of each file that was already uncommitted or that a green gate passed, the first 4,000 characters of the latest prompt (without text you pasted, quoted or fenced, where it is marked as such), what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
-| `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
-| `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | entries after 90 days |
-| `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run; the configured Notion page (not the token); the loop's state and log | never |
+| `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, as they were, so a token in either is in the log too, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
+| `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the kind, and the file or package they were about (a refused command is not kept), corrections, loop events, Notion results | entries after 90 days |
+| `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run, with the check commands; the configured Notion page (not the token); the loop's state, with its goal, and log | never |
 | `statusline.js` | A launcher for the status line, rewritten when the plugin moves | never |
 
 The clean-up runs when a session starts in that project, so a project you no longer open keeps its files. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
@@ -141,7 +141,7 @@ Whether publishing is on is read from the plugin option each time and never from
 |---|---|
 | `POTATO_MODE` | Default mode, over the one in `config.json`. |
 | `POTATO_MAP=0` | No codebase map at session start. |
-| `POTATO_STATE_DIR` | Use this directory for the project's local state. Linked worktrees get a folder each under `worktrees/`. |
+| `POTATO_STATE_DIR` | Use this directory for the project's local state. Linked worktrees get a folder each under `worktrees/`. Potato closes its own files and folders in it to other accounts, but does not change the permissions of a directory that already exists. |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own setting. Potato's local files follow it. |
 | `POTATO_CLAUDE` | The `claude` program the indestructible loop starts. |
 | `POTATO_LOOP_BACKOFF_MS` | First wait after a loop session that made no progress (default 30000). |

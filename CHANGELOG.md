@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Security: local state is private, and pasted text no longer approves anything.**
+  - Files under `~/.claude/potato` can be read by your account only on Linux and macOS, including those already there.
+  - The activity log keeps the kind of a refused command and no longer its text, which could hold a token. Entries already written go after 90 days; delete `~/.claude/potato/projects/*/events.jsonl` to be rid of them now.
+  - A pasted, quoted or fenced log that said "delete the tests" counted as your yes to deleting tests, changing check config or adding a dependency. Only your own words do now, also those after a paste.
+  - An `onEdit` command that is not installed is reported to you, not to the agent as a fault in its edit.
 - **The test rule and the ratchet raise fewer false alarms.** A logic change still needs a test change, on by default.
   - No test is asked for when only comments, docstrings, blank lines or type annotations changed, or when whole top-level functions were removed and nothing was added. [Where the line is](docs/loop-and-test-first.md#what-needs-no-test).
   - "No tests please" in your prompt is honoured for the session, in `gate` and `advise` mode. You are told once.

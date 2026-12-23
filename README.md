@@ -111,7 +111,7 @@ It holds no source files, diffs or prompts, but lessons and debt are free text, 
 
 **Stores:**
 
-- `~/.claude/potato/`, on your machine only: session state, including up to 4,000 characters of your latest prompt; open corrections; check logs and long command output; an activity log; loop state; the Notion page setting; a status line launcher. Session state, corrections and logs older than 14 days are deleted when a session starts in that project. The rest stays until you delete it.
+- `~/.claude/potato/`, on your machine only and closed to other accounts on Linux and macOS: session state, including up to 4,000 characters of your latest prompt, without what you pasted; open corrections; check logs and long command output; an activity log; loop state; the Notion page setting; a status line launcher. Session state, corrections and logs older than 14 days are deleted when a session starts in that project. The rest stays until you delete it.
 - `.potato/` in your repository, meant to be committed: configuration, rules, lessons, postponed corrections, debt and loop notes. A lesson or postponed correction includes the first 300 characters of your message.
 - The Notion token is kept in Claude Code's credential store, not by Potato.
 

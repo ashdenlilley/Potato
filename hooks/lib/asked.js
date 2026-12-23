@@ -16,8 +16,8 @@ const ADOPT = /\b(?:use|using|add|install|adopt|switch to|migrate to|move to|pul
 // hold a closing tag of its own, so a tag runs to the last one.
 function own(prompt) {
   return String(prompt || '')
-    .replace(/<([a-z]+[_-][\w-]*)\b[^>]*>(?:[\s\S]*<\/\1\s*>|[\s\S]*$)/gi, '\n')
-    .replace(/^```[\s\S]*?(?:^```|$(?![\s\S]))/gm, '')
+    .replace(/<([a-z]+[_-][\w-]*)\b[^>]*>(?:[\s\S]*<\/\1\b[^>]*>|[\s\S]*$)/gi, '\n')
+    .replace(/^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\1|$(?![\s\S]))/gm, '')
     .replace(/^\s*>.*$/gm, '');
 }
 
