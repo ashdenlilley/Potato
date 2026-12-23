@@ -19,7 +19,7 @@ rt.run(async () => {
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const prior = rt.loadSession(root, sid);
-  const keep = prior && ['compact', 'resume'].includes(input.source);
+  const keep = prior && ['compact', 'resume', 'fork'].includes(input.source);
   const mode = keep ? prior.mode : rt.defaultMode(cfg);
 
   const state = keep
@@ -28,10 +28,11 @@ rt.run(async () => {
         mode,
         home: prior ? prior.home : undefined,
         startedAt: new Date().toISOString(),
-        // A resumed conversation already has history, so its first prompt can be a correction.
-        prompts: input.source === 'resume' ? 1 : 0,
+        // A resumed or forked conversation already has history, so its first prompt can be a correction.
+        prompts: ['resume', 'fork'].includes(input.source) ? 1 : 0,
         blocks: 0,
         reviewAsked: false,
+        watched: true, // every command from here on is noted (lib/others.js)
         baseline: { head: git.head(root), ...git.uncommitted(root) },
         lastGreen: git.fingerprint(root, []),
       };

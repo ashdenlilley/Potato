@@ -300,6 +300,7 @@ function afterGate(root, sid, cfg, input, res) {
     return { systemMessage: `potato loop ended in cycle ${loop.cycle}: ${ungated(mode)}.` };
   }
   if (res.kind === 'red') return res.out; // the gate is holding the agent; the phase waits for green
+  if (res.kind === 'waiting') return res.out; // an agent of this phase is still at work, and its end starts another turn
 
   const cycleNow = loop.cycle;
   const said = res.out && res.out.systemMessage;

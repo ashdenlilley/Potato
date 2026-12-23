@@ -7,6 +7,7 @@ const { spawn } = require('child_process');
 const rt = require('./lib/runtime');
 const loop = require('./lib/loop');
 const summary = require('./lib/summary');
+const others = require('./lib/others');
 
 rt.run(async () => {
   const input = await rt.readStdin(500);
@@ -17,6 +18,7 @@ rt.run(async () => {
   const sid = input.session_id || 'none';
   // A fragile loop lives in its session; once that ends (or is cleared) nothing would ever continue it.
   for (const r of trees) {
+    others.ended(r, sid);
     const lp = loop.active(r);
     if (lp && lp.kind === 'fragile' && lp.owner === sid) loop.end(r, lp, `its session ended (${input.reason || 'exit'})`);
   }

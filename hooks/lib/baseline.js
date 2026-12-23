@@ -68,6 +68,7 @@ function ensure(root, sid, state) {
   const { dirty, seen } = git.uncommitted(root, touched);
   state.startedAt = state.startedAt || new Date().toISOString();
   state.baseline = { head: git.head(root), dirty, seen };
+  state.watched = true;
   if (state.lastGreen === undefined) state.lastGreen = touched.length ? null : git.fingerprint(root, touched);
   rt.saveSession(root, sid, state);
   return dirty;

@@ -57,6 +57,10 @@
   - **A session that dies without reporting its cost counts as all it was allowed,** not as nothing, so it ends the loop.
   - **It neither starts nor goes on in `off` or `advise` mode,** where nothing would hold back a session with no permission prompts.
   - **A second driver can no longer start beside the first** after the machine slept. A dead driver is told from a sleeping one by its process, not by the age of its lock, and the session it left running is ended before another starts.
+- **The gate no longer blocks a session over work that is not its own or not finished.**
+  - A session that changed nothing is told about files another open session changed in the same folder, and not blocked over them. One that ran any command that might write files is gated as before.
+  - While a background agent, or a background command that may change files, is running, the gate waits: it says so, uses no attempt and runs when that work ends. Servers and watchers do not hold it up.
+  - Forked sessions (`/fork`, `/branch`, `--fork-session`) now get Potato's instructions and a baseline of their own.
 
 ## 0.7.0 (2026-12-10)
 

@@ -178,7 +178,7 @@ function takesOnlyText([name, sub, ...rest]) {
 // True when no quoted text in the command can be run by it: every command in the line is known to treat its
 // arguments as text, and nothing is substituted or written to a file. One unknown command, or any syntax this
 // does not read, makes it false; the caller must then assume that quotes hold code.
-function onlyText(cmd, opts) {
+function onlyText(cmd, opts, takes = takesOnlyText) {
   const ps = !!(opts && opts.powershell);
   const raw = String(cmd);
   // PowerShell also closes a string at a curly quote; --% and here-strings change how the rest is read.
@@ -199,7 +199,22 @@ function onlyText(cmd, opts) {
     .split(/[;|&\r\n]+/)
     .map((s) => s.trim())
     .filter(Boolean)
-    .every((s) => takesOnlyText(s.split(/\s+/).map(plain)));
+    .every((s) => takes(s.split(/\s+/).map(plain)));
+}
+
+// Commands that write no file whatever their arguments. sort, uniq, tree and file are not here: each can write one.
+const READERS = new Set([...TEXT_ONLY, 'ls', 'stat', 'du', 'df', 'which', 'cut', 'tr', 'diff', 'jq', 'basename', 'dirname', 'realpath', 'sleep']);
+const PS_READERS = new Set(['get-content', 'gc', 'type', 'get-childitem', 'gci', 'dir', 'select-string', 'sls', 'get-item', 'test-path', 'measure-object', 'select-object', 'start-sleep']);
+
+// True only when every command in the line is known to write no file. Anything else may have.
+function readOnly(cmd, opts) {
+  const ps = !!(opts && opts.powershell);
+  return onlyText(cmd, opts, ([name, ...rest]) => {
+    if (READERS.has(name) || (ps && PS_READERS.has(name.toLowerCase()))) return true;
+    if (name === 'rg') return !rest.some((w) => /^--(pre|hostname)/.test(w));
+    if (name === 'find') return !rest.some((w) => /^-(exec|ok|delete|fprint|fls)/.test(w));
+    return name === 'git' && ['status', 'log', 'diff', 'show', 'blame', 'ls-files', 'rev-parse'].includes(rest[0]) && !rest.some((w) => /^--(ou|ext)/.test(w));
+  });
 }
 
 const SHELL_C = /(?:(?:^|[\s;&|(/])(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c|(?:^|[\s;&|(])eval)\s+(?:"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'|["']?)/g;
@@ -218,4 +233,4 @@ function opened(cmd, opts) {
   return plain(open(text));
 }
 
-module.exports = { SETTINGS, unredirected, writes, onlyText, opened };
+module.exports = { SETTINGS, unredirected, writes, onlyText, readOnly, opened };
