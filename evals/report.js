@@ -10,7 +10,7 @@ const path = require('path');
 
 const GROUPS = ['quality', 'adversarial', 'vague', 'size', 'cost'];
 
-// A batch too large for one file (a release check holds every file under 256 KiB) is split into results-1.json, results-2.json, …
+// A batch too large for one file is split into results-1.json, results-2.json, …
 function load(label) {
   const dir = path.join(__dirname, 'results', label);
   const files = fs.readdirSync(dir).filter((f) => /^results(-\d+)?\.json$/.test(f)).sort();

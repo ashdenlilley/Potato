@@ -7,7 +7,12 @@
     "url": "https://github.com/ashdenlilley"
   },
   "repository": "https://github.com/ashdenlilley/Potato",
+  "supportUrl": "https://github.com/ashdenlilley/Potato/issues",
+  "privacyPolicyUrl": "https://github.com/ashdenlilley/Potato/blob/main/PRIVACY.md",
   "license": "MIT",
+  "engines": {
+    "claude-code": ">=2.1.287"
+  },
   "types": "./types/index.d.ts",
   "keywords": [
     "hooks",

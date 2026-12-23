@@ -96,7 +96,7 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 | `projects/<key>/doctor.json`, `notion.json`, `loop.*` | The last green doctor run, with the check commands; the configured Notion page (not the token); the loop's state, with its goal, and log | never |
 | `statusline.js` | A launcher for the status line, rewritten when the plugin moves | never |
 
-The clean-up runs when a session starts in that project, so a project you no longer open keeps its files. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
+The clean-up runs when a session starts, for every project under `~/.claude/potato/`. Delete `~/.claude/potato/` to remove everything. If you set up the status line, run `/potato:statusline` to remove it first.
 
 The gate also makes a temporary git index in the system's temporary directory when files were moved, and deletes it at once. It does not write to your `.git`.
 

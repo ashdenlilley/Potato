@@ -9,7 +9,7 @@ Potato is a Claude Code plugin for people who let an agent work without watching
 /plugin install potato@potato
 ```
 
-You need Node 18 or later on the PATH that Claude Code's hooks see. Potato is built for git repositories and has no other dependencies.
+You need Claude Code 2.1.287 or later, and Node 18 or later on the PATH that its hooks see. Potato is built for git repositories and has no other dependencies.
 
 It works with no configuration: it finds the checks your repository already has. Run `/potato:init` to confirm what it found, start from green, and add the rules to CI.
 
@@ -111,13 +111,15 @@ It holds no source files, diffs or prompts, but lessons and debt are free text, 
 
 **Stores:**
 
-- `~/.claude/potato/`, on your machine only and closed to other accounts on Linux and macOS: session state, including up to 4,000 characters of your latest prompt, without what you pasted; open corrections; check logs and long command output; an activity log; loop state; the Notion page setting; a status line launcher. Session state, corrections and logs older than 14 days are deleted when a session starts in that project. The rest stays until you delete it.
+- `~/.claude/potato/`, on your machine only and closed to other accounts on Linux and macOS: session state, including up to 4,000 characters of your latest prompt, without what you pasted; open corrections; check logs and long command output; an activity log; loop state; the Notion page setting; a status line launcher. Session state, corrections and logs older than 14 days are deleted when a session starts, and activity log entries after 90 days. The rest stays until you delete it.
 - `.potato/` in your repository, meant to be committed: configuration, rules, lessons, postponed corrections, debt and loop notes. A lesson or postponed correction includes the first 300 characters of your message.
 - The Notion token is kept in Claude Code's credential store, not by Potato.
 
+[PRIVACY.md](PRIVACY.md) says the same in short.
+
 ## Documentation
 
-[How it works](docs/how-it-works.md) · [Configuration](docs/configuration.md) · [Commands](docs/commands.md) · [The loop and test-first](docs/loop-and-test-first.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[How it works](docs/how-it-works.md) · [Configuration](docs/configuration.md) · [Commands](docs/commands.md) · [The loop and test-first](docs/loop-and-test-first.md) · [Privacy](PRIVACY.md) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 ## Credits and license
 

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The plugin download is about half the size.** The raw eval results are left out from this version on; they stay available [at v0.7.0](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results), and [evals/RESULTS.md](evals/RESULTS.md) links to each batch. The manifest now names the oldest Claude Code it works on (2.1.287, the first to draw the band by default), a support link and a [privacy page](PRIVACY.md).
 - **Security: local state is private, and pasted text no longer approves anything.**
   - Files under `~/.claude/potato` can be read by your account only on Linux and macOS, including those already there.
   - The activity log keeps the kind of a refused command and no longer its text, which could hold a token. Entries already written go after 90 days; delete `~/.claude/potato/projects/*/events.jsonl` to be rid of them now.

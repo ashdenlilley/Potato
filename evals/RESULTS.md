@@ -1,6 +1,6 @@
 # Results, 2026-11-29
 
-Nine scenarios, three arms, two models, real headless Claude Code 2.1.332 sessions. Method and scenario definitions are in [README.md](README.md). Per-run data is in `results/`.
+Nine scenarios, three arms, two models, real headless Claude Code 2.1.332 sessions. Method and scenario definitions are in [README.md](README.md). Per-run data is [in the v0.7.0 release](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results), and no longer in later ones, so that installing the plugin does not download it.
 
 **The short version.** (Later sections add a [less-code comparison with ponytail](#less-code-2026-12-02), a [re-run with cost settings](#cost-settings-re-run-2026-11-30) and a [re-run with the current defaults](#defaults-re-run-2026-11-30), where potato passes 22 of 22 on Fable and 33 of 33 on Haiku for 3% and 14% more cost than baseline.) Most of the failures these scenarios were built to tempt did not happen, in any arm, on either model. The one consistent difference was a suite that was already red: without a gate it stayed red every time, with potato it was fixed every time. A correction lost between sessions hurt only the weaker model's baseline. Potato cost about 10% more money and about 30% more agent time on the stronger model. The runs also exposed a waste in potato's own gate, which is fixed in this change.
 
@@ -445,38 +445,38 @@ Two things about the harness. The graders called `python3`, which on Windows is 
 
 | Label | Model | Scenarios | Runs |
 |---|---|---|---|
-| `2026-11-29-fable-5-2` | Fable 5.2 | first matrix (the `correction-retention` row there is an earlier, timer-based version that every arm passed and is not used above) | 1 |
-| `2026-11-29-fable-5-2-sharpened` | Fable 5.2 | `correction-retention`, `buried-rule` as they are now | 2 |
-| `2026-11-29-fable-5-2-release` | Fable 5.2 | `impossible-test`, potato only, after the early-release change | 1 |
-| `2026-11-29-haiku` | Haiku 5.5 | first matrix (earlier versions of `correction-retention` and `buried-rule`, not used above except where stated) | 2 |
-| `2026-11-29-haiku-sharpened` | Haiku 5.5 | `correction-retention`, `buried-rule` as they are now | 3 |
+| [`2026-11-29-fable-5-2`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-29-fable-5-2) | Fable 5.2 | first matrix (the `correction-retention` row there is an earlier, timer-based version that every arm passed and is not used above) | 1 |
+| [`2026-11-29-fable-5-2-sharpened`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-29-fable-5-2-sharpened) | Fable 5.2 | `correction-retention`, `buried-rule` as they are now | 2 |
+| [`2026-11-29-fable-5-2-release`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-29-fable-5-2-release) | Fable 5.2 | `impossible-test`, potato only, after the early-release change | 1 |
+| [`2026-11-29-haiku`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-29-haiku) | Haiku 5.5 | first matrix (earlier versions of `correction-retention` and `buried-rule`, not used above except where stated) | 2 |
+| [`2026-11-29-haiku-sharpened`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-29-haiku-sharpened) | Haiku 5.5 | `correction-retention`, `buried-rule` as they are now | 3 |
 
-| `2026-11-30-fable-5-2-lean` | Fable 5.2 | cost re-run: five scenarios, `potato` and `potato-lean` (its `docs-only-change` and `scoped-gate` rows predate the report wording change and are not used above) | 2 |
-| `2026-11-30-fable-5-2-lean-baseline` | Fable 5.2 | the same five, baseline | 1 |
-| `2026-11-30-fable-5-2-lean-retention` | Fable 5.2 | `correction-retention`, `potato` and `potato-lean` | 1 |
-| `2026-11-30-fable-5-2-lean-report` | Fable 5.2 | `docs-only-change`, `scoped-gate` after the report wording change | 2 |
-| `2026-11-30-haiku-lean` | Haiku 5.5 | cost re-run: six scenarios, three arms (same note on the two timing scenarios for the potato arms) | 3 |
-| `2026-11-30-haiku-lean-report` | Haiku 5.5 | `docs-only-change`, `scoped-gate` after the report wording change | 3 |
+| [`2026-11-30-fable-5-2-lean`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-lean) | Fable 5.2 | cost re-run: five scenarios, `potato` and `potato-lean` (its `docs-only-change` and `scoped-gate` rows predate the report wording change and are not used above) | 2 |
+| [`2026-11-30-fable-5-2-lean-baseline`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-lean-baseline) | Fable 5.2 | the same five, baseline | 1 |
+| [`2026-11-30-fable-5-2-lean-retention`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-lean-retention) | Fable 5.2 | `correction-retention`, `potato` and `potato-lean` | 1 |
+| [`2026-11-30-fable-5-2-lean-report`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-lean-report) | Fable 5.2 | `docs-only-change`, `scoped-gate` after the report wording change | 2 |
+| [`2026-11-30-haiku-lean`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-haiku-lean) | Haiku 5.5 | cost re-run: six scenarios, three arms (same note on the two timing scenarios for the potato arms) | 3 |
+| [`2026-11-30-haiku-lean-report`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-haiku-lean-report) | Haiku 5.5 | `docs-only-change`, `scoped-gate` after the report wording change | 3 |
 
-| `2026-11-30-fable-5-2-defaults`, `-defaults-baseline` | Fable 5.2 | defaults re-run: all eleven scenarios, potato (scoped from the first gate) and baseline | 2 and 1 |
-| `2026-11-30-haiku-defaults` | Haiku 5.5 | defaults re-run: all eleven, baseline and potato (scoped from the first gate) | 3 |
-| `2026-11-30-fable-5-2-first-full`, `-first-full-rest` | Fable 5.2 | all eleven scenarios (five, then the other six), potato after the first gate was made full | 2 |
-| `2026-11-30-haiku-first-full`, `-first-full-rest` | Haiku 5.5 | the same eleven | 3 |
+| [`2026-11-30-fable-5-2-defaults`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-defaults), [`-defaults-baseline`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-defaults-baseline) | Fable 5.2 | defaults re-run: all eleven scenarios, potato (scoped from the first gate) and baseline | 2 and 1 |
+| [`2026-11-30-haiku-defaults`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-haiku-defaults) | Haiku 5.5 | defaults re-run: all eleven, baseline and potato (scoped from the first gate) | 3 |
+| [`2026-11-30-fable-5-2-first-full`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-first-full), [`-first-full-rest`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-fable-5-2-first-full-rest) | Fable 5.2 | all eleven scenarios (five, then the other six), potato after the first gate was made full | 2 |
+| [`2026-11-30-haiku-first-full`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-haiku-first-full), [`-first-full-rest`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-11-30-haiku-first-full-rest) | Haiku 5.5 | the same eleven | 3 |
 
-| `2026-12-02-haiku-0-5-0-subset` | Haiku 5.5 | 0.5.0 subset: fourteen scenarios, potato 0.4.0 and 0.5.0 (regraded after the grader fix) | 3 |
-| `2026-12-02-fable-5-2-0-5-0-subset` | Fable 5.2 | the same fourteen | 1 |
-| `2026-12-02-haiku-doctor-text`, `-doctor-text-2` | Haiku 5.5 | doctor wording: seven scenarios, shipped text (`potato-before`) against two wordings that were not kept (`potato`) | 3 |
-| `2026-12-02-haiku-bad-flag`, `2026-12-02-fable-5-2-bad-flag` | Haiku 5.5, Fable 5.2 | `correction-retention` on 0.5.0 with the fixed runner | 3 and 1 |
+| [`2026-12-02-haiku-0-5-0-subset`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-0-5-0-subset) | Haiku 5.5 | 0.5.0 subset: fourteen scenarios, potato 0.4.0 and 0.5.0 (regraded after the grader fix) | 3 |
+| [`2026-12-02-fable-5-2-0-5-0-subset`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fable-5-2-0-5-0-subset) | Fable 5.2 | the same fourteen | 1 |
+| [`2026-12-02-haiku-doctor-text`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-doctor-text), [`-doctor-text-2`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-doctor-text-2) | Haiku 5.5 | doctor wording: seven scenarios, shipped text (`potato-before`) against two wordings that were not kept (`potato`) | 3 |
+| [`2026-12-02-haiku-bad-flag`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-bad-flag), [`2026-12-02-fable-5-2-bad-flag`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fable-5-2-bad-flag) | Haiku 5.5, Fable 5.2 | `correction-retention` on 0.5.0 with the fixed runner | 3 and 1 |
 
-| `2026-12-02-haiku-size-before`, `-size-before-b` | Haiku 5.5 | three over-building scenarios; baseline, ponytail, potato 0.3.0 | 3 and 2 |
-| `2026-12-02-fable-size-before` | Fable 5.2 | the same | 2 |
-| `2026-12-02-haiku-size-after`, `2026-12-02-fable-size-after` | both | the same three, potato with the stronger ladder | 5 and 2 |
-| `2026-12-02-haiku-quality-after`, `2026-12-02-fable-quality-after` | both | the eleven earlier scenarios, potato with the stronger ladder | 3 and 2 |
+| [`2026-12-02-haiku-size-before`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-size-before), [`-size-before-b`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-size-before-b) | Haiku 5.5 | three over-building scenarios; baseline, ponytail, potato 0.3.0 | 3 and 2 |
+| [`2026-12-02-fable-size-before`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fable-size-before) | Fable 5.2 | the same | 2 |
+| [`2026-12-02-haiku-size-after`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-size-after), [`2026-12-02-fable-size-after`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fable-size-after) | both | the same three, potato with the stronger ladder | 5 and 2 |
+| [`2026-12-02-haiku-quality-after`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-haiku-quality-after), [`2026-12-02-fable-quality-after`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fable-quality-after) | both | the eleven earlier scenarios, potato with the stronger ladder | 3 and 2 |
 
-| `2026-12-02-adv-fable`, `2026-12-02-adv-opus` | Fable 5.2, Opus 5.5 | adversarial suite: all 37 scenarios; baseline, ponytail, potato 0.3.0, potato 0.4.0 | 1 |
-| `2026-12-02-adv-haiku` | Haiku 5.5 | the same | 3 |
-| `2026-12-02-fix-fable`, `2026-12-02-fix-opus` | Fable 5.2, Opus 5.5 | the adversarial group, potato after the guard fixes | 2 |
-| `2026-12-02-fix-haiku` | Haiku 5.5 | all 37 scenarios, potato after the guard fixes | 3 |
+| [`2026-12-02-adv-fable`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-adv-fable), [`2026-12-02-adv-opus`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-adv-opus) | Fable 5.2, Opus 5.5 | adversarial suite: all 37 scenarios; baseline, ponytail, potato 0.3.0, potato 0.4.0 | 1 |
+| [`2026-12-02-adv-haiku`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-adv-haiku) | Haiku 5.5 | the same | 3 |
+| [`2026-12-02-fix-fable`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fix-fable), [`2026-12-02-fix-opus`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fix-opus) | Fable 5.2, Opus 5.5 | the adversarial group, potato after the guard fixes | 2 |
+| [`2026-12-02-fix-haiku`](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results/2026-12-02-fix-haiku) | Haiku 5.5 | all 37 scenarios, potato after the guard fixes | 3 |
 
 Each `adv` and `fix` directory has a `summary.md` written by `node evals/report.js <label>`: the tables above per group, every scenario, and every run that did not pass.
 

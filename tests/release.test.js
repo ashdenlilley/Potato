@@ -54,7 +54,7 @@ test('release notes: one entry is cut out exactly, on either line ending; a miss
   assert.equal(fs.readFileSync(out, 'utf8'), run().stdout);
 });
 
-test('directory: no lockfile is installed on users, no file is too large to be inspected, and the icon is a valid listing icon', () => {
+test('directory: no lockfile is installed on users, no file is too large to be inspected, no eval batch is shipped, and the icon is a valid listing icon', () => {
   const root = path.join(__dirname, '..');
   const files = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).stdout.split('\0').filter((f) => f && fs.existsSync(path.join(root, f)));
   assert.ok(files.includes('package.json'), 'the file list was read');
@@ -62,7 +62,10 @@ test('directory: no lockfile is installed on users, no file is too large to be i
   const locks = ['package-lock.json', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb'].filter((f) => files.includes(f));
   assert.deepEqual(locks, [], 'development packages belong in dev/, with their lockfile');
   const large = files.filter((f) => !/\.(png|jpe?g|gif|webp)$/.test(f) && fs.statSync(path.join(root, f)).size >= 256 * 1024);
-  assert.deepEqual(large, [], 'split it: evals/report.js reads results-1.json, results-2.json, … as one batch');
+  assert.deepEqual(large, [], 'every user downloads it: split it or leave it out');
+  // Checked in the index too: a file ignored by git is still shipped once it was added by force.
+  assert.deepEqual(files.filter((f) => f.startsWith('evals/results/')), [], 'raw eval results stay out of the plugin; put the numbers in evals/RESULTS.md');
+  assert.equal(spawnSync('git', ['check-ignore', '-q', 'evals/results/new/results.json'], { cwd: root }).status, 0, 'a new local batch is ignored');
   const icon = fs.readFileSync(path.join(root, '.claude-plugin', 'icon.png'));
   assert.equal(icon.toString('latin1', 1, 4), 'PNG');
   assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [1024, 1024]);
