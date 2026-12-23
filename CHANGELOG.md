@@ -68,6 +68,7 @@
   - A session that changed nothing is told about files another open session changed in the same folder, and not blocked over them. One that ran any command that might write files is gated as before.
   - While a background agent, or a background command that may change files, is running, the gate waits: it says so, uses no attempt and runs when that work ends. Servers and watchers do not hold it up.
   - Forked sessions (`/fork`, `/branch`, `--fork-session`) now get Potato's instructions and a baseline of their own.
+- **The plugin is listed as "Potato Gate".** Only the name you see changes: the id `potato`, the `/potato` commands and `.potato/` stay, so installs keep working. The descriptions and README say plainly what it does and drop claims that did not always hold, and `docs/examples.md` shows three examples with real output.
 
 ## 0.7.0 (2026-12-10)
 

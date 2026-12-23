@@ -25,6 +25,18 @@ From [caveman](https://github.com/JuliusBrussee/caveman):
 
 Not taken: caveman's clipped voice. When Potato was written, caveman's own benchmark put it about 3% ahead of a plain "answer concisely" on recent models, for roughly 1,160 extra input tokens of rules. Potato spends one line on it instead: answer first, no preamble or recap, full sentences. Also not taken: ponytail's adapters for other agents.
 
+## Similar tools
+
+What each does is taken from its own page, read in December 2026. None has been compared with Potato in the evals.
+
+- **[`/goal`](https://code.claude.com/docs/en/goal)**, built into Claude Code, keeps Claude working until a condition you type is met. After each turn a small model judges that from the conversation, and runs no commands itself. Potato needs no condition typed: it runs your checks and goes by their exit codes. It cannot judge a goal your checks do not cover.
+- **[done-gate](https://raw.githubusercontent.com/Ces107/agent-forge/main/plugins/done-gate/README.md)** holds the end of a turn until a real test command has passed after the last code edit, and lets go with a warning after two reminders. It reads which commands ran and never runs your tests. Potato runs lint, types and tests itself, so it needs to be trusted with them and takes longer.
+- **[TDD Guard](https://github.com/nizos/tdd-guard)** has a model check changes as they are made, and blocks code written without a failing test or beyond what the test asks for. Potato's test-first check uses no model and only sees that a logic change came with a test change, not which was first. TDD Guard's author now points new projects to Probity.
+- **[hookify](https://claude.com/marketplace/plugins/hookify)**, from Anthropic, turns an instruction, or behaviour you corrected in the conversation, into a pattern rule that warns or blocks. Its rules also cover shell commands and prompts. Potato's rules cover only lines added to files, but also run in CI, and it runs your own checks.
+- **[captain-hook](https://github.com/yasyf/captain-hook)** reads transcripts for corrections that repeat across sessions and opens pull requests that turn them into tested Python hooks. Potato acts on a correction in the session where you make it, and its pattern rules are simpler than hooks written in code. captain-hook's licence is for noncommercial use.
+- **[poteto-mode](https://raw.githubusercontent.com/cursor/plugins/main/pstack/README.md)**, in Lauren Tan's own pstack, is a set of skills and playbooks for rigorous work that the agent reads and follows. It covers far more of how to work than Potato does. Potato puts less in prose and more in hooks that run whether or not the agent follows instructions.
+- **[superstack](https://github.com/debabsah/superstack)** has 25 skills, keeps goals and corrections in files across sessions, and has hooks that send back a "done" whose reply cites no evidence or recorded run. Potato keeps no record of goals. It runs the checks itself instead of reading the reply for evidence.
+
 ## Sources
 
 - Lauren Tan (@poteto), "how do I trust my agents more?" and the talk "All Code Is Slop (Except Mine)": [post](https://x.com/poteto/status/2111133080526495985), write-ups by [XiaoHu.AI](https://xiaohu.ai/en/article/lauren-tan-agent-code-quality/) and [Paul Kuo](https://paulkuo.tw/en/articles/agent-mistakes-into-checks/), [talk transcript](https://www.usetranscribe.io/yt/NjoZoUm85x0/ai-agents-code-quality).

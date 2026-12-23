@@ -52,6 +52,8 @@ test('manifest: every hook script exists and hooks.json has the required wrapper
   const plugin = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin/plugin.json'), 'utf8'));
   const market = JSON.parse(fs.readFileSync(path.join(ROOT, '.claude-plugin/marketplace.json'), 'utf8'));
   assert.equal(market.plugins[0].name, plugin.name);
+  // An install is keyed on the name, so only the label people see may change; the marketplace's label wins over the plugin's.
+  assert.deepEqual([plugin.name, plugin.displayName, market.plugins[0].displayName], ['potato', 'Potato Gate', 'Potato Gate']);
 });
 
 test('the injected prose for every mode fits a small budget', () => {
