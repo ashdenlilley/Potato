@@ -118,15 +118,61 @@ function readStdin(ms) {
   });
 }
 
-function findRoot(start) {
-  const first = path.resolve(process.env.CLAUDE_PROJECT_DIR || start || process.cwd());
-  let dir = first;
-  for (;;) {
-    if (fs.existsSync(path.join(dir, '.potato')) || fs.existsSync(path.join(dir, '.git'))) return dir;
-    const up = path.dirname(dir);
-    if (up === dir) return first;
-    dir = up;
+// The git working tree `dir` lies in: { top, common, made }. `common` is the repository its worktrees share, and
+// `made` is when a linked worktree was added (null for any other tree). Read from the files git keeps, not by
+// running git, because every hook asks.
+function workTree(dir) {
+  for (let top = path.resolve(dir); ; top = path.dirname(top)) {
+    const dot = path.join(top, '.git');
+    try {
+      let common = dot;
+      let made = null;
+      if (fs.statSync(dot).isFile()) {
+        common = path.resolve(top, fs.readFileSync(dot, 'utf8').replace(/^gitdir:/, '').trim());
+        const link = path.join(common, 'commondir'); // a submodule has none: it is a repository of its own
+        if (fs.existsSync(link)) {
+          made = fs.statSync(link).mtimeMs;
+          common = path.resolve(common, fs.readFileSync(link, 'utf8').trim());
+        }
+      }
+      return { top, common: fs.realpathSync.native(common), made };
+    } catch (e) {
+      if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') return null;
+    }
+    if (path.dirname(top) === top) return null;
   }
+}
+
+// The project a hook works on. Claude Code keeps CLAUDE_PROJECT_DIR where the session started, also after Claude
+// enters another worktree, and only `start` (the hook's cwd, or the file being edited) follows. So the project
+// directory decides, except when `start` is in another worktree of the same repository: that is the same project
+// checked out twice, and the work is there. A subfolder is the same tree, and a submodule or some other repository
+// is not this project; visiting one with cd must not swap this project's checks for its own.
+function findRoot(start, project = process.env.CLAUDE_PROJECT_DIR) {
+  const first = path.resolve(project || start || process.cwd());
+  let root = first;
+  while (!fs.existsSync(path.join(root, '.potato')) && !fs.existsSync(path.join(root, '.git'))) {
+    if (path.dirname(root) === root) {
+      root = first;
+      break;
+    }
+    root = path.dirname(root);
+  }
+  const there = project && start ? workTree(start) : null;
+  const here = there && workTree(root);
+  if (!here || here.common !== there.common || fs.realpathSync.native(here.top) === fs.realpathSync.native(there.top)) return root;
+  // potato set up in a subdirectory is in the same subdirectory over there.
+  const same = path.join(there.top, path.relative(here.top, root));
+  return fs.existsSync(same) ? same : there.top;
+}
+
+// Where the session started, whichever worktree Claude is in now.
+const homeRoot = (root) => (process.env.CLAUDE_PROJECT_DIR ? findRoot(process.env.CLAUDE_PROJECT_DIR) : root);
+
+// The repository's main checkout, for what belongs to the project and not to one worktree of it.
+function mainRoot(root) {
+  const t = workTree(root);
+  return t && t.made !== null && path.basename(t.common) === '.git' ? path.join(path.dirname(t.common), path.relative(t.top, root)) : root;
 }
 
 function configDir() {
@@ -134,10 +180,24 @@ function configDir() {
 }
 
 function stateDir(root) {
-  if (process.env.POTATO_STATE_DIR) return process.env.POTATO_STATE_DIR;
-  const base = configDir();
   const key = crypto.createHash('sha1').update(root).digest('hex').slice(0, 16);
+  const own = process.env.POTATO_STATE_DIR;
+  // One directory for the project, but a session's state is per tree: two worktrees must not share a baseline.
+  if (own) return mainRoot(root) === root ? own : path.join(own, 'worktrees', key);
+  const base = configDir();
   return path.join(base, 'potato', 'projects', key);
+}
+
+// The state directories on this machine, this project's among them. A worktree is often gone before a session ever
+// starts in it, so whoever clears out old state has to look further than its own.
+function stateDirs(root) {
+  const dir = stateDir(root);
+  const beside = process.env.POTATO_STATE_DIR ? path.join(dir, 'worktrees') : path.dirname(dir);
+  try {
+    return [...new Set([dir, ...fs.readdirSync(beside).map((n) => path.join(beside, n))])];
+  } catch {
+    return [dir];
+  }
 }
 
 function readJson(file, fallback) {
@@ -298,8 +358,18 @@ function sessionFile(root, sid) {
   return path.join(stateDir(root), 'sessions', `${safeId(sid)}.json`);
 }
 
+// What belongs to the session and not to the tree: a mode set or a prompt given in one worktree holds in all.
+const shared = (s) => ({ mode: s.mode, prompt: s.prompt, prompts: s.prompts });
+
 function loadSession(root, sid) {
-  return readJson(sessionFile(root, sid), null);
+  const state = readJson(sessionFile(root, sid), null);
+  const first = state && state.home ? readJson(sessionFile(state.home, sid), null) : null;
+  return first ? { ...state, ...shared(first) } : state;
+}
+
+// After the human set a mode or gave a prompt while Claude is in another worktree.
+function shareSession(sid, state) {
+  if (state.home) saveSession(state.home, sid, { blocks: 0, ...loadSession(state.home, sid), ...shared(state) });
 }
 
 function saveSession(root, sid, state) {
@@ -358,8 +428,8 @@ function readEvents(root) {
 
 // Drops events older than `days`, and lines cut short by a crash. Entries are appended in time order, so a file
 // whose first entry is young enough is left alone. If another session appended meanwhile, the next start does it.
-function pruneEvents(root, days) {
-  const file = path.join(stateDir(root), 'events.jsonl');
+function pruneEvents(dir, days) {
+  const file = path.join(dir, 'events.jsonl');
   const cutoff = Date.now() - days * 86400000;
   const recent = (line) => {
     try {
@@ -480,9 +550,13 @@ module.exports = {
   MODES,
   DEFAULTS,
   readStdin,
+  workTree,
   findRoot,
+  homeRoot,
+  mainRoot,
   configDir,
   stateDir,
+  stateDirs,
   readJson,
   writeJson,
   loadConfig,
@@ -492,6 +566,8 @@ module.exports = {
   defaultMode,
   loadSession,
   saveSession,
+  shared,
+  shareSession,
   sidecar,
   recordTouched,
   readTouched,

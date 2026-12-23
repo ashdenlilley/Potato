@@ -34,6 +34,15 @@ function prefix(root) {
   return prefixes.get(root);
 }
 
+// Another worktree inside this one, as Claude Code puts them in .claude/worktrees/. Its files are gated there.
+function linkedTree(dir) {
+  try {
+    return fs.statSync(path.join(dir, '.git')).isFile();
+  } catch {
+    return false;
+  }
+}
+
 // [{ code: 'M'|'A'|'D'|'R'|'?', path }] for the working tree vs HEAD, relative to root and only under it,
 // like every path potato handles. git prints status from the top of the repository, which differs when
 // root is a subdirectory. opts.whole: the whole repository, paths from its top (what a commit would take).
@@ -59,6 +68,7 @@ function status(root, opts) {
       file = file.slice(pre.length);
     }
     if (CACHES.test(file)) continue;
+    if (xy === '??' && file.endsWith('/') && linkedTree(path.join(root, file))) continue;
     let code = 'M';
     if (xy === '??') code = '?';
     else if (xy.includes('D')) code = 'D';
@@ -351,6 +361,22 @@ function fingerprint(root, touched) {
   return h.digest('hex');
 }
 
+// { path relative to root: what it holds } for every uncommitted file of the repository, to name what changed between
+// two moments. By content, so a report or build output written again as it was has not changed. '?' marks an untracked
+// file. Without git, only the files in `touched`.
+function snapshot(root, touched) {
+  if (!isRepo(root)) return Object.fromEntries(touched.map((p) => [p, hashFile(path.join(root, p))]));
+  const top = path.posix.join('.', ...prefix(root).split('/').filter(Boolean).map(() => '..'));
+  return Object.fromEntries(
+    status(root, { whole: true }).map((s) => {
+      const abs = path.join(root, top, s.path);
+      return [path.relative(root, abs).split(path.sep).join('/'), (s.code === '?' ? '?' : '') + hashFile(abs)];
+    })
+  );
+}
+
+const differing = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((p) => a[p] !== b[p]);
+
 function statInto(h, file) {
   try {
     const st = fs.statSync(file);
@@ -360,4 +386,4 @@ function statInto(h, file) {
   }
 }
 
-module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, moveStats, createdFiles, withMoveIndex, committedSince, hashFile, uncommitted, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, validBase };
+module.exports = { CACHE_DIRS, CACHES, git, isRepo, head, status, changedSince, renamedFrom, showAll, moveStats, createdFiles, withMoveIndex, committedSince, hashFile, uncommitted, sessionChanges, changedLineCount, addedByKind, trackedDiff, fingerprint, snapshot, differing, validBase };

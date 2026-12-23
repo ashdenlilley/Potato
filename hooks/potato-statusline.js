@@ -21,7 +21,7 @@ function compact(n) {
 // Everything the status line and the band show that potato itself knows, as plain data.
 function snapshot(input) {
   const ws = input.workspace || {};
-  const root = rt.findRoot(ws.project_dir || ws.current_dir || input.cwd);
+  const root = rt.findRoot(ws.current_dir || input.cwd, process.env.CLAUDE_PROJECT_DIR || ws.project_dir);
   const sid = input.session_id || 'none';
   const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(rt.loadConfig(root));

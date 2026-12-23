@@ -9,10 +9,11 @@ const git = require('./lib/git');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
 const map = require('./lib/map');
+const { enter } = require('./lib/baseline');
 
 rt.run(async () => {
   const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
+  const root = enter(input);
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const prior = rt.loadSession(root, sid);
@@ -23,6 +24,7 @@ rt.run(async () => {
     ? prior
     : {
         mode,
+        home: prior ? prior.home : undefined,
         startedAt: new Date().toISOString(),
         // A resumed conversation already has history, so its first prompt can be a correction.
         prompts: input.source === 'resume' ? 1 : 0,
@@ -36,11 +38,10 @@ rt.run(async () => {
   // a copy would outlive the user turning it off.
   rt.writeJson(path.join(rt.stateDir(root), 'notion.json'), { page: rt.userOption('notion_page') });
 
-  const dir = rt.stateDir(root);
-  rt.prune(path.join(dir, 'sessions'), 14);
-  rt.prune(path.join(dir, 'open'), 14);
-  rt.prune(path.join(dir, 'logs'), 14);
-  rt.pruneEvents(root, 90); // the project summary counts these, so they outlive the sessions they came from
+  for (const dir of rt.stateDirs(root)) {
+    for (const d of ['sessions', 'open', 'logs']) rt.prune(path.join(dir, d), 14);
+    rt.pruneEvents(dir, 90); // the project summary counts these, so they outlive the sessions they came from
+  }
 
   // A stable path for the user's statusLine setting that survives plugin updates.
   const launcher = path.join(rt.configDir(), 'potato', 'statusline.js');

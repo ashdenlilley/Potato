@@ -62,6 +62,8 @@ When the agent stops, the gate looks at what changed in the session. If nothing 
 
 **When it gives up.** The agent gets five attempts per turn (`gate.maxAttempts`). Then the gate releases and tells you the work is not verified. If the agent stops again without having changed anything, that is taken as "I cannot fix this from here" (a test that contradicts the spec, a decision that is yours) and the gate hands back at once. Either way the release is recorded as [debt](#debt). It does not re-run on a tree it has already verified. When the same failures come back after a change, the agent is told so once, with where to look.
 
+**When files change while the checks run.** Green counts only for the files the checks started on. If something changed meanwhile, the gate judges the tree once more, re-running only the checks the change could affect. That settles formatters and new snapshots, and a file the checks write anew each time, such as a dated report, is recognised as theirs. If files are still changing after that, the gate says the work is not verified and runs again at the next stop.
+
 **What it asks for once green.**
 
 - *The report.* After a turn that changed files, the final message must contain `Changed:`, `Verified:`, `Not verified:` and `Needs you:`. If it does not, the agent is asked for it, twice at most, and then you are told. Not in `advise` mode or inside a loop. `report.required: false` turns it off.
@@ -160,5 +162,6 @@ On a Claude Code that loads hooks modules (tested on 2.1.334) the same facts are
 - **The report is checked for its labels, not its truth.** The gate can see that `Verified:` is there, not that what follows is accurate. That is what you read.
 - **It starts from your baseline.** If the checks are red before the agent begins, the gate holds the agent to fixing them. Run `potato doctor` first, or set `gate.preexisting` to `"report"`.
 - **Edits made by subagents are checked as they happen, but the gate runs once**, when the main agent stops.
+- **The gate follows Claude into another worktree** of the same repository, with the settings and checks found there, and measures from its arrival. A tree it left with ungated changes is still gated at the next stop. A shell command that reaches back into a tree already left is not noticed there. A subfolder, a submodule or another repository visited with `cd` does not move the gate, and work a subagent leaves in a worktree of its own is gated once it reaches a tree the session works in.
 - **Work is attributed to a session by what it touched**: files it edited, files changed in the working tree, and commits made after it started. Commits that arrive by pull are left out, and so is your earlier uncommitted work until something changes those files again. If Potato was enabled partway through a session, it measures from that point and says so.
 - **Claude Code only.** The hook logic in `hooks/lib/` has little that is specific to it beyond the shapes of hook input and output.
