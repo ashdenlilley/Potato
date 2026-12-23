@@ -439,7 +439,16 @@ function hanging(p) {
   ].join('\n');
   return driverEnv(p, { FAKE_DO: code });
 }
-const beating = (p) => waitFor('the session to be at work', () => fs.existsSync(path.join(p.dir, 'beats')) && fs.statSync(path.join(p.dir, 'beats')).size > 10);
+// Nobody sees a detached driver, so when it does not get there the failure shows what it left behind.
+function beating(p) {
+  try {
+    waitFor('the session to be at work', () => fs.existsSync(path.join(p.dir, 'beats')) && fs.statSync(path.join(p.dir, 'beats')).size > 10);
+  } catch (e) {
+    const left = fs.readdirSync(p.state).filter((n) => /^(loop\.|budgets)/.test(n));
+    e.message += left.map((n) => `\n--- ${n}\n${fs.readFileSync(path.join(p.state, n), 'utf8')}`).join('');
+    throw e;
+  }
+}
 function startDetached(p, e, args) {
   const said = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: `/potato loop-indestructible ${args || ''}` }, e).json.reason;
   assert.match(said, /driver pid \d+/);
