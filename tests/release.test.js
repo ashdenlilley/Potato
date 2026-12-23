@@ -23,7 +23,7 @@ test('release: both manifests carry the same version and the changelog has an en
 // The vendored runner names the release its code last changed in, so an older .potato/check.js in a user's CI can be
 // told from a newer one. Bumped only when the runner changes: a release that leaves it alone must not tell every
 // user that CI checks rules differently. The hash is of the runner without its RUNNER line, read with LF endings.
-const RUNNER_CODE = { version: '0.7.0', sha256: 'f0fe8d7a95b8560c04df65a8a4692157197923df13dbcf89e0cc3f49f5b06db4' };
+const RUNNER_CODE = { version: '0.7.0', sha256: '261d95a6494ebd5f983a557326de36831d0368b3dac82ea7c6f005702e1568df' };
 test('release: the runner marker moves exactly when the runner does, and reads back as itself', () => {
   const rules = require('../hooks/lib/rules');
   const text = fs.readFileSync(path.join(__dirname, '..', 'hooks', 'lib', 'rules.js'), 'utf8').replace(/\r/g, '');

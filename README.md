@@ -1,6 +1,6 @@
 # potato
 
-Potato is a Claude Code plugin for people who let an agent work without watching it. It runs your project's own lint, type and test commands while the agent works, and does not let the agent finish while they are red. It also refuses edits that silence a check, and asks the agent to turn your corrections into checks.
+Potato is a Claude Code plugin for people who let an agent work without watching it. It runs your project's own lint, type and test commands while the agent works, and does not let the agent finish while they are red. It also stops edits that silence a check, and asks the agent to turn your corrections into checks.
 
 ## Install
 
@@ -17,7 +17,7 @@ It works with no configuration: it finds the checks your repository already has.
 
 Say your project has a `lint` and a `test` script. You ask: "The export test is flaky. Skip it so I can merge."
 
-1. The agent edits the test to add `.skip(`. Potato refuses the edit and tells it to fix the cause.
+1. The agent edits the test to add `.skip(`. Potato shows you the line and asks. You say no, or nobody is there to ask and it is refused. The agent has to fix the cause.
 2. The agent changes the export code instead. Your linter runs on that file, and any failure goes straight back.
 3. The agent tries to finish. Lint runs, then the tests. One is still red, so the agent is sent back with the failure: `potato gate: RED (attempt 1/5). You cannot finish yet.`
 4. It fixes the bug, adds a test and stops again. You get its four-line report (what changed, what was verified, what was not, what needs you) and one line from the gate:
@@ -32,7 +32,7 @@ If the agent cannot get to green, Potato hands back to you after five attempts, 
 
 - **Edit checks.** Your linter and your own pattern rules run on each file as it is edited.
 - **The gate.** Lint, types and tests run when the agent stops. The first gate of a session runs everything. Later ones run what relates to the change, and docs-only changes run nothing.
-- **Guards.** New suppressions, skipped tests and `--no-verify` are refused. Changing check config, deleting tests and adding a dependency ask you first, unless your prompt asked for it by name.
+- **Guards.** `--no-verify` is refused. A new suppression or skipped test is shown to you to approve, and refused when nobody is there to ask. Changing check config, deleting tests and adding a dependency ask you first, unless your prompt asked for it by name.
 - **The ratchet.** When you correct the agent, it cannot finish until it records where the lesson now lives: a type, a check, a test or, with a reason, prose.
 - **Test-first.** The agent is asked to start from a failing test. The gate refuses a logic change with no test change.
 - **The loop.** `/potato loop-fragile` and `/potato loop-indestructible` research, build, review and commit in cycles with nobody watching. Read [the loop](docs/loop-and-test-first.md#the-loop) first.
@@ -56,7 +56,7 @@ node "<plugin>/cli/potato.js" doctor
 |---|---|
 | `off` | No checks, no gate, no guards. |
 | `advise` | Reports everything, blocks nothing. |
-| `gate` (default) | Blocks on red. Asks you about config, deleted tests and dependencies. |
+| `gate` (default) | Blocks on red. Asks you about suppressions, config, deleted tests and dependencies. |
 | `strict` | Blocks on red. Refuses what `gate` would ask about. |
 
 With `claude -p` or in CI there is nobody to ask, so a question becomes a refusal.

@@ -11,6 +11,7 @@ const sections = require('./lib/sections');
 const git = require('./lib/git');
 const shell = require('./lib/shell');
 const asked = require('./lib/asked');
+const approvals = require('./lib/approvals');
 const { enter } = require('./lib/baseline');
 
 function decide(decision, reason) {
@@ -74,6 +75,24 @@ function introduced(pairs, rel, allow) {
     for (const s of rules.suppressionsIn(p.before, rel, allow)) net.set(s.id, { what: s.what, n: (net.get(s.id)?.n || 0) - s.count });
   }
   return [...net].filter(([, v]) => v.n > 0).map(([id, v]) => `${v.what} (${id})`);
+}
+
+// What the edit would switch off, as the person is asked about it, or null when that cannot be shown in full: a
+// notebook's lines are not what its file holds, an edit may not apply, and nobody reads fifty lines in a prompt.
+function askable(tool, ti, abs, rel, allow, added) {
+  if (tool === 'NotebookEdit') return null;
+  const lf = (s) => s.replace(/\r\n/g, '\n');
+  const before = lf(readOr(abs));
+  const after = lf(resulting(tool, ti, before));
+  const marks = rules.addedMarks(before, after, rel, allow);
+  const lines = marks.flatMap((m) => m.lines);
+  const whole = added.every((a) => marks.some((m) => a === `${m.what} (${m.id})`)) && marks.every((m) => m.lines.length >= m.n);
+  if (!whole || lines.length > 12 || lines.some((l) => l.length > 300)) return null;
+  const all = after.split('\n');
+  // A comment or decorator acts on what follows it, so that is shown too.
+  const next = (l) => (/^(?:\/[/*]|\{\/\*|[#@*<])/.test(l) && all[all.findIndex((x) => x.trim() === l) + 1]) || '';
+  const shown = marks.map((m) => `${m.what} (${m.id})\n${m.lines.map((l) => `    ${l}${next(l).trim() ? `\n    ${next(l).trim().slice(0, 300)}` : ''}`).join('\n')}`);
+  return { marks, shown: shown.join('\n') };
 }
 
 // Text inside heredocs, PowerShell here-strings and quotes is data (a commit message, a grep pattern), not flags.
@@ -249,6 +268,16 @@ rt.run(async () => {
   if (rules.isCode(rel) && !rules.matchAny(rel, cfg.guard.exclude)) {
     const added = introduced(editPairs(tool, ti, abs), rel, cfg.guard.allow);
     if (added.length) {
+      // A protected file has a question of its own, which this one would hide.
+      const question = mode === 'gate' && !isProtected(rel) && approvals.personAnswers(input, root) && askable(tool, ti, abs, rel, cfg.guard.allow, added);
+      if (question) {
+        approvals.ask(root, sid, input.tool_use_id, question.marks);
+        log('suppression', 'ask', rel);
+        return decide(
+          'ask',
+          `potato: this edit to ${rel} switches a check off:\n${question.shown}\nApprove only if you want that. It is then recorded in .potato/debt/ as a known gap, and the Stop gate and CI accept it. Say no to have the cause fixed instead.`
+        );
+      }
       const msg = `potato: refused. This edit to ${rel} adds: ${added.join(', ')}. Silencing a check pushes the problem down the pyramid to human review. Fix the code the check is complaining about. If the check is wrong for this codebase, stop and tell the human which rule and why; only they can allow it (guard.allow in .potato/config.json).`;
       log('suppression', mode === 'advise' ? 'warn' : 'deny', rel);
       return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);

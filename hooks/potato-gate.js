@@ -18,6 +18,7 @@ const asked = require('./lib/asked');
 const reuse = require('./lib/reuse');
 const humanNotes = require('./lib/notes');
 const loop = require('./lib/loop');
+const approvals = require('./lib/approvals');
 const { potato } = require('./lib/command');
 
 const BUDGET_MS = 1000 * 1000;
@@ -107,20 +108,30 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   if (dirty) {
     const atStart = git.snapshot(root, touched);
     const plan = detect.resolve(root, cfg);
+    // What a person approved in this session, and what was on record before it. An entry that turned up during the
+    // session without a yes was written by the agent, and approves nothing.
+    const given = approvals.given(root, sid);
+    let forged = [];
     // Files moved with a plain mv are paired as moves, so their old lines are not new and a moved test is not deleted.
     const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
       mine = git.sessionChanges(root, state, touched, env);
       const renames = Object.fromEntries(mine.filter((c) => c.from).map((c) => [c.path, c.from]));
       moved = git.moveStats(root, base, renames, env);
+      const onRecord = rules.acceptedIn(root, base);
+      const ours = onRecord.filter((e) => mine.some((c) => c.path === e.path));
+      forged = ours.filter((e) => !given.some((g) => JSON.stringify(g) === JSON.stringify(e.marks))).map((e) => e.path);
+      const accepted = given.concat(onRecord.filter((e) => !ours.includes(e)).map((e) => e.marks)).flat();
       return rules.scanFiles(
         root,
         mine.filter((c) => c.code !== 'D').map((c) => c.path),
-        { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames, notes: humanNotes.DEBUG, env }
+        { mode: 'added', base, suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, accepted, renames, notes: humanNotes.DEBUG, env }
       );
     });
     slow.push(...scan.slow);
     if (scan.hits.length) problems.push({ name: 'potato rules', body: rules.formatHits(scan.hits, 25) });
+    if (forged.length) problems.push({ name: 'weakened checks', body: `${forged.join(', ')}: "accepts" says a person approved a suppression, and nobody did in this session. Remove the entry and what it covers.` });
     glance = humanNotes.collect(root, base, mine, scan.noted, cfg);
+    for (const a of scan.accepted) glance.push(`left switched off, as approved: ${a.file} (${a.what}: ${a.text}). It is in .potato/debt/; commit that with the change.`);
 
     // A move takes the file away from its old path: a protected file or a test moved elsewhere is changed or deleted there.
     const isTest = (p) => rules.matchAny(p, cfg.guard.tests);

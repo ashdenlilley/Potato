@@ -194,8 +194,10 @@ function cmdCheck(root, flags) {
     files = changed.map((c) => c.path);
     const renames = Object.fromEntries(changed.filter((c) => c.from).map((c) => [c.path, c.from]));
     opts = { mode: 'added', base: git.validBase(root, base), suppressions: true, allow: cfg.guard.allow, exclude: cfg.guard.exclude, renames };
+    opts.accepted = rules.acceptedIn(root, opts.base).flatMap((e) => e.marks);
   }
   const res = rules.scanFiles(root, files, opts);
+  if (res.accepted.length) console.log(rules.formatAccepted(res.accepted));
   if (res.hits.length) console.error(rules.formatHits(res.hits, 200));
   // Rules that cannot be read did not run and slow ones did not finish, so this cannot say "clean".
   if (res.error) fail(`${res.error}\nThose rules did not run, or did not finish. Fix .potato/rules.json.`);

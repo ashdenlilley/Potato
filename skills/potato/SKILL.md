@@ -27,7 +27,7 @@ Cost rises as you go down. Most effort belongs at the top.
   5. Otherwise, the least new code: no interface with one implementation, no wrapper that only forwards, no configuration for a value that never changes, no new file where a few lines in an existing one will do.
 - **Complete is not the same as thin.** The smallest change still validates its input, handles its errors, keeps security and permission checks, and leaves one focused test for anything with logic. Less code never means fewer checks. The lazy one-liner that goes stale, crashes on `None` or drops a guard is not smaller, it is unfinished.
 - **Read before you write.** Find the existing pattern and extend it. If the existing pattern is the problem, fix the pattern, not just your copy of it.
-- **Fix root causes.** A check that fails is telling you something true. A suppression, a skipped test, a loosened config or a timer that papers over ordering is not a fix. Those calls are refused; if a check is wrong for this codebase, say which and why, and let the human decide.
+- **Fix root causes.** A check that fails is telling you something true. A suppression, a skipped test, a loosened config or a timer that papers over ordering is not a fix. Those calls are refused or put to the human; if a check is wrong for this codebase, say which and why, and let the human decide.
 - **Anything that needs nuance to use well becomes slop at scale.** When you find such an API, prefer wrapping it in something that cannot be misused over documenting how to use it carefully.
 - **Verify, then report.** Before finishing, run the thing. When you changed files, end with four labelled lines, which the gate checks for: `Changed:`, `Verified:` (what you ran and its result, not "should work"; the gate runs the full checks when you stop, so there is no need to run the whole suite again just for this line), `Not verified:`, `Needs you:`. The human reviews that, not the diff.
 - **Shortcuts go on the record.** If you knowingly leave something short of right, do not explain it in a comment. `node "${CLAUDE_PLUGIN_ROOT}/cli/potato.js" debt add --what "<shortcut>" --upgrade "<when it must be fixed>"` writes it where the next person will see it.
@@ -44,7 +44,7 @@ Cost rises as you go down. Most effort belongs at the top.
 |---|---|---|---|
 | `off` | none | none | allowed |
 | `advise` | reported | reported, never blocks | warned |
-| `gate` (default) | block | blocks until green | suppressions refused; config edits and new dependencies ask the human |
+| `gate` (default) | block | blocks until green | suppressions, config edits and new dependencies ask the human |
 | `strict` | block | blocks until green | everything refused; for runs nobody is watching |
 
 ## Commands

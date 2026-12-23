@@ -28,7 +28,7 @@ const LOOP = {
   gate: `Loop:
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions and skipped tests are refused. Edits to check config or CI, and new dependencies, ask the human first.`,
+- New suppressions and skipped tests are refused unless the human approves. Edits to check config or CI, and new dependencies, ask first.`,
   strict: `Loop (strict: nobody is watching):
 - Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.

@@ -41,7 +41,7 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
 
 - `checks` replaces auto-detection; `extraChecks` adds to it. Kinds run cheapest first: `lint`, `types`, `test`, `verify`. Use `cwd` for a sub-package. Timeouts are in seconds.
 - `onEdit` replaces the detected per-file linter. `{file}` is the edited file.
-- `guard.allow` lists suppression kinds to permit, for example `"rust-allow"` or `"ts-ignore"`. Refusals name the kind. `guard.exclude` lists paths the suppression guard skips. `guard.protected` and `guard.tests` add to the built-in globs.
+- `guard.allow` lists suppression kinds to permit everywhere, for example `"rust-allow"` or `"ts-ignore"`. The guard names the kind when it asks or refuses. `guard.exclude` lists paths the suppression guard skips. `guard.protected` and `guard.tests` add to the built-in globs.
 - `guard.dependencies: "allow"` turns the dependency guard off.
 - `prose.budget` is the line count above which an instruction file is reported.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
@@ -80,7 +80,7 @@ In your repository, meant to be committed and shared by every teammate and cloud
 |---|---|
 | `.potato/config.json`, `.potato/rules.json` | Settings and pattern rules. Protected files: the agent asks before it edits them, or creates `config.json` by hand. |
 | `.potato/ledger/`, `.potato/backlog/` | Lessons, and corrections waiting to become checks. Both hold the first 300 characters of the message that corrected the agent. |
-| `.potato/debt/` | Shortcuts on record, some written by the gate itself. |
+| `.potato/debt/` | Shortcuts on record, some written by the gate itself, and the suppressions you approved. |
 | `.potato/loop/` | The notes of each loop cycle. The loop commits them. |
 | `.potato/check.js` | The rule runner, copied in by `potato init` so CI and people without the plugin run the same rules. |
 
@@ -88,7 +88,7 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 
 | Path | | Deleted |
 |---|---|---|
-| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, a hash of each file that was already uncommitted, the first 4,000 characters of the latest prompt, what Potato put into context, and the background baseline | after 14 days |
+| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, a hash of each file that was already uncommitted, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
 | `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
 | `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | entries after 90 days |
@@ -107,7 +107,7 @@ The gate also makes a temporary git index in the system's temporary directory wh
 node .potato/check.js --base origin/main
 ```
 
-It fails on a new line that breaks a rule or adds a suppression. If the copy is older than the plugin's, `potato doctor` and the gate say so; run `potato init` again and commit the file. CI should also run your whole test suite, because the gate does not always.
+It fails on a new line that breaks a rule or adds a suppression. A suppression [you approved](how-it-works.md#approving-a-suppression) passes if the same change adds its `.potato/debt/` entry, and is printed. If the copy is older than the plugin's, `potato doctor` and the gate say so; run `potato init` again and commit the file. CI should also run your whole test suite, because the gate does not always.
 
 ## Notion summaries
 
