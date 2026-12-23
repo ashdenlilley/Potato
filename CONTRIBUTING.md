@@ -12,7 +12,7 @@ npm ci --prefix dev
 
 Do not run `npm install` at the root. Claude Code installs the packages of a lockfile it finds beside the root `package.json` on every user's machine, so a test fails if one is committed there.
 
-To try your checkout in a session: `claude --plugin-dir /path/to/Potato`.
+To try your checkout in a session: `claude --plugin-dir /path/to/Potato`. Adding the checkout as a marketplace installs the latest release instead, because that is what `marketplace.json` points at.
 
 ## Check a change
 
@@ -46,7 +46,7 @@ docs/             reference for users
 dev/              ESLint, its configuration and lockfile, the icon's source
 tests/            node --test, including end-to-end runs of the hooks
 evals/            live-session scenarios, graders and results
-scripts/          release-notes.js, used by the release job in CI
+scripts/          release-notes.js and release-ref.js, used by the release job in CI
 ```
 
 `README.md` is written for someone deciding whether to install. Reference detail goes in `docs/`. If a change alters what Potato runs, sends or stores, update that section of the README in the same change.
@@ -58,3 +58,5 @@ scripts/          release-notes.js, used by the release job in CI
 3. Merge to `main`.
 
 Once the tests pass there, CI tags `v<version>` and publishes the release with that entry as its notes. A version that is already released is left alone.
+
+The job then commits one line to `main`: the release tag in `.claude-plugin/marketplace.json`, which is what people install. Until then they get the release before, so what is merged but not released reaches nobody. Do not edit that line by hand; CI fails if the tag does not exist. If `main` is ever protected, let the GitHub Actions app push to it, or make that one-line change in a pull request after each release (`node scripts/release-ref.js v<version>`). Pull `main` after a release before you push again.

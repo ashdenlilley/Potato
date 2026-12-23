@@ -9,7 +9,7 @@ A Claude Code hook plugin. README.md says what it does, for someone deciding whe
 - `dev/` holds what only contributors need: ESLint, its config and lockfile (`npm ci --prefix dev`), and the icon's source. A lockfile beside the root `package.json` would be installed on every user's machine, so run no `npm install` at the root (a test holds that none is committed).
 - Zero runtime dependencies. Node 18+. CommonJS.
 
-Release: bump the version in `package.json` and `.claude-plugin/plugin.json` together and add a `CHANGELOG.md` entry; CI publishes it from `main` (a test holds both).
+Release: bump the version in `package.json` and `.claude-plugin/plugin.json` together and add a `CHANGELOG.md` entry; CI publishes it from `main` (a test holds both) and then moves the tag in `.claude-plugin/marketplace.json`, which nobody edits by hand.
 
 Checks: `npm run lint`, `npm test`, `node cli/potato.js prose`, `claude plugin validate .`, `claude plugin test .`. Each hook is tested end to end in `tests/` by running the real script with real stdin; a behaviour change comes with one. `tests/regressions.test.js` pins defects found in review.
 

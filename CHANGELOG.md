@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **You now install the latest published release, not whatever is on `main`.** The marketplace entry names a release tag, and CI moves it only after the tests have passed and the release exists. If you have Potato installed there is nothing to change: [update as before](docs/configuration.md#updates), and you go from release to release.
 - **The plugin download is about half the size.** The raw eval results are left out from this version on; they stay available [at v0.7.0](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results), and [evals/RESULTS.md](evals/RESULTS.md) links to each batch. The manifest now names the oldest Claude Code it works on (2.1.287, the first to draw the band by default), a support link and a [privacy page](PRIVACY.md).
 - **Security: local state is private, and pasted text no longer approves anything.**
   - Files under `~/.claude/potato` can be read by your account only on Linux and macOS, including those already there.

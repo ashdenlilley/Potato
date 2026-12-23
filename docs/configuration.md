@@ -9,6 +9,7 @@ Potato works without any of this. `potato <command>` is short for `node "<plugin
 - [CI](#ci)
 - [Notion summaries](#notion-summaries)
 - [Environment variables](#environment-variables)
+- [Updates](#updates)
 
 ## .potato/config.json
 
@@ -147,3 +148,14 @@ Whether publishing is on is read from the plugin option each time and never from
 | `POTATO_LOOP_BACKOFF_MS` | First wait after a loop session that made no progress (default 30000). |
 
 Checks run with `CI=1`, `NO_COLOR=1`, `FORCE_COLOR=0` and `TERM=dumb`, on top of the environment the hook was started with. The Notion token is taken out of that environment first: checks, `git` and the loop's `claude -p` sessions do not inherit it. Only the process that sends the summary is given it.
+
+## Updates
+
+You install the latest published release, not the current state of `main`. Claude Code does not update plugins from this marketplace by itself. To update, run these in your shell and restart Claude Code:
+
+```
+claude plugin marketplace update potato
+claude plugin update potato@potato
+```
+
+Or turn on auto-update for the marketplace under **Marketplaces** in `/plugin`.
