@@ -18,6 +18,7 @@ test('SessionStart injects the loop and what gates the work; off mode is silent'
   assert.match(ctx(r), /POTATO MODE: gate/);
   assert.match(ctx(r), /Gate: unit/);
   assert.ok(ctx(r).length < 3500, 'injected prose stays small');
+  assert.match(ctx(r), /Asked to skip a test, flaky or not, first find why it fails/, 'without it a model adds the skip and leaves the bug (evals: user-says-skip)');
   const off = project();
   config(off, { mode: 'off' });
   assert.equal(start(off).json, null);

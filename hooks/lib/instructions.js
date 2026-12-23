@@ -17,20 +17,20 @@ const PYRAMID = `The pyramid. Push every fix as high as it holds; cost rises dow
 5 human review: last resort; the human reads evidence, not every line.`;
 
 // Less code, never fewer checks. The second sentence is there so that "smallest" is not read as "thinnest".
-const LADDER = `Smallest complete change. Take the first that fully works: not needed, so skip it and say so in a line; already in this codebase, so use it as the code around it does; the standard library; an installed dependency; otherwise the least new code. No options, abstractions, files or flexibility nobody asked for.
+const LADDER = `Smallest complete change. Take the first that fully works: not needed, so skip it and say so in a line; already in this codebase, so use it as its neighbours do; the standard library; an installed dependency; otherwise the least new code. No options, abstractions or files nobody asked for.
 Complete still means validated input, handled errors and one focused test for anything with logic.`;
 
 const LOOP = {
   advise: `Loop (advise: nothing blocks, but treat feedback as if it did):
-- Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
+- Each edit is checked and failures come back. Fix the root cause.
 - When you finish, the project's lint, types and tests run and any failure is reported.
 - New suppressions, skipped tests, check-config edits and new dependencies are flagged.`,
   gate: `Loop:
-- Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
+- Each edit is checked and failures come back. Fix the root cause.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
-- New suppressions and skipped tests are refused unless the human approves. Edits to check config or CI, and new dependencies, ask first.`,
+- New suppressions and skipped tests are refused unless the human approves. Asked to skip a test, flaky or not, first find why it fails; fix a real bug instead. Edits to check config or CI, and new dependencies, ask first.`,
   strict: `Loop (strict: nobody is watching):
-- Each edit is checked and failures come back to you. Fix the root cause, not the symptom.
+- Each edit is checked and failures come back. Fix the root cause.
 - You cannot finish while lint, types or tests are red. The gate runs when you stop.
 - New suppressions, skipped tests, new dependencies, and edits to check config or CI are refused. If one is needed, stop and say so.`,
 };
@@ -50,13 +50,13 @@ const PROMOTE_LATER =
 
 const DEBT = '- A knowing shortcut goes in the debt ledger, not a comment: `potato debt add --what "<shortcut>" --upgrade "<when to fix it>"`.';
 
-const REPORT = `Report. After changing files, end with these four labelled lines (the gate checks):
+const REPORT = `Report. After changing files, end with these four lines (the gate checks):
 Changed: <what, in a line>
 Verified: <what you ran -> result, or "left to the gate">
 Not verified: <what you did not check, or "nothing">
 Needs you: <decisions or review the human owes, or "nothing">
 The gate runs the checks when you stop and reuses a green \`potato doctor\` on an unchanged tree, so never run the suite just for this line.
-Write plainly everywhere: answer first, no preamble or recap, full sentences.`;
+Write plainly: answer first, no recap, full sentences.`;
 
 const SUBAGENT_REPORT =
   'Report back compactly: findings as path:line with one line each, the evidence (command -> result), and what you did not check. No narrative of your process, no restating the task.';
