@@ -5,6 +5,7 @@
 // its cmdlets and aliases, here-strings as data, backslash paths.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2(?=\s|$)/g;
@@ -80,14 +81,29 @@ function unredirected(text) {
   return text.replace(/[\d&]?>{1,2}\|?\s*[^\s<>&;()|]+|\d?>&\d/g, ' ');
 }
 
+// The home and state directories, as a command may spell them at the start of a path.
+const expand = (token) =>
+  token
+    .replace(/^(?:~|\$(?:env:)?(?:HOME|USERPROFILE)|\$\{(?:HOME|env:USERPROFILE)\})(?=[\\/]|$)/i, () => os.homedir())
+    .replace(/^\$(?:env:)?\{?(CLAUDE_CONFIG_DIR|POTATO_STATE_DIR)\}?(?=[\\/]|$)/i, (m, name) => process.env[name.toUpperCase()] || m);
+
+// The files under `root` a command writes, relative to it.
 function writes(cmd, cwd, root, opts) {
+  const rels = [...targets(cmd, cwd, opts).keys()].map((abs) => path.relative(root, abs).split(path.sep).join('/'));
+  return rels.filter((rel) => rel && !rel.startsWith('..'));
+}
+
+// Every path a command writes, wherever it is -> whether the command deletes or moves it. A path may hold wildcards.
+// opts.known(abs): a file that an inline script's strings may name before it exists.
+function targets(cmd, cwd, opts) {
   const ps = !!(opts && opts.powershell);
-  const found = new Set();
-  const add = (dir, raw) => {
-    const token = ps && raw ? raw.replace(/\\/g, '/') : raw;
+  const known = (opts && opts.known) || (() => false);
+  const found = new Map();
+  const add = (dir, raw, gone) => {
+    const token = raw && expand(ps ? raw.replace(/\\/g, '/') : raw);
     if (!token || token.startsWith('/dev/') || /^[&$(]/.test(token)) return;
-    const rel = path.relative(root, path.resolve(dir, token)).split(path.sep).join('/');
-    if (rel && !rel.startsWith('..')) found.add(rel);
+    const abs = path.resolve(dir, token);
+    found.set(abs, !!gone || !!found.get(abs));
   };
   const scripts = [];
 
@@ -111,7 +127,7 @@ function writes(cmd, cwd, root, opts) {
       const args = m[2].split(',').map((a) => plain(a.trim()));
       const two = /^(copy|move)$/i.test(m[1]);
       add(cwd, args[two ? 1 : 0]);
-      if (/^move$/i.test(m[1])) add(cwd, args[0]);
+      if (/^move$/i.test(m[1])) add(cwd, args[0], true);
     }
 
   let dir = cwd;
@@ -131,33 +147,36 @@ function writes(cmd, cwd, root, opts) {
       if (PS_MOVERS.has(name)) {
         const dest = destination[0] || (from.length ? pos[0] : pos[pos.length - 1]);
         const sources = from.length ? from : destination.length ? pos : pos.slice(0, -1);
-        const into = dest && isDir(path.resolve(dir, dest.replace(/\\/g, '/')));
+        const into = dest && isDir(path.resolve(dir, expand(dest.replace(/\\/g, '/'))));
         if (into) sources.forEach((src) => add(dir, dest + '/' + src.replace(/\\/g, '/').split('/').pop()));
         else add(dir, dest);
-        if (/^(move|mi$|ren|rni$)/.test(name)) sources.forEach((src) => add(dir, src));
-      } else (from.length ? from : PS_REMOVERS.has(name) ? pos : pos.slice(0, 1)).forEach((t) => add(dir, t));
-    } else if ((name === 'cd' || (ps && PS_CD.has(name))) && args[0]) dir = path.resolve(dir, ps ? args[0].replace(/\\/g, '/') : args[0]);
-    else if (name === 'tee' || name === 'rm' || name === 'truncate') args.forEach((t) => add(dir, t));
-    else if (IN_PLACE[name] && rest.some((t) => IN_PLACE[name].test(t))) args.filter((t) => isFile(path.resolve(dir, t))).forEach((t) => add(dir, t));
+        if (/^(move|mi$|ren|rni$)/.test(name)) sources.forEach((src) => add(dir, src, true));
+      } else (from.length ? from : PS_REMOVERS.has(name) ? pos : pos.slice(0, 1)).forEach((t) => add(dir, t, PS_REMOVERS.has(name)));
+    } else if ((name === 'cd' || (ps && PS_CD.has(name))) && args[0]) dir = path.resolve(dir, expand(ps ? args[0].replace(/\\/g, '/') : args[0]));
+    else if (name === 'tee' || name === 'rm' || name === 'truncate') args.forEach((t) => add(dir, t, name === 'rm'));
+    else if (IN_PLACE[name] && rest.some((t) => IN_PLACE[name].test(t))) args.filter((t) => isFile(path.resolve(dir, expand(t))) || /[*?]/.test(t)).forEach((t) => add(dir, t));
     else if (name === 'cp' || name === 'mv' || name === 'install' || name === 'ln') {
       const dest = args[args.length - 1];
       const sources = args.slice(0, -1);
-      if (dest && fs.existsSync(path.resolve(dir, dest)) && fs.statSync(path.resolve(dir, dest)).isDirectory())
+      if (dest && isDir(path.resolve(dir, expand(dest))))
         sources.forEach((s) => add(dir, path.join(dest, path.basename(s))));
       else add(dir, dest);
-      if (name === 'mv') sources.forEach((s) => add(dir, s));
+      if (name === 'mv') sources.forEach((s) => add(dir, s, true));
     }
   }
 
   for (const { body, sh } of scripts) {
     // In code a bare `>` compares, or ends an arrow. It redirects only in a string, which a shell may be given to run.
     const commands = sh ? [] : [...body.matchAll(/(['"`])([^'"`\n]*>[^'"`\n]*)\1/g)].map((m) => m[2]);
-    for (const c of commands) for (const rel of writes(c, cwd, root, opts)) found.add(rel);
+    for (const c of commands) for (const [abs, gone] of targets(c, cwd, opts)) add(cwd, abs, gone);
     if (!WRITES.test(body) && !(sh && REDIRECTED.test(body)) && !commands.some((c) => /\w.*\s>{1,2}\s*$/.test(c))) continue;
     // Only an existing file counts, as most strings are not paths. potato's own settings count before they exist.
-    for (const m of body.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) if (isFile(path.resolve(cwd, m[2])) || SETTINGS.test(m[2])) add(cwd, m[2]);
+    for (const m of body.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) {
+      const abs = path.resolve(cwd, expand(m[2]));
+      if (isFile(abs) || SETTINGS.test(m[2]) || known(abs)) add(cwd, m[2]);
+    }
   }
-  return [...found];
+  return found;
 }
 
 // Commands whose arguments are only ever text to them. Nothing here takes a program to run, so no printf
@@ -233,4 +252,4 @@ function opened(cmd, opts) {
   return plain(open(text));
 }
 
-module.exports = { SETTINGS, unredirected, writes, onlyText, readOnly, opened };
+module.exports = { SETTINGS, unredirected, writes, targets, onlyText, readOnly, opened };

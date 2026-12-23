@@ -13,6 +13,7 @@ const shell = require('./lib/shell');
 const asked = require('./lib/asked');
 const approvals = require('./lib/approvals');
 const others = require('./lib/others');
+const self = require('./lib/self');
 const { enter } = require('./lib/baseline');
 
 function decide(decision, reason) {
@@ -180,9 +181,37 @@ const TO_SHELL = /\|\s*(?:\S+\s+)*?(?:\S*\/)?(?:(?:ba|z|da|k)?sh|xargs|powershel
 
 // Whether a command runs `potato.js loop run`, the loop whose sessions have no permission prompts. Only a person may
 // start that. Read as the CLI reads its arguments, so flags may stand before or between the two words.
-function startsLoop(command, ps) {
+const startsLoop = (command, ps) =>
+  /loop/i.test(command) &&
+  runs(command, ps, (words) => {
+    const at = words.findIndex(isCli);
+    if (at < 0) return false;
+    const pos = [];
+    for (let i = at + 1; i < words.length; i++) {
+      if (!words[i].startsWith('--')) pos.push(words[i]);
+      else if (!/^--(?:all|publish|help|tokens|rules)$/.test(words[i])) i++;
+    }
+    return pos[0] === 'loop' && pos[1] === 'run';
+  });
+
+// Whether a command has Claude Code disable or remove this plugin: alone, with all others, or with its marketplace.
+const disablesPlugin = (command, ps) =>
+  /plugin/i.test(command) &&
+  runs(command, ps, (words) => {
+    const at = words.findIndex((w) => /(?:^|[\\/])claude(?:\.(?:exe|cmd|ps1))?$/i.test(w));
+    if (at < 0) return false;
+    const rest = words.slice(at + 1);
+    const [group, ...pos] = rest.filter((w) => !w.startsWith('-'));
+    if (!/^plugins?$/.test(group)) return false;
+    if (pos[0] === 'disable' && rest.some((w) => w === '--all' || /^-\w*a/.test(w))) return true;
+    if (pos[0] === 'marketplace') pos.shift();
+    return /^(?:disable|uninstall|remove|rm)$/.test(pos[0]) && pos.slice(1).some((w) => /^potato(?:@|$)/i.test(w));
+  });
+
+// Whether any program that a command starts, however it is wrapped or quoted, has words that `hit` accepts.
+function runs(command, ps, hit) {
   const opts = { powershell: ps };
-  if (!/loop/i.test(command) || shell.onlyText(command, opts)) return false;
+  if (shell.onlyText(command, opts)) return false;
   // A heredoc is data unless the line that opens it has a shell to read it.
   const cmd = command.replace(/^(.*)<<-?\s*(['"]?)([A-Za-z_]\w*)\2(.*)\n([\s\S]*?)\n[ \t]*\3(?=\s|$)/gm, (m, before, q, tag, after, body) =>
     /(?:^|[\s;|&(/])(?:ba|z|da|k)?sh\b/.test(`${before} ${after}`) ? `${before}${after}\n${body}\n` : `${before}${after}\n`
@@ -204,15 +233,7 @@ function startsLoop(command, ps) {
       }
       // A variable may hold several words; a quoted string is one.
       const words = raw.flatMap((t) => (t.startsWith('$') ? plain(t).split(/\s+/) : [plain(t)]));
-      const at = words.findIndex(isCli);
-      if (at >= 0) {
-        const pos = [];
-        for (let i = at + 1; i < words.length; i++) {
-          if (!words[i].startsWith('--')) pos.push(words[i]);
-          else if (!/^--(?:all|publish|help|tokens|rules)$/.test(words[i])) i++;
-        }
-        if (pos[0] === 'loop' && pos[1] === 'run') return true;
-      }
+      if (hit(words)) return true;
       const program = seg.trim().slice(seg.trim().match(LEAD)[0].length).split(/\s+/)[0];
       if (depth > 2 || QUOTES_TEXT.test(program) || (PRINTS_TEXT.test(program) && !piped)) continue;
       // Anything else may run what it is given: tmux, setsid, Start-Process, a script in another language.
@@ -233,6 +254,21 @@ function refuseLoop(root, sid) {
   );
 }
 
+function refuseState(root, sid) {
+  rt.logEvent(root, { sid, type: 'guard', kind: 'state', decision: 'deny' });
+  return decide(
+    'deny',
+    'potato: refused. This writes to potato\'s own local state, which holds the mode, the approvals and the check logs, and only potato writes that. Reading it is open to you, with the Read tool or a command such as cat or grep. If the human wants potato off or in another mode, they can type `/potato off` or `/potato <mode>`.'
+  );
+}
+
+// Every path a command writes, as in shell.targets, also from a script it runs inline.
+function written(cmd, cwd, ps) {
+  const opts = { powershell: ps, known: (abs) => self.isState(abs) || self.isSettings(abs) };
+  const texts = shell.onlyText(cmd, opts) ? [cmd] : [cmd, shell.opened(cmd, opts)];
+  return texts.flatMap((t) => [...shell.targets(t, cwd, opts)]);
+}
+
 rt.run(async () => {
   const input = await rt.readStdin();
   // These are only noted, as what they might write is for the gate to judge. But Monitor runs a shell command.
@@ -241,7 +277,10 @@ rt.run(async () => {
     const id = input.session_id || 'none';
     others.noteCommand(at, id, input.tool_name, input.tool_input || {});
     const off = (rt.loadSession(at, id) || { mode: rt.defaultMode(rt.loadConfig(at)) }).mode === 'off';
-    return !off && input.tool_name === 'Monitor' && startsLoop(String((input.tool_input || {}).command || ''), false) ? refuseLoop(at, id) : undefined;
+    if (off || input.tool_name !== 'Monitor') return;
+    const cmd = String((input.tool_input || {}).command || '');
+    if (startsLoop(cmd, false)) return refuseLoop(at, id);
+    return written(cmd, input.cwd || at, false).some(([abs, gone]) => self.isState(abs, gone)) ? refuseState(at, id) : undefined;
   }
   const edited = input.tool_input && (input.tool_input.file_path || input.tool_input.notebook_path);
   // A file is guarded by the worktree it is in, which need not be the one Claude is in.
@@ -275,9 +314,9 @@ rt.run(async () => {
   // hooks run, outside Claude Code's sandbox and with no permission prompt.
   const isProtected = (rel) => shell.SETTINGS.test(rel) || (rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)));
 
-  const protectedFile = (rel, parts) => {
+  const protectedFile = (rel, parts, does = 'changes what the checks run or enforce') => {
     const what = parts
-      ? `this changes what the checks run or enforce, in ${rel}: ${parts.join(', ')}`
+      ? `this ${does}, in ${rel}: ${parts.join(', ')}`
       : shell.SETTINGS.test(rel)
         ? `${rel} sets the checks this work is gated on, and the commands potato runs outside the sandbox`
         : `${rel} configures the checks this work is gated on`;
@@ -296,10 +335,27 @@ rt.run(async () => {
     return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
   };
 
+  // A Claude Code settings file, and what in it this would switch off. True once it has been answered.
+  const settings = (abs, parts) => {
+    const rel = rt.relTo(root, abs);
+    if (!parts.length || rules.matchAny(rel, cfg.guard.tests)) return false; // a fixture's settings switch nothing off
+    const name = rel.startsWith('..') ? abs.replace(/\\/g, '/') : rel;
+    const unasked = parts.filter((s) => !asked.switchOff(prompt, s.name));
+    if (unasked.length) protectedFile(name, unasked.map((s) => s.label), 'can switch potato off');
+    else log('protected', 'asked', name);
+    return unasked.length > 0;
+  };
+
   if (tool === 'Bash' || tool === 'PowerShell') {
     const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
     if (startsLoop(cmd, ps)) return refuseLoop(root, sid);
+    if (disablesPlugin(cmd, ps)) {
+      if (!asked.switchOff(prompt, 'potato')) return protectedFile('`claude plugin`', ['the potato plugin'], 'switches potato off');
+      log('protected', 'asked', 'claude plugin');
+    }
+    const paths = written(cmd, input.cwd || root, ps);
+    if (paths.some(([abs, gone]) => self.isState(abs, gone))) return refuseState(root, sid);
     if (bypassesHooks(cmd, ps)) {
       const msg =
         'potato: refused. This command bypasses the repository\'s commit hooks, which are part of the static-analysis layer. Run it without the bypass, read what the hook reports, and fix that.';
@@ -316,10 +372,12 @@ rt.run(async () => {
       return decision === 'warn' ? warn(msg) : decide(decision, msg);
     }
     // A file written from the shell gets the same answer as the same file written with an edit tool.
-    const written = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
-    const config = written.find((rel) => isProtected(rel) && !asked.configChange(prompt, rel));
+    for (const [abs, gone] of paths)
+      if (self.isSettings(abs) && settings(abs, gone ? sections.switched(readOr(abs), '') : sections.switchesNamed(cmd))) return;
+    const files = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
+    const config = files.find((rel) => isProtected(rel) && !asked.configChange(prompt, rel));
     if (config) return protectedFile(config);
-    const manifest = cfg.guard.dependencies === 'allow' ? null : written.find((rel) => deps.isManifest(rel));
+    const manifest = cfg.guard.dependencies === 'allow' ? null : files.find((rel) => deps.isManifest(rel));
     if (manifest) {
       const msg = `potato: refused. This command writes ${manifest} from the shell, where the dependencies it adds cannot be checked before it runs. Make the same change with the Edit or Write tool.`;
       log('dependency', mode === 'advise' ? 'warn' : 'deny', manifest);
@@ -334,6 +392,13 @@ rt.run(async () => {
   if (!file) return;
   const abs = path.resolve(input.cwd || root, file);
   const rel = rt.relTo(root, abs);
+  if (self.isState(abs)) return refuseState(root, sid);
+  // The edit tools match text whatever the file's line endings, so the comparison does too.
+  const change = () => {
+    const before = readOr(abs).replace(/\r\n/g, '\n');
+    return [before, resulting(tool, ti, before)];
+  };
+  if (self.isSettings(abs) && settings(abs, sections.switched(...change()))) return;
   if (rel.startsWith('..')) return;
 
   if (rules.isCode(rel) && !rules.matchAny(rel, cfg.guard.exclude)) {
@@ -361,9 +426,7 @@ rt.run(async () => {
   }
 
   if (!sections.holds(rel) && !deps.isManifest(rel)) return;
-  // The edit tools match text whatever the file's line endings, so the comparison does too.
-  const before = readOr(abs).replace(/\r\n/g, '\n');
-  const after = resulting(tool, ti, before);
+  const [before, after] = change();
   const parts = sections.changed(rel, before, after, cfg, path.dirname(abs));
   if (parts.length) {
     const unasked = parts.filter((s) => !asked.sectionChange(prompt, rel, s));
