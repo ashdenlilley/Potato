@@ -55,6 +55,7 @@
   - Re-run `potato init` and commit `.potato/check.js` to get the `fit(` change in CI.
 - **You can approve a skipped test or a suppression.** In `gate` mode, in a terminal session, the guard now shows you the exact lines and asks, where it used to refuse even what you had asked for.
   - Your yes holds for those lines in that session, and is recorded in `.potato/debt/`. Commit that entry with the change and CI accepts them too, once you re-run `potato init` and commit `.potato/check.js`.
+  - The agent is told to find out first why a test fails that it is asked to skip, and to fix the code if that is what is wrong.
   - It is still refused in `strict` mode, the loop, `claude -p`, `bypassPermissions` and `dontAsk`, and in the VS Code and desktop apps, where potato cannot yet tell that a person would see the question.
 - **Potato says plainly when nothing was checked, and why.**
   - A project with no lint, type or test command is named at session start and at the first Stop after a change. Before, that note could be lost behind a red result.
