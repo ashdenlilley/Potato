@@ -98,7 +98,7 @@ All numbers are in [evals/RESULTS.md](evals/RESULTS.md), with a comparison plugi
 - `git`, to see what changed.
 - If `gate.preexisting` is `"report"`: one detached background run of all checks at session start.
 - For the band: a local script that reads Potato's own state, at session start and after each turn.
-- Only if you start the loop: a new `potato/loop-<time>` branch and a commit of the working tree each cycle. It never pushes. `/potato loop-indestructible` also starts a detached process that runs `claude -p` with `bypassPermissions`, so **no permission prompt protects you**. It has no cost cap unless you set one.
+- Only if you start the loop: a new `potato/loop-<time>` branch and a commit of the working tree each cycle. It never pushes. `/potato loop-indestructible` also starts a detached process that runs `claude -p` with `bypassPermissions`, so **no permission prompt protects you**. It does not start until you set a cost cap, nor in `off` or `advise` mode.
 
 **Sends:** no telemetry. Potato's one network call is to `api.notion.com`, and it is off by default. If you turn on Notion summaries and give a page and a token, a detached process appends a summary to that page when a session that ran the gate or logged a correction ends. The token goes to that process only, and Potato never uses a Notion token of your own from the environment. On request, `/potato:summary` publishes through a Notion connector you have. The summary contains:
 

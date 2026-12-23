@@ -40,21 +40,17 @@ rt.run(async () => {
     const tell = (reason) => rt.emit({ decision: 'block', reason });
     if (!kind) {
       const at = [root, home].find((r) => loop.active(r)) || root;
-      const cur = loop.active(at);
-      if (/^(off|stop)$/i.test(arg)) {
-        if (!cur) return tell('potato loop: none is running.');
-        loop.stop(at, cur);
-        return tell(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). ${cur.kind === 'indestructible' ? 'The session it is running finishes its turn and is not continued. ' : ''}The work is on branch ${cur.branch}.`);
-      }
+      if (/^(off|stop)$/i.test(arg)) return tell(await loop.off(at, 6000));
       if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(at)));
       return tell('potato loop: use /potato loop-fragile [goal], /potato loop-indestructible [goal], /potato loop off or /potato loop status.');
     }
-    const r = loop.start(root, { kind, goal: arg, sid, input });
+    const cap = arg.match(/(?:^|\s)--max-cost(?:[=\s]+(\S+)|(?=$))/);
+    const r = loop.start(root, { kind, goal: cap ? arg.replace(cap[0], ' ') : arg, maxCost: cap ? cap[1] || '' : undefined, sid, input });
     if (r.error) return tell(`potato loop not started: ${r.error}`);
     if (kind === 'indestructible') {
-      const pid = loop.spawnDriver(root);
+      const pid = loop.spawnDriver(root, r.loop);
       return tell(
-        `potato loop (indestructible) started on branch ${r.loop.branch}, driver pid ${pid}. Each cycle runs in a fresh headless session with bypassPermissions. ` +
+        `potato loop (indestructible) started on branch ${r.loop.branch}, driver pid ${pid}. Each cycle runs in a fresh headless session with bypassPermissions. It stops at $${r.loop.maxCost.toFixed(2)}. ` +
           `Log: ${loop.logFile(root)}. Stop it with /potato loop off or \`${potato('loop stop')}\`.`
       );
     }

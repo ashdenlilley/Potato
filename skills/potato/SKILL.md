@@ -1,7 +1,7 @@
 ---
 name: potato
 description: Work the potato way. Every fix goes as high up the pyramid as it will hold (codebase, static analysis, verification, prose, human review), checks are never weakened to get green, and a human correction becomes a check instead of another line of instructions. Use when the user says potato, asks how to trust agents more, or switches mode with /potato off|advise|gate|strict. Starts or stops the loop with /potato loop-fragile|loop-indestructible [goal] and /potato loop off.
-argument-hint: "[off|advise|gate|strict|status|loop-fragile [goal]|loop-indestructible [goal]|loop [off]]"
+argument-hint: "[off|advise|gate|strict|status|loop-fragile [goal]|loop-indestructible [--max-cost <dollars>] [goal]|loop [off]]"
 license: MIT
 ---
 

@@ -121,7 +121,7 @@ test("token: the loop's driver and its claude sessions do not inherit it", async
   sh(p.dir, 'git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'config']);
   const fake = path.join(p.state, 'fake-claude.js');
   fs.writeFileSync(fake, `process.argv[2] = 'claude';\nrequire(${JSON.stringify(p.record)});\n`);
-  const r = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: '/potato loop-indestructible' }, { ...OPTIONS, ...COMMIT, ...recordGit(p), POTATO_CLAUDE: fake, POTATO_LOOP_BACKOFF_MS: '1' });
+  const r = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: '/potato loop-indestructible --max-cost 9' }, { ...OPTIONS, ...COMMIT, ...recordGit(p), POTATO_CLAUDE: fake, POTATO_LOOP_BACKOFF_MS: '1' });
   assert.match(r.json.reason, /driver pid \d+/);
   await until(() => /loop ended/.test(fs.readFileSync(path.join(p.state, 'loop.log'), 'utf8')), 'the loop');
   assertClean(p, WIN ? ['claude'] : ['claude', 'git']);

@@ -4,8 +4,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { spawnSync } = require('child_process');
-const { ROOT, project, write, hook, cli, start, config, sh, FAIL } = require('./helpers');
+const { spawn, spawnSync } = require('child_process');
+const { ROOT, project, write, hook, cli, start, config, sh, FAIL, BEATS, assertBeatsStop } = require('./helpers');
 
 // Commits are made by the hook, so they need an identity on any machine.
 const GIT = {
@@ -251,6 +251,8 @@ if (!/^potato loop \\(indestructible\\), cycle \\d+/.test(fs.readFileSync(0, 'ut
   console.error('no loop prompt on stdin');
   process.exit(3);
 }
+fs.appendFileSync(path.join(process.env.POTATO_STATE_DIR, 'budgets'), process.argv[process.argv.indexOf('--max-budget-usd') + 1] + '\\n');
+eval(process.env.FAKE_DO || '');
 const sid = 'fake-' + process.pid + '-' + Date.now();
 const t = path.join(process.env.POTATO_STATE_DIR, sid + '.jsonl');
 fs.writeFileSync(t, '');
@@ -276,7 +278,7 @@ function driverEnv(p, extra) {
 }
 
 test('loop indestructible: the driver runs one fresh session per cycle, adds up the cost, and honours maxCycles', () => {
-  const p = setup({ loop: { maxCycles: 2 } });
+  const p = setup({ loop: { maxCycles: 2, maxCost: 9 } });
   const r = cli(p, ['loop', 'run', '--goal', 'tidy up'], driverEnv(p));
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /loop ended: reached loop\.maxCycles \(2\)/);
@@ -284,6 +286,7 @@ test('loop indestructible: the driver runs one fresh session per cycle, adds up 
   const s = state(p);
   assert.equal(s.costUsd, 0.5);
   assert.equal(s.goal, 'tidy up');
+  assert.equal(budgets(p), '9.00 8.75', 'each session is given what is left');
   assert.match(cli(p, ['loop', 'status']).out, /not running.*maxCycles.*\$0\.50 spent/);
 });
 
@@ -322,25 +325,24 @@ test('loop indestructible: maxCost is checked after every session', () => {
   assert.doesNotMatch(log(p), /cycle 2/, 'no session is started once the cap is spent');
 });
 
-test('loop indestructible: a second driver is refused while the first keeps its lock fresh; a dead one\'s lock is taken over', () => {
-  const p = setup({ loop: { maxCycles: 1 } });
+test('loop indestructible: a lock left by an earlier version counts while its pid runs, and is taken over once it does not', () => {
+  const p = setup({ loop: { maxCycles: 1, maxCost: 9 } });
   fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: 'b', nudges: 0 }));
   const lock = path.join(p.state, 'loop.lock');
-  fs.writeFileSync(lock, '4242');
+  fs.writeFileSync(lock, String(process.pid));
   const refused = cli(p, ['loop', 'run'], driverEnv(p));
   assert.equal(refused.code, 1);
-  assert.match(refused.err, /a driver is already running this loop \(pid 4242\)/);
+  assert.match(refused.err, new RegExp(`a driver is already running this loop \\(pid ${process.pid}\\)`));
 
-  const old = new Date(Date.now() - 5 * 60000);
-  fs.utimesSync(lock, old, old);
+  fs.writeFileSync(lock, String(spawnSync(process.execPath, ['-e', '']).pid));
   const r = cli(p, ['loop', 'run'], driverEnv(p));
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /loop ended: reached loop\.maxCycles \(1\)/);
-  assert.equal(fs.existsSync(lock), false, 'the lock goes with the driver');
+  assert.equal(fs.existsSync(lock), false);
 });
 
 test('loop indestructible: claude is started through the shell on Windows (npm installs it as a .cmd) with the prompt on stdin', () => {
-  const p = setup({ loop: { maxCycles: 1 } });
+  const p = setup({ loop: { maxCycles: 1, maxCost: 9 } });
   const e = driverEnv(p);
   const shim = path.join(p.state, process.platform === 'win32' ? 'fake claude.cmd' : 'fake-claude');
   fs.writeFileSync(shim, process.platform === 'win32' ? `@"${process.execPath}" "${e.POTATO_CLAUDE}" %*\r\n` : `#!/bin/sh\nexec "${process.execPath}" "${e.POTATO_CLAUDE}" "$@"\n`, { mode: 0o755 });
@@ -350,13 +352,13 @@ test('loop indestructible: claude is started through the shell on Windows (npm i
 });
 
 test('loop indestructible: sessions that make no progress end the loop instead of retrying forever', () => {
-  const p = setup();
+  const p = setup({ loop: { maxCost: 9 } });
   const r = cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '' }));
   assert.match(r.out, /loop ended: 5 sessions in a row made no progress/);
 });
 
 test('loop indestructible from the prompt: the driver is started detached and the prompt never reaches the model', () => {
-  const p = setup();
+  const p = setup({ loop: { maxCost: 9 } });
   const r = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: '/potato loop-indestructible' }, driverEnv(p, { FAKE_WORK: '' }));
   assert.equal(r.json.decision, 'block');
   assert.match(r.json.reason, /indestructible\) started on branch potato\/loop-.*driver pid \d+/);
@@ -364,6 +366,160 @@ test('loop indestructible from the prompt: the driver is started detached and th
   while (state(p).active && Date.now() < until) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
   assert.match(state(p).ended.reason, /made no progress/);
   assert.match(fs.readFileSync(path.join(p.state, 'loop.log'), 'utf8'), /cycle 1, research: starting a session/);
+});
+
+const budgets = (p) => fs.readFileSync(path.join(p.state, 'budgets'), 'utf8').trim().split('\n').join(' ');
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const waitFor = (what, ok) => {
+  for (const until = Date.now() + 20000; !ok(); pause(50)) assert.ok(Date.now() < until, `timed out waiting for ${what}`);
+};
+const branchOf = (p) => sh(p.dir, 'git', ['branch', '--show-current']).trim();
+
+test('loop indestructible: without a cost cap it does not start, and says how to set one; --max-cost sets it for one loop', () => {
+  const p = setup();
+  const e = driverEnv(p, { FAKE_WORK: '' });
+  const ask = (prompt) => hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt }, e).json.reason;
+  const before = branchOf(p);
+  assert.match(ask('/potato loop-indestructible tidy'), /not started: .*needs a cost cap.*"loop": \{ "maxCost": 20 \}.*--max-cost 20/);
+  assert.match(ask('/potato loop-indestructible tidy --max-cost'), /not started: --max-cost needs an amount/);
+  assert.match(ask('/potato loop-fragile --max-cost 5'), /not started: --max-cost is for the indestructible loop only/);
+  assert.match(cli(p, ['loop', 'run'], e).err, /needs a cost cap/);
+  assert.match(cli(p, ['loop', 'run', '--max-cots', '5'], e).err, /not --maxCots/);
+  assert.match(cli(p, ['loop', 'run', '--max-cost', '-1'], e).err, /--max-cost needs an amount/);
+  assert.equal(branchOf(p), before, 'no loop branch was made');
+  assert.equal(fs.existsSync(path.join(p.state, 'budgets')), false, 'no session was started');
+
+  assert.match(ask('/potato loop-indestructible --max-cost 0.5 tidy up'), /started on branch.*It stops at \$0\.50/);
+  waitFor('the loop to end', () => !state(p).active);
+  assert.equal(state(p).goal, 'tidy up');
+  assert.match(state(p).ended.reason, /spent \$0\.50 of loop\.maxCost/);
+  assert.equal(budgets(p), '0.50 0.25');
+});
+
+test('loop indestructible: it neither starts nor goes on in off or advise mode, where nothing would hold the session back', () => {
+  for (const mode of ['off', 'advise']) {
+    const p = setup({ mode, loop: { maxCost: 9 } });
+    assert.match(cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '' })).err, new RegExp(`mode is "${mode}"`));
+    assert.doesNotMatch(branchOf(p), /potato\/loop/);
+  }
+  const p = setup({ loop: { maxCost: 9 } });
+  assert.match(cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '', POTATO_MODE: 'advise' })).err, /mode is "advise"/, 'POTATO_MODE counts too');
+
+  // Changed while it runs: the driver sees it before the next session.
+  const advise = "fs.writeFileSync('.potato/config.json', JSON.stringify({ mode: 'advise', tdd: { enabled: false }, loop: { maxCost: 9 } }));";
+  assert.match(cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '', FAKE_DO: advise })).out, /loop ended: potato's mode is "advise"/);
+  assert.equal(budgets(p), '9.00', 'one session, not five');
+
+  // Set for the session only, where the driver cannot see it: the Stop hook does.
+  const q = setup({ loop: { maxCost: 9, maxCycles: 1 } });
+  assert.match(cli(q, ['loop', 'run'], driverEnv(q, { FAKE_DO: "process.env.POTATO_MODE = 'off';" })).out, /loop ended: potato's mode is "off"/);
+  assert.equal(state(q).phase, 'research');
+});
+
+test('loop indestructible: a session that dies without saying what it cost counts as all it was allowed', () => {
+  const p = setup({ loop: { maxCost: 2 } });
+  const r = cli(p, ['loop', 'run'], driverEnv(p, { FAKE_DO: "console.error('out of memory'); process.exit(7);" }));
+  assert.match(r.out, /loop ended: spent \$2\.00 of loop\.maxCost \(\$2\.00\)\. The last session ended \(exit 7: out of memory\) without saying what it cost/);
+  assert.equal(budgets(p), '2.00');
+  assert.match(cli(p, ['loop', 'status']).out, /\$2\.00 spent \(\$2\.00 of it assumed/);
+});
+
+// A session that starts one ordinary command and, except on Windows, two that leave its process group: one in a group
+// of its own, as Claude Code runs shell commands, and one whose parent has gone. Then it hangs.
+function hanging(p) {
+  const beat = path.join(p.state, 'beat.js');
+  fs.writeFileSync(beat, BEATS['beat.js']);
+  const all = process.platform === 'win32' ? 1 : 3;
+  const run = (stdio, detached) => `spawn(process.execPath, [${JSON.stringify(beat)}], { stdio: '${stdio}', detached: ${detached} });`;
+  const code = [
+    "const { spawn } = require('child_process');",
+    run('inherit', false),
+    ...(all === 1 ? [] : [run('inherit', true), `spawnSync(process.execPath, ['-e', ${JSON.stringify(`require('child_process').${run('ignore', true)} process.exit()`)}]);`]),
+    'spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 120000)"]);',
+  ].join('\n');
+  return driverEnv(p, { FAKE_DO: code });
+}
+const beating = (p) => waitFor('the session to be at work', () => fs.existsSync(path.join(p.dir, 'beats')) && fs.statSync(path.join(p.dir, 'beats')).size > 10);
+function startDetached(p, e, args) {
+  const said = hook(p, 'potato-prompt.js', { hook_event_name: 'UserPromptSubmit', prompt: `/potato loop-indestructible ${args || ''}` }, e).json.reason;
+  assert.match(said, /driver pid \d+/);
+  beating(p);
+  return Number(said.match(/driver pid (\d+)/)[1]);
+}
+
+test('loop off ends the session that is running and everything it started, at once, and counts its unknown cost', () => {
+  const p = setup({ loop: { maxCost: 3 } });
+  startDetached(p, hanging(p));
+  const said = say(p, '/potato loop off').json.reason;
+  assertBeatsStop(p);
+  assert.match(said, /stopped in cycle 1 \(research\)\. The session it was running has been ended/);
+  const s = state(p);
+  assert.deepEqual([s.active, s.costUsd, s.assumedUsd], [false, 3, 3]);
+  assert.match(say(p, '/potato loop off').json.reason, /none is running/);
+});
+
+test('loop: when the driver died, the session it left is still ended, by loop off or by the next driver', () => {
+  const p = setup({ loop: { maxCycles: 1 } });
+  const e = hanging(p);
+  const driver = () => process.kill(startDetached(p, e, '--max-cost 3'), 'SIGKILL');
+  driver();
+  const said = cli(p, ['loop', 'stop']).out;
+  assertBeatsStop(p);
+  assert.match(said, /The session it was running has been ended/);
+
+  fs.rmSync(path.join(p.dir, 'beats'));
+  driver();
+  const again = cli(p, ['loop', 'run'], driverEnv(p));
+  assert.match(again.err, /spent \$3\.00 of loop\.maxCost \(\$3\.00\)\. To go on, raise it/, 'the dead session is counted');
+  assertBeatsStop(p);
+  assert.equal(state(p).active, true, 'and the loop can be taken up again');
+  assert.match(cli(p, ['loop', 'run', '--max-cost', '5'], driverEnv(p)).out, /allowed \$2\.00[\s\S]*loop ended: reached loop\.maxCycles/);
+});
+
+test('loop indestructible: a second driver is refused however old the lock looks, as it does after the machine slept', () => {
+  const p = setup({ loop: { maxCost: 3 } });
+  const pid = startDetached(p, hanging(p));
+  const old = new Date(Date.now() - 24 * 3600000);
+  for (const f of fs.readdirSync(p.state).filter((n) => n.startsWith('loop.lock'))) fs.utimesSync(path.join(p.state, f), old, old);
+  const r = cli(p, ['loop', 'run'], driverEnv(p, { FAKE_WORK: '' }));
+  assert.match(r.err, new RegExp(`a driver is already running this loop \\(pid ${pid}\\)`));
+  assert.equal(budgets(p), '3.00', 'only the first started a session');
+  say(p, '/potato loop off');
+});
+
+test("loop indestructible: of several drivers that find a dead one's lock at the same moment, one drives", async () => {
+  const p = setup();
+  fs.writeFileSync(path.join(p.state, 'loop.json'), JSON.stringify({ id: 'x', kind: 'indestructible', active: true, cycle: 1, phase: 'research', branch: 'b', nudges: 0 }));
+  // A running pid that started at another time: the driver's old pid, now another program's.
+  const place = process.platform === 'linux' ? { boot: fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() } : {};
+  fs.writeFileSync(path.join(p.state, 'loop.lock.4'), JSON.stringify({ pid: process.pid, started: 'earlier', platform: process.platform, ...place }));
+  const env = { ...process.env, ...driverEnv(p, { FAKE_DO: 'spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 120000)"]);' }), POTATO_STATE_DIR: p.state };
+  delete env.CLAUDE_PROJECT_DIR;
+  delete env.POTATO_MODE;
+  let refused = 0;
+  const ends = Array.from({ length: 6 }, () => {
+    const c = spawn(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), 'loop', 'run', '--max-cost', '3'], { cwd: p.dir, env, stdio: ['ignore', 'ignore', 'pipe'] });
+    let err = '';
+    c.stderr.on('data', (d) => (err += d));
+    return new Promise((ok) => c.on('close', () => ok((refused += /driver/.test(err) ? 1 : 0))));
+  });
+  for (const until = Date.now() + 30000; refused < 5 && Date.now() < until; ) await new Promise((ok) => setTimeout(ok, 50));
+  assert.equal(refused, 5);
+  assert.deepEqual(fs.readdirSync(p.state).filter((n) => n.startsWith('loop.lock')), ['loop.lock.5']);
+  waitFor('the session', () => fs.existsSync(path.join(p.state, 'budgets')));
+  assert.equal(budgets(p), '3.00');
+  // Not cli(): it would keep this process from collecting the driver, which then looks alive on macOS.
+  spawn(process.execPath, [path.join(ROOT, 'cli', 'potato.js'), 'loop', 'stop'], { cwd: p.dir, env, stdio: 'ignore' });
+  await Promise.all(ends);
+  assert.equal(state(p).active, false);
+});
+
+test('loop indestructible: ending the driver ends its session too, and the loop can be resumed', { skip: process.platform === 'win32' && 'Windows has no signal a program can answer' }, () => {
+  const p = setup({ loop: { maxCost: 3 } });
+  process.kill(startDetached(p, hanging(p)), 'SIGTERM');
+  waitFor('the driver to say so', () => /interrupted/.test(fs.readFileSync(path.join(p.state, 'loop.log'), 'utf8')));
+  assertBeatsStop(p);
+  assert.equal(state(p).active, true);
 });
 
 test('loop with tdd: seams come before research, the adversary is given them, and the build note must name the red run', () => {

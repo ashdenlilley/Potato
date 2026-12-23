@@ -45,7 +45,7 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
 - `guard.dependencies: "allow"` turns the dependency guard off.
 - `prose.budget` is the line count above which an instruction file is reported.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
-- `loop.maxCycles` and `loop.maxCost` (dollars, indestructible only) cap [the loop](loop-and-test-first.md#the-loop); `0` means no cap. `loop.maxRedCycles` is how many cycles in a row may end with the gate red before the loop stops; `0` never stops for that.
+- `loop.maxCycles` and `loop.maxCost` (US dollars, indestructible only) cap [the loop](loop-and-test-first.md#the-loop). `maxCycles: 0` means no cap. The indestructible loop does not start until `maxCost`, or `--max-cost` when starting it, sets an amount. `loop.maxRedCycles` is how many cycles in a row may end with the gate red before the loop stops; `0` never stops for that.
 - `tdd.enabled: false` turns [test-first](loop-and-test-first.md#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase. `tdd.confirm: true` has the agent wait for your yes to its seams before coding in an ordinary session; the loop never waits.
 
 A setting that cannot be used falls back to its default, and you are told which one. On/off settings take `true` or `false` without quotes; `"false"` in quotes is not off. The loop does not start on such a file.
