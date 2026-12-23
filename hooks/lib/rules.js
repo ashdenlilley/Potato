@@ -12,7 +12,7 @@ const { spawnSync } = require('child_process');
 const VERSION = 2;
 // The potato release this runner's code last changed in; tests/release.test.js makes every change bump it. A vendored copy keeps it,
 // so an older .potato/check.js can be told from a newer one whatever else (formatting, line endings) differs.
-const RUNNER = '0.7.0';
+const RUNNER = '0.8.0';
 
 // [major, minor, patch] of the RUNNER a runner's text carries, or null for a copy from before it was marked.
 function runnerVersion(text) {

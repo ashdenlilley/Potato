@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-23)
+
+**Before you upgrade:**
+
+- Potato now needs Claude Code 2.1.287 or later.
+- If CI runs `.potato/check.js`, run `potato init` again and commit that file, or CI keeps the old rules.
+- The unattended loop refuses to start without a cost cap.
+- Permission rules, scripts and aliases that name `bin/potato` must name `cli/potato.js`.
+- Corrections no longer hold up finishing, unless you set `"ratchet": { "block": true }`.
+
+**Everything that changed:**
 
 - **An agent can no longer switch Potato off by editing its state, and has to ask before doing it in Claude Code's settings.**
   - Writing, moving or deleting files in `~/.claude/potato` (or `POTATO_STATE_DIR`) is refused in every mode except `off`. That is where the mode and your approvals are kept. Reading them and Potato's own commands work as before.
@@ -71,6 +81,7 @@
   - **A session that dies without reporting its cost counts as all it was allowed,** not as nothing, so it ends the loop.
   - **It neither starts nor goes on in `off` or `advise` mode,** where nothing would hold back a session with no permission prompts.
   - **A second driver can no longer start beside the first** after the machine slept. A dead driver is told from a sleeping one by its process, not by the age of its lock, and the session it left running is ended before another starts.
+  - On Windows, a loop whose driver died no longer refuses at times to start again, and stopping it on a busy machine waits for the driver instead of reporting at once that it is not confirmed.
 - **The gate no longer blocks a session over work that is not its own or not finished.**
   - A session that changed nothing is told about files another open session changed in the same folder, and not blocked over them. One that ran any command that might write files is gated as before.
   - While a background agent, or a background command that may change files, is running, the gate waits: it says so, uses no attempt and runs when that work ends. Servers and watchers do not hold it up.
