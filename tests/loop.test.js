@@ -593,4 +593,7 @@ test('loop with tdd: seams come before research, the adversary is given them, an
   assert.equal(say(r, 'how is it going?').json, null, 'tdd.confirm does not make a loop wait');
   write(r.dir, { 'src/a.js': 'exports.a = 2;\n' });
   assert.match(stop(r).json.reason, /✗ tdd[\s\S]*at a seam you named/, 'and no human agreed a seam in one');
+  assert.equal(say(r, 'Quick prototype, no tests please.').json, null, 'a loop keeps the test rule');
+  say(r, "No, don't use var anywhere in this codebase");
+  assert.match(stop(r).json.reason, /✗ tdd[\s\S]*✗ open corrections/, 'and holds the turn for a correction');
 });

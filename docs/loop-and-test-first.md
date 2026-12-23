@@ -55,9 +55,20 @@ With `bypassPermissions` Claude Code itself asks nothing. Potato's hooks still r
 
 On by default. `"tdd": { "enabled": false }` turns all of it off.
 
-- **Every prompt** in an ordinary session carries a short reminder (about 130 tokens) before the agent explores: name the seams it will test at and carry on, with one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside. The agent does not wait for you; set `"tdd": { "confirm": true }` to have it get your yes to the seams first.
-- **The Stop gate** refuses a change to logic that comes with no change to a test file since the gate was last green. Logic is a JavaScript, TypeScript, Vue, Svelte, Astro, Python, notebook, Go or Rust file that is not a test. The only other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`, which covers that change and not the next. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
+- **At session start**, and again after a resume or compaction, the agent is told how work goes here (about 80 tokens): it names the seams it will test at and carries on, with one failing test and one minimal change per slice. A seam is a public boundary where behaviour shows without reaching inside. The agent does not wait for you; set `"tdd": { "confirm": true }` to have it get your yes to the seams first.
+- **The Stop gate** refuses a change to logic that comes with no change to a test file since the gate was last green. Logic is a JavaScript, TypeScript, Vue, Svelte, Astro, Python, notebook, Go or Rust file that is not a test. Some changes [need no test](#what-needs-no-test). For the rest, the other way through is `potato debt add --what "no test: <why>" --upgrade "<when it needs one>"`. One entry covers the files changed at that point, for the rest of the session or until `potato debt pay` removes it. In `advise` mode it is reported, not refused. A plain rename or a pure refactor trips it too, and takes the debt entry.
+- **You can call it off.** "Quick prototype, no tests please" in your prompt lets logic through without a test for that session, and the gate tells you so once. Asking for tests ("now add tests") brings it back. Only your own words count, not pasted text or anything the agent says, and it does nothing in `strict` mode or in the loop.
 - **In the loop** nobody is there to agree seams, so the seams phase writes them down, the research has to name one, and the `potato:adversary` subagent confirms or rejects each in the challenge. The build phase is not done until its note has a `Red:` line naming the failure seen before the fix.
 - **The `potato:tdd` skill** holds what no hook can check: what a good test is, and the tests not worth keeping.
 
 The gate cannot see the order things were written in. It holds "a logic change has a test change", not "the test came first".
+
+### What needs no test
+
+Potato compares each changed file with what it was when the gate last passed. It has no parser, so whenever it cannot tell, a test is needed.
+
+- **Comments, blank lines and docstrings**, in JavaScript, TypeScript, Python, Go and Rust. Comments a tool acts on (`//go:build`, `@jsx`, `webpackChunkName`) count as code, and so do docstrings with a doctest or in a file that reads `__doc__`.
+- **Type annotations.** In TypeScript: interfaces, type aliases, `import type`, and the types of variables, parameters and results. In Python: hints on functions and on variables outside classes, and the `typing` imports for them. Not in a TypeScript file with decorators, on a decorated Python function, or in a Python file using a library that reads hints, such as pydantic or typer. Casts (`x as T`), class fields and a changed default value still need a test.
+- **Whole top-level functions removed**, with nothing added. Their names in an export list and imports only they used may go too. No other source or settings file may still mention the name, and it must not be one a framework calls by name, such as `GET` or `main`. With an earlier green change to the same file in the session, a test is needed.
+
+Everything else needs one: a condition, guard clause, line, method or class removed from code that stays, any new or moved file, and any change to a `.vue`, `.svelte`, `.astro` or `.ipynb` file.

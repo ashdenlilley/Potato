@@ -33,8 +33,8 @@ If the agent cannot get to green, Potato hands back to you after five attempts, 
 - **Edit checks.** Your linter and your own pattern rules run on each file as it is edited.
 - **The gate.** Lint, types and tests run when the agent stops. The first gate of a session runs everything. Later ones run what relates to the change, and docs-only changes run nothing.
 - **Guards.** `--no-verify` is refused. A new suppression or skipped test is shown to you to approve, and refused when nobody is there to ask. Changing check config, deleting tests and adding a dependency ask you first, unless your prompt asked for it by name.
-- **The ratchet.** When you correct the agent, it cannot finish until it records where the lesson now lives: a type, a check, a test or, with a reason, prose.
-- **Test-first.** The agent is asked to start from a failing test. The gate refuses a logic change with no test change.
+- **The ratchet.** When you correct the agent, Potato suggests turning the lesson into a type, a check, a test or, with a reason, prose. With `ratchet.block` on, in `strict` mode and in the loop, the agent cannot finish until it has recorded where the lesson lives.
+- **Test-first.** The agent is asked to start from a failing test. The gate refuses a logic change with no test change, unless you said you want no tests.
 - **The loop.** `/potato loop-fragile` and `/potato loop-indestructible` research, build, review and commit in cycles with nobody watching. Read [the loop](docs/loop-and-test-first.md#the-loop) first.
 - **Reviews.** `/potato:review` looks for bugs, `/potato:trim` for code you do not need. A change of 400 lines or more is sent to a reviewer subagent once.
 - **Less noise.** Long output from successful commands is shortened before the agent reads it. The full text stays on disk.
@@ -63,7 +63,7 @@ With `claude -p` or in CI there is nobody to ask, so a question becomes a refusa
 
 ## What it costs, and what the evals show
 
-At session start Potato adds about 450 words of instructions and a short map of the repository. Each prompt adds about 130 tokens. You also wait for your checks to run.
+At session start Potato adds about 500 words of instructions and a short map of the repository. You also wait for your checks to run.
 
 37 small scenarios, run in real headless sessions with and without version 0.4.0:
 

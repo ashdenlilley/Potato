@@ -73,7 +73,7 @@ When the agent stops, the gate looks at what changed in the session. If nothing 
 
 **What it tells you.** If no lint, type or test command is found, you are told when the session starts and again when the agent first stops after a change. Otherwise, one line with the checks, the time and the size of the change. `potato size` gives the agent the same size figures. Changed check config, deleted tests and new dependencies are called out; in `strict` mode they block unless your prompt asked for them. These are mentioned once and never block: assertions changed in existing tests, a new test with no assertion, source files deleted, debugger statements, and `.orig`, `.rej`, `.bak`, `.tmp` or `~` files left behind.
 
-**Test-first** adds one more check here: a logic change needs a test change. See [the loop and test-first](loop-and-test-first.md#test-first).
+**Test-first** adds one more check here: a logic change needs a test change. Comments, type annotations and removed functions do not. See [the loop and test-first](loop-and-test-first.md#test-first).
 
 ## The guard
 
@@ -116,7 +116,7 @@ When an edit would skip, focus or silence something, `gate` mode shows you the e
 
 ## The ratchet
 
-When your prompt reads as a correction ("no, don't use timers for that", "I already told you…", "always go through the client"), Potato logs it as `c-xxxxxx`. It tells the agent to apply it and then promote it: try the design, then a check, then a runtime proof, then prose. The agent cannot finish the turn until it records where the lesson landed:
+When your prompt reads as a correction ("no, don't use timers for that", "I already told you…", "always go through the client"), Potato logs it as `c-xxxxxx`. It tells the agent to apply it and then promote it: try the design, then a check, then a runtime proof, then prose. By default that is a suggestion, and nothing waits for it. With `ratchet.block: true`, in `strict` mode and in the loop, the agent cannot finish the turn until it records where the lesson landed:
 
 ```
 potato rule add --id no-raw-fetch --pattern "\bfetch\(" --paths "src/**/*.ts" --except "src/lib/http/**" \
@@ -132,7 +132,7 @@ potato ledger resolve c-4f2a91 --layer static --ref rule:no-raw-fetch \
 - Rules gate **newly added lines only**. Existing violations are reported as a backlog (`potato check --all`), so a rule applies to new code at once and cleanup follows.
 - The `--ref` has to exist: a file, a `file:line`, or `rule:<id>`. Recording a lesson as `prose` or `human` requires `--why-not`, the reason no check could hold it.
 - Each lesson is one small JSON file in `.potato/ledger/`, so parallel agents on different branches do not conflict. It includes the first 300 characters of the correction.
-- Detection is deliberately conservative and never looks at the first prompt of a new session. A false positive costs the agent one `potato ledger dismiss`.
+- Detection is deliberately conservative. It never looks at the first prompt of a new session or at text you pasted or quoted, and the terms of a new task ("Add a login page. Don't use a library.") do not count. A false positive costs the agent one `potato ledger dismiss`.
 - `ratchet.promote: "later"` postpones the work. See [cost settings](configuration.md#cost-settings).
 
 The ledger gives you one number to watch: the share of lessons held by code or checks rather than by prose or people.
@@ -143,8 +143,8 @@ A shortcut is a file in `.potato/debt/`, not a comment: `potato debt add --what 
 
 ## What the agent reads
 
-- **At session start**: about 450 words. The pyramid, the order for finding the smallest complete change, the rules of the mode, the report, and the detected checks. Then the map: up to 24 lines of directories, file counts and main file types. `map.enabled: false` or `POTATO_MAP=0` turns the map off.
-- **On every prompt**: the test-first reminder, about 130 tokens. `tdd.enabled: false` turns it off.
+- **At session start**, and again after a resume or compaction: about 500 words. The pyramid, the order for finding the smallest complete change, the rules of the mode, test-first, the report, and the detected checks. Then the map: up to 24 lines of directories, file counts and main file types. `map.enabled: false` or `POTATO_MAP=0` turns the map off.
+- **On a prompt**: nothing, unless it reads as a correction or says you want no tests.
 - **On a failure**: what failed, and what to do about it.
 - **Subagents** get a short version. All but Potato's own reviewer and trimmer are asked to report findings as `path:line`, the evidence, and what they did not check.
 - **Folded output.** A successful command whose output exceeds `shrink.maxChars` (default 8000) reaches the model as its head and tail, with a marker naming the file that holds the rest. Failed commands are not folded. A few commands whose non-zero exit is not an error, such as `grep` and `diff`, are folded like any other.

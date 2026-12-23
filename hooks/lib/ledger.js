@@ -7,36 +7,42 @@ const path = require('path');
 const crypto = require('crypto');
 const { stateDir, mainRoot, readJson, writeJson } = require('./runtime');
 const { loadRules } = require('./rules');
+const asked = require('./asked');
 
 const LAYERS = ['codebase', 'static', 'verification', 'prose', 'human'];
 
 // Conservative on purpose: a miss costs nothing, a false hit costs the agent one dismiss command.
 const CORRECTION = [
-  /^\s*(no|nope)\s*[,.!:;-]/i,
-  /^\s*no\s+(that|this|it|not|don'?t|stop|you|we|i)\b/i,
+  // "No" also answers a question or declines an offer, so what follows has to put something right.
+  /^\s*(?:no|nope)\b[\s,.!:;-]*(?:(?:don'?t|do not)\s(?!worry|bother|need)|never\b(?!\s?mind)|stop\b|always\b|use\b|wrong\b|revert\b|undo\b|not\s(?!yet|now|needed|necessary|really|at all)|(?:that|this|it)(?:'?s| is)?\s(?:wrong|incorrect|broken|not\s(?!needed|necessary|a problem|yet)|should)|i\s(?:said|told|meant|wanted|asked)\b|we\s(?:use|don'?t|never|always)\b)/i,
   /^\s*wrong\b/i,
   /^\s*stop[,.!]/i,
-  /\b(don'?t|do not|never|stop)\s+(ever\s+)?(use|using|do|doing|add|adding|write|writing|create|creating|put|make|making|call|calling|import|touch|edit|change|changing|remove|delete|commit|push|mock|skip|leave|hardcode|assume)\b/i,
-  /\balways\s+(use|run|add|write|check|prefer|put|keep|ask|make|call|import)\b/i,
   /\b(i|we)\s+(already\s+|just\s+)?(told|said|asked|mentioned)\b/i,
   /\b(as|like)\s+i\s+(said|mentioned|told)\b/i,
   /\byou\s+(forgot|missed|broke|ignored|keep|shouldn'?t|should not|didn'?t|did not|weren'?t supposed)\b/i,
-  /\bwhy\s+(did|are|do|would)\s+you\b/i,
+  /\bwhy\s+did\s+you\s+(not|delete|remove|change|edit|touch|break|ignore|skip|rewrite|drop|revert|rename|commit|push|disable)\b/i,
   /\b(that'?s|that is|this is|it'?s)\s+(wrong|incorrect|not right|not what|broken)\b/i,
   /\b(revert|undo)\s+(that|this|it|your|the)\b/i,
   /\bnot\s+what\s+i\s+(asked|wanted|meant)\b/i,
+];
+
+// A standing instruction. In a prompt that sets a new task it is one of that task's terms, not a correction.
+const STANDING = [
+  /\b(don'?t|do not|never|stop)\s+(ever\s+)?(use|using|do|doing|add|adding|write|writing|create|creating|put|make|making|call|calling|import|touch|edit|change|changing|remove|delete|commit|push|mock|skip|leave|hardcode|assume)\b/i,
+  /\balways\s+(use|run|add|write|check|prefer|put|keep|ask|make|call|import)\b/i,
   /\b(use|prefer)\s+\S+(\s+\S+){0,3}\s+instead(\s+of)?\b/i,
 ];
+const TASK = /^\s*(?:(?:ok(?:ay)?|good|great|thanks|now|next|then|please|also|and|(?:can|could|would|will) you|i(?:'d like| want| need)(?: you)? to|let'?s)[\s,]+)*(?:add|build|create|write|implement|make|set up|generate|design|develop|scaffold|refactor|rewrite|migrate|port|convert)\b/i;
 
 // An instruction scoped to this one task is not a lesson for every later one.
 const ONE_OFF = /\b(this time|for now|for the moment|(just )?this once|for today|for this (one|task|change|pr|commit|ticket|file)|in this (case|pr|change))\b/i;
 
 function looksLikeCorrection(prompt) {
-  if (!prompt || prompt.length > 2000) return false;
-  const t = prompt.trim();
-  if (!t || t.startsWith('/') || t.startsWith('#')) return false;
-  const lasting = t.split(/[.!?;]\s+|\n+/).filter((s) => !ONE_OFF.test(s));
-  return lasting.some((s) => CORRECTION.some((re) => re.test(s)));
+  const t = asked.own(prompt).replace(/’/g, "'").trim();
+  if (!t || t.length > 2000 || t.startsWith('/') || t.startsWith('#')) return false;
+  const all = t.split(/(?<=[.!?;])\s+|\n+/);
+  const task = all.findIndex((s) => TASK.test(s));
+  return all.some((s, i) => !ONE_OFF.test(s) && (CORRECTION.some((re) => re.test(s)) || ((task < 0 || i < task) && !/\?$/.test(s) && STANDING.some((re) => re.test(s)))));
 }
 
 // One place for all worktrees: a correction given in one is often resolved from another.
@@ -58,7 +64,7 @@ function backlogDir(root) {
 }
 
 function openCorrection(root, sid, prompt, deferred) {
-  const entry = { id: newId(), session: sid, at: new Date().toISOString(), prompt: prompt.trim().slice(0, 300) };
+  const entry = { id: newId(), session: sid, at: new Date().toISOString(), prompt: asked.own(prompt).trim().slice(0, 300) };
   if (deferred) entry.deferred = true;
   writeJson(path.join(deferred ? backlogDir(root) : openDir(root), `${entry.id}.json`), entry);
   return entry;

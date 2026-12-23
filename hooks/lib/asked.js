@@ -12,6 +12,43 @@ const CHANGE =
   /\b(?:turn (?:on|off)|enable|disable|add|update|change|edit|set|configure|modify|tighten|loosen|relax|raise|lower|bump|switch|migrate|rewrite|fix|remove|delete|drop|put|move|rename|replace|extend|include|exclude|ignore|allow)\b/;
 const ADOPT = /\b(?:use|using|add|install|adopt|switch to|migrate to|move to|pull in|bring in|depend on|import|upgrade to|with|via)\b/;
 
+// The person's own words: not what they pasted, quoted or fenced, nor what Claude Code put in a tag for them. A paste can
+// hold a closing tag of its own, so a tag runs to the last one.
+function own(prompt) {
+  return String(prompt || '')
+    .replace(/<([a-z]+[_-][\w-]*)\b[^>]*>(?:[\s\S]*<\/\1\s*>|[\s\S]*$)/gi, '\n')
+    .replace(/^```[\s\S]*?(?:^```|$(?![\s\S]))/gm, '')
+    .replace(/^\s*>.*$/gm, '');
+}
+
+const TESTS = '(?:(?:any|the|new|more|unit|automated) )*tests?';
+const TAIL = '(?: (?:or \\w+|please|thanks|needed|necessary|required|at all|yet|for now|for (?:this|it)(?: one)?|this time))*$';
+const NO_TESTS = new RegExp(
+  '^(?:(?:and|but|so|also|just|please|with) )*(?:' +
+    [
+      `(?:no|without) ${TESTS}`,
+      `(?:don't|do not|no need to) (?:write|add|create|include|bother (?:with|writing|adding)|need|worry about) ${TESTS}`,
+      `we don't need ${TESTS}`,
+      `skip (?:writing |adding )?(?:any )?tests`,
+      `(?:tests? (?:are|is)(?:n't| not)|no tests? (?:are|is)) (?:needed|necessary|required|wanted)`,
+      `no need for ${TESTS}`,
+      `(?:build|make|write|add|create|implement|do|fix|change|sketch|hack|prototype|try|give|put)\\b.* (?:with no|without) ${TESTS}`,
+    ].join('|') +
+    `)${TAIL}`
+);
+const WANTS_TESTS = /\b(?:add|write|create|include|restore|bring back)\b/;
+
+// true when the prompt says no tests are wanted ("quick prototype, no tests please"), false when it asks for some,
+// null when it says neither. Only a clause that says that and nothing else counts: "there are no tests here" is a remark.
+function noTests(prompt) {
+  const text = own(prompt).toLowerCase().replace(/’/g, "'");
+  for (const s of text.split(/(?<=[.!?;:])\s+|\n+/)) {
+    if (/\?\s*$/.test(s)) continue;
+    if (s.split(/[,;:()]| - | – | — /).some((c) => NO_TESTS.test(c.replace(/[.!]+\s*$/, '').replace(/\s+/g, ' ').trim()))) return true;
+  }
+  return asks(text, WANTS_TESTS, /\btests?\b/) ? false : null;
+}
+
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 function sentences(prompt) {
@@ -84,4 +121,4 @@ function dependency(prompt, spec) {
   return asks(String(prompt || '').replace(/_/g, '-'), ADOPT, re);
 }
 
-module.exports = { configChange, sectionChange, testDeletion, dependency, packageName };
+module.exports = { own, noTests, configChange, sectionChange, testDeletion, dependency, packageName };

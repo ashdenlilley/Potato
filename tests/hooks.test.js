@@ -260,9 +260,9 @@ test('gate: strict mode blocks on changed check config; gate mode flags it for t
   assert.equal(stop(s).json.decision, 'block');
 });
 
-test('ratchet: a correction opens, blocks the stop, and resolving it writes a committed ledger entry', () => {
+test('ratchet.block: a correction opens, blocks the stop, and resolving it writes a committed ledger entry', () => {
   const p = project({ 'src/a.js': 'a\n' });
-  config(p, {});
+  config(p, { ratchet: { block: true } });
   start(p);
   assert.equal(say(p, "don't use timers to fix ordering").json, null, 'first prompt is a request, not a correction');
   const c = say(p, "no, don't use setTimeout to fix ordering bugs");
@@ -359,7 +359,7 @@ test('a hook fed garbage exits 0 and stays out of the way', () => {
   }
 });
 
-test('tdd gate: a logic change with no test change blocks; a test, or a "no test" debt entry, passes it once', () => {
+test('tdd gate: a logic change with no test change blocks; a test, or a "no test" debt entry, passes it', () => {
   const cfg = { checks: [{ name: 'unit', kind: 'test', run: PASS }] };
   const p = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify(cfg) });
   start(p);
@@ -372,8 +372,10 @@ test('tdd gate: a logic change with no test change blocks; a test, or a "no test
   assert.equal(cli(p, ['debt', 'add', '--what', 'no test: a constant changed, nothing branches on it', '--upgrade', 'when a.js gains logic']).code, 0);
   assert.notEqual((stop(p).json || {}).decision, 'block', 'the exception is on the record');
   write(p.dir, { 'src/a.js': 'exports.a = 3;\n' });
-  assert.equal(stop(p).json.decision, 'block', 'a debt entry covers the change it was written for, not the next one');
-  write(p.dir, { 'src/a.test.js': "require('node:assert').equal(require('./a').a, 3);\n" });
+  assert.notEqual((stop(p).json || {}).decision, 'block', 'and covers later changes to the same file');
+  write(p.dir, { 'src/b.js': 'exports.b = 1;\n' });
+  assert.equal(stop(p).json.decision, 'block', 'but no other file');
+  write(p.dir, { 'src/b.test.js': "require('node:assert').equal(require('./b').b, 1);\n" });
   assert.notEqual((stop(p).json || {}).decision, 'block');
 
   const off = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify({ ...cfg, tdd: { enabled: false } }) });
@@ -385,8 +387,7 @@ test('tdd gate: a logic change with no test change blocks; a test, or a "no test
 test('tdd.confirm: off by default, the agent states its seams and goes on; on, it waits for a yes; the gate refuses in both and claims no agreement nobody gave', () => {
   const run = (tdd) => {
     const p = project({ 'src/a.js': 'exports.a = 1;\n', '.potato/config.json': JSON.stringify({ tdd, checks: [{ name: 'unit', kind: 'test', run: PASS }] }) });
-    start(p);
-    const prompt = ctx(say(p, 'add a retry to the fetcher'));
+    const prompt = ctx(start(p)).match(/Test-first:.*/)[0];
     write(p.dir, { 'src/a.js': 'exports.a = 2;\n' });
     const gate = stop(p).json;
     assert.equal(gate.decision, 'block');
@@ -396,7 +397,7 @@ test('tdd.confirm: off by default, the agent states its seams and goes on; on, i
   // "false" as a string is not a yes to waiting: the default stands and the human is told.
   for (const tdd of [undefined, {}, { confirm: false }, { confirm: 'false' }]) {
     const { prompt, gate } = run(tdd);
-    assert.match(prompt, /name the seams[\s\S]*carry on; do not wait for an answer[\s\S]*at a named seam/);
+    assert.match(prompt, /naming the seams.*without waiting for an answer.*one failing test/);
     assert.doesNotMatch(prompt, /human|agreed/);
     assert.match(gate.reason, /at a seam you named/);
     assert.doesNotMatch(gate.reason, /agreed/);
@@ -404,20 +405,21 @@ test('tdd.confirm: off by default, the agent states its seams and goes on; on, i
     else assert.equal(gate.systemMessage, undefined);
   }
   const { prompt, gate } = run({ confirm: true });
-  assert.match(prompt, /name the seams[\s\S]*get the human's yes[\s\S]*at an agreed seam/);
-  assert.doesNotMatch(prompt, /do not wait/);
+  assert.match(prompt, /naming the seams.*getting the human's yes/);
+  assert.doesNotMatch(prompt, /without waiting/);
   assert.match(gate.reason, /at a seam the human agreed/);
 });
 
-test('tdd prompt: every ordinary prompt carries the reminder, beside a correction too; off mode and tdd.enabled false are silent', () => {
+test('an ordinary prompt adds nothing; turning potato on from off states test-first', () => {
   const p = project();
   start(p);
-  assert.match(ctx(say(p, 'add a retry to the fetcher')), /potato tdd:[\s\S]*seams[\s\S]*failing test/);
-  const both = ctx(say(p, 'No, do not use var here, use const instead'));
-  assert.match(both, /reads as a correction/);
-  assert.match(both, /potato tdd:/);
+  assert.equal(say(p, 'add a retry to the fetcher').json, null);
+  const fix = ctx(say(p, 'No, do not use var here, use const instead'));
+  assert.match(fix, /reads as a correction/);
+  assert.doesNotMatch(fix, /seams/);
   say(p, '/potato off');
   assert.equal(say(p, 'add a retry to the fetcher').json, null);
+  assert.match(ctx(say(p, '/potato gate')), /Test-first: the gate refuses/);
   const off = project({ '.potato/config.json': JSON.stringify({ tdd: { enabled: false } }) });
   start(off);
   assert.equal(say(off, 'add a retry to the fetcher').json, null);

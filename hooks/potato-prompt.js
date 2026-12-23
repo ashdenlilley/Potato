@@ -1,24 +1,17 @@
 'use strict';
-// UserPromptSubmit: mode switching, the ratchet's intake, and the test-first reminder. With tdd.enabled false,
-// ordinary prompts cost zero tokens.
+// UserPromptSubmit: mode switching, the ratchet's intake, and "no tests please". Ordinary prompts cost zero tokens.
 
 const rt = require('./lib/runtime');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
 const ledger = require('./lib/ledger');
+const asked = require('./lib/asked');
 const loop = require('./lib/loop');
 const { potato } = require('./lib/command');
 const baselineRun = require('./lib/baseline');
 
 const COMMAND = /^\/potato(?::potato)?(?:\s+(off|advise|gate|strict|status))?\s*$/i;
 const LOOP = /^\/potato(?::potato)?\s+loop(?:-(fragile|indestructible))?(?:\s+([\s\S]*))?$/i;
-// Said before the agent explores: the seams have to be settled while changing them is still free.
-// Waiting for a yes is opt-in (tdd.confirm), because it stops a session nobody is watching.
-const reminder = (confirm) =>
-  'potato tdd: if this prompt asks for a change in behaviour, name the seams you will test at before anything else (the public interfaces, one line each on what a test there catches and what it misses) ' +
-  (confirm ? 'and get the human\'s yes; with nobody to ask, state them and go on. ' : 'and carry on; do not wait for an answer. ') +
-  `Then one slice at a time: one failing test at ${confirm ? 'an agreed' : 'a named'} seam, seen to fail, then only the code that passes it. No refactoring until review. ` +
-  'The gate refuses a logic change that comes with no test change. The potato:tdd skill says what a good test is.';
 
 rt.run(async () => {
   const input = await rt.readStdin();
@@ -77,7 +70,7 @@ rt.run(async () => {
     rt.shareSession(sid, state);
     rt.logEvent(root, { sid, type: 'mode', mode: arg });
     if (arg === 'off') rt.emitContext('UserPromptSubmit', 'POTATO MODE OFF. Gates, guards and edit checks are disabled for this session. Tell the user in one line.');
-    else if (was === 'off') rt.emitContext('UserPromptSubmit', instructions.full(arg, root, cfg, detect.resolve(root, cfg)));
+    else if (was === 'off') rt.emitContext('UserPromptSubmit', instructions.full(arg, root, cfg, detect.resolve(root, cfg), state.noTests && arg !== 'strict'));
     else rt.emitContext('UserPromptSubmit', `POTATO MODE CHANGED: ${arg}. Tell the user in one line.`);
     return;
   }
@@ -90,14 +83,18 @@ rt.run(async () => {
   // Kept for this turn so the guards can tell what the human asked for by name (lib/asked.js).
   state.prompt = prompt.slice(0, 4000);
   const first = state.prompts === 1;
+  // Holds until the person asks for tests. Read from their prompt only, so an agent cannot excuse itself.
+  const noTests = asked.noTests(prompt);
+  const news = noTests === true && !state.noTests;
+  if (noTests !== null) state.noTests = noTests;
   rt.saveSession(root, sid, state);
   rt.shareSession(sid, state);
   if (state.mode === 'off') return;
-  // A loop settles its seams in its own phases, which carry the same rules.
-  const tdd = cfg.tdd.enabled && ![root, home].some((r) => loop.owns(loop.load(r), sid)) ? reminder(cfg.tdd.confirm) : '';
-  const tell = (text) => rt.emitContext('UserPromptSubmit', [text, tdd].filter(Boolean).join('\n\n'));
+  const strict = state.mode === 'strict' || [root, home].some((r) => loop.owns(loop.load(r), sid));
+  const excused = news && cfg.tdd.enabled && !strict ? 'potato: the human wants no tests, so the gate accepts logic changes without one in this session.' : '';
+  const tell = (text) => rt.emitContext('UserPromptSubmit', [text, excused].filter(Boolean).join('\n\n'));
   if (first || !ledger.looksLikeCorrection(prompt)) {
-    if (tdd) tell('');
+    if (excused) tell('');
     return;
   }
 
@@ -114,7 +111,9 @@ rt.run(async () => {
   rt.logEvent(root, { sid, type: 'correction', id: entry.id });
   tell(
     [
-      `potato: this reads as a correction (${entry.id}). Apply it, then make it impossible to repeat.`,
+      cfg.ratchet.block || strict
+        ? `potato: this reads as a correction (${entry.id}). Apply it, then make it impossible to repeat.`
+        : `potato: this reads as a correction (${entry.id}). Apply it. If it holds beyond this task, a check would keep it from coming back; that is a suggestion and does not hold up finishing.`,
       'Try each layer in order and stop at the first that holds it:',
       '1 codebase: can a type, API change or refactor make the wrong version unwritable?',
       `2 static: can a lint rule or test fail on it? Quick ban: \`${potato('rule add --id <id> --pattern "<regex>" --paths "<glob>" --message "<what to do instead>" --bad "<a line it must catch>"')}\`. Rules only fail newly written lines, so do not exempt files that still have the old pattern.`,

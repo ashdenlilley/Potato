@@ -8,6 +8,7 @@ const rt = require('./lib/runtime');
 const git = require('./lib/git');
 const detect = require('./lib/detect');
 const instructions = require('./lib/instructions');
+const loop = require('./lib/loop');
 const map = require('./lib/map');
 const rules = require('./lib/rules');
 const { enter } = require('./lib/baseline');
@@ -60,7 +61,8 @@ rt.run(async () => {
     child.unref();
   }
   const plan = detect.resolve(root, cfg);
-  let text = instructions.full(mode, root, cfg, plan);
+  const looping = [root, rt.homeRoot(root)].some((r) => loop.owns(loop.load(r), sid));
+  let text = instructions.full(mode, root, cfg, plan, looping || (state.noTests && mode !== 'strict'));
   if (cfg.map.enabled && process.env.POTATO_MAP !== '0') {
     const m = map.build(root, { maxLines: cfg.map.maxLines });
     if (m) text += `\n\n${m}`;
