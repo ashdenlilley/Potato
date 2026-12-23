@@ -29,6 +29,11 @@
 - **The guard and the Stop gate now see a check being hollowed out in a shared file,** such as `"test": "true"` in `package.json` or `ignore = ["ALL"]` under Ruff in `pyproject.toml`. Before, both were silent and the gate was green.
   - The guard asks before an edit changes a script or tool section the checks rely on; `strict` refuses. The Stop gate names any that differ from the commit the session started at, however they were changed; `strict` blocks. Dependencies, versions, other scripts and new checks pass as before.
   - Creating `.potato/config.json` now asks too, not only changing it, because the hooks run its commands outside Claude Code's sandbox. `/potato:init` still creates it without a question.
+- **The guard stops fewer ordinary commands, and misses fewer real ones.**
+  - `npm install 2>&1 | tail -5` no longer asks about a dependency called `2>&1`, and code such as `node -e "….map(k=>k)"` that only reads `package.json` is no longer refused as writing it. A function named `fit(` counts as a focused test only in a test file.
+  - Skipping the commit hooks is now also seen inside `bash -c "…"` and `(…)`, after `env`, `time`, `timeout` or `then`, and with `core.hookspath` in any case.
+  - "Remove the console.log calls from the tests" no longer counts as a yes to deleting the tests. The tests, or the file by name, must be what the prompt asks to remove.
+  - Re-run `potato init` and commit `.potato/check.js` to get the `fit(` change in CI.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
 - **The unattended loop (`/potato loop-indestructible`) needs a cost cap and can be stopped at once.**
   - **It does not start without a cap:** `loop.maxCost`, or `--max-cost <dollars>` when starting it. Each session gets what is left as `--max-budget-usd`. **Upgrading:** a loop that ran without a cap is refused until you set one.

@@ -77,12 +77,14 @@ function introduced(pairs, rel, allow) {
 }
 
 // Text inside heredocs, PowerShell here-strings and quotes is data (a commit message, a grep pattern), not flags.
-function bare(cmd) {
-  return String(cmd)
+const undocumented = (cmd) =>
+  String(cmd)
     .replace(/@(['"])[ \t]*\r?\n[\s\S]*?\r?\n[ \t]*\1@/g, ' ')
-    .replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ')
-    .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, '""');
-}
+    .replace(/<<-?\s*(['"]?)([A-Za-z_]\w*)\1[\s\S]*?\n[ \t]*\2(?=\s|$)/g, ' ');
+const unquote = (text, keep) => text.replace(/'[^']*'|"(?:[^"\\]|\\[\s\S])*"/g, keep || '""');
+const bare = (cmd, keep) => unquote(undocumented(cmd), keep);
+// A package may be quoted for its brackets or version: "requests>=2", ".[dev]".
+const oneWord = (q) => (/^.[\w@./[\],<>=~^*:+-]+.$/.test(q) ? q.slice(1, -1) : '""');
 
 function segments(cmd) {
   return cmd.split(/&&|\|\||[;|\n]/).map((s) => s.trim()).filter(Boolean);
@@ -91,17 +93,22 @@ function segments(cmd) {
 const NO_VERIFY = /(^|\s)--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?(?=\s|$)/;
 const VERIFIED_SUBCOMMANDS = ['commit', 'push', 'merge', 'pull', 'rebase', 'am', 'cherry-pick'];
 
-function bypassesHooks(cmd) {
-  const text = bare(cmd);
+// What may stand before a command and still run it: a keyword, a wrapper with its flags, a variable.
+const LEAD = /^(?:(?:[{!]|if|then|else|elif|while|until|do|export|(?:env|time|sudo|command|exec|nohup|nice|timeout)(?:\s+-\S+)*(?:\s+\d+[smh]?)?|\w+=\S*)\s+)*/;
+
+function bypassesHooks(cmd, ps) {
+  // As for deletions, what a quote holds is read only when something on the line could run it.
+  const inner = shell.onlyText(cmd, { powershell: ps }) ? '' : unquote(shell.opened(undocumented(cmd), { powershell: ps }));
+  const text = `${bare(cmd)}\n${inner}`.replace(/[()]/g, ' ');
   if (/(^|[;\n&|]\s*)\$env:HUSKY\s*=\s*(?:0\b|"")/i.test(text)) return true; // how PowerShell sets it; a quoted "0" is "" by now
   for (const seg of segments(text)) {
-    const env = seg.match(/^((?:export\s+)?(?:\w+=\S*\s+)*)/)[1];
+    const env = seg.match(LEAD)[0];
     if (/\bHUSKY=0\b/.test(env) || /^export\s+HUSKY=0\b/.test(seg)) return true;
     const g = seg.slice(env.length).match(/^git\s+((?:-[cC]\s+\S+\s+|--?[\w-]+(?:=\S+)?\s+)*)(\S+)(.*)$/);
     if (!g) continue;
     const [, globals, sub, rest] = g;
-    if (/(^|\s)-c\s+core\.hooksPath=/.test(globals)) return true;
-    if (sub === 'config' && /core\.hooksPath\s+(\/dev\/null|"")(\s|$)/.test(rest)) return true;
+    if (/(^|\s)-c\s+core\.hooksPath=/i.test(globals)) return true;
+    if (sub === 'config' && /core\.hooksPath\s+(\/dev\/null|"")(\s|$)/i.test(rest)) return true;
     if (VERIFIED_SUBCOMMANDS.includes(sub) && NO_VERIFY.test(rest)) return true;
     if (sub === 'commit' && /(^|\s)-[aeqsv]*n[aeqsv]*[mFC]?(?=\s|$)/.test(rest)) return true;
   }
@@ -203,7 +210,7 @@ rt.run(async () => {
   if (tool === 'Bash' || tool === 'PowerShell') {
     const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
-    if (bypassesHooks(cmd)) {
+    if (bypassesHooks(cmd, ps)) {
       const msg =
         'potato: refused. This command bypasses the repository\'s commit hooks, which are part of the static-analysis layer. Run it without the bypass, read what the hook reports, and fix that.';
       log('bypass', mode === 'advise' ? 'warn' : 'deny', cmd.slice(0, 120));
@@ -228,7 +235,7 @@ rt.run(async () => {
       log('dependency', mode === 'advise' ? 'warn' : 'deny', manifest);
       return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);
     }
-    const installs = cfg.guard.dependencies === 'allow' ? [] : deps.installsIn(bare(cmd));
+    const installs = cfg.guard.dependencies === 'allow' ? [] : deps.installsIn(bare(cmd, oneWord));
     if (installs.length) return dependency(installs);
     return;
   }

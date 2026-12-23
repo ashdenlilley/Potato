@@ -4,6 +4,7 @@
 
 const path = require('path');
 const { parseJson } = require('./rules');
+const { unredirected } = require('./shell');
 
 function fromPackageJson(text) {
   let pkg;
@@ -136,7 +137,7 @@ const INSTALLERS = [
 // Packages a shell command would add. `npm install` alone, `pip install -r` and `pip install -e .` add nothing new.
 function installsIn(command) {
   const found = [];
-  for (const seg of String(command || '').split(/&&|\|\||[;|\n]/)) {
+  for (const seg of unredirected(String(command || '')).split(/[;|&\n]+/)) {
     const s = seg.trim().replace(/^(?:sudo\s+|\w+=\S+\s+)+/, '');
     const inst = INSTALLERS.find((i) => i.re.test(s));
     if (!inst) continue;
@@ -151,7 +152,7 @@ function installsIn(command) {
         skipNext = true;
         continue;
       }
-      if (t.startsWith('-') || t === '.' || t.startsWith('./') || t.startsWith('/') || /^[<>$(]/.test(t)) continue;
+      if (t.startsWith('-') || /^\.{1,2}(?:[/[]|$)/.test(t) || t.startsWith('/') || /^[<>$(]/.test(t)) continue;
       const name = t.replace(/^['"]|['"]$/g, '');
       if (!/^(pip|setuptools|wheel|npm|uv|poetry)(@|=|$)/.test(name)) found.push(name);
     }

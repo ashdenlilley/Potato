@@ -53,10 +53,20 @@ function sectionChange(prompt, rel, section) {
   );
 }
 
-// "Remove export_v1 and its tests", or a removal that names the test file. Naming a test is not enough.
+// What is removed runs from the verb to the first of these. After it, a name says where, why or what else.
+const WORD =
+  "(?!(?:from|in|into|inside|within|across|of|for|to|on|at|by|with|using|that|which|where|so|because|since|when|until|if|while|then|but|before|after|not|don't|never|no|without|keep|leave|except)(?![\\w-]))[^\\s,]+";
+const JOINED = `(?:,\\s*(?:and\\s+)?|\\s+(?:and|plus|as well as|along with|together with)\\s+)(?:(?:all(?: of)?\\s+)?(?:(?:its|their|the|all|any|these|those|our|my)\\s+(?:${WORD}\\s+){0,3}?)?)`;
+const KIND = '(?:\\s+(?:files?|suites?|cases?|modules?|director(?:y|ies)|folders?|dirs?))?';
+const ENDS = '\\s*(?:$|[,.;:)!?]|(?:and|for|that|which|in|of|from|under|covering|too|as|because|since|now|entirely|completely|then|but|if|they|we|it|so|to|when|with|before|after|or)\\b)';
+
+// "Remove export_v1 and its tests", or a removal of the test file by name. The tests have to be what is removed:
+// "remove the console.log calls from the tests" is not a yes to deleting them.
 function testDeletion(prompt, rel) {
-  const after = (name) => new RegExp(`${REMOVE.source}.*?${name.source}`);
-  return asks(prompt, REMOVE, after(/\btests?\b/)) || asks(prompt, REMOVE, after(fileName(rel)));
+  const base = path.posix.basename(rel);
+  const file = `(?:[^\\s,]*[^\\s,a-z0-9_.-])?${esc((base.includes('.') ? base : rel).toLowerCase())}`; // a folder's own name may be any word
+  const removed = `(?:(?:[\\s,]+${WORD})*?${JOINED}|(?:\\s+(?!and\\s)${WORD})*?\\s+)`;
+  return asks(prompt, REMOVE, new RegExp(`${REMOVE.source}(?:\\s+all of)?${removed}["'\`(]*(?:tests?|${file})\\/?["'\`]*${KIND}(?=${ENDS})`));
 }
 
 function packageName(spec) {

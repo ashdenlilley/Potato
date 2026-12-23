@@ -584,3 +584,133 @@ test('a session saved by an older version, or whose files were too many to read,
   assert.equal((r.json || {}).decision, undefined, 'with nothing to compare, the file stays left out');
   assert.doesNotMatch(JSON.stringify(r.json), /crashed/);
 });
+
+// What a developer runs all day. Each of these is silent, whatever it looks like to a pattern.
+test('guard: ordinary commands pass without a question', () => {
+  const p = project({
+    'package.json': '{"scripts":{"test":"node --test"},"dependencies":{"left-pad":"1.3.0"}}\n',
+    'requirements.txt': 'flask\n',
+    'pyproject.toml': '[project]\nname = "x"\n',
+    'ruff.toml': 'line-length = 100\n',
+    'tests/a.test.js': '',
+    'src/a.js': '',
+  });
+  start(p);
+  for (const command of [
+    'npm install',
+    'npm ci',
+    'npm install 2>&1 | tail -5',
+    'npm install 2>/dev/null',
+    'npm install > /tmp/install.log 2>&1',
+    'npm ci &> /tmp/install.log',
+    'npm install --no-audit --no-fund >/dev/null 2>&1 && npm test',
+    'pip install -r requirements.txt 2>&1',
+    'pip install -e ".[dev]" 2>&1 | tail -3',
+    'pip install ".[dev]"',
+    'python3 -m pip install --upgrade pip 2>&1',
+    'go get ./... 2>&1',
+    `node -e "const p=require('./package.json'); console.log(Object.keys(p.scripts).map(k=>k))"`,
+    `node -e "process.stdout.write(require('./package.json').version)"`,
+    `node -p "require('./package.json').version"`,
+    `node -e "const d=require('./package.json').dependencies; if (Object.keys(d).length > 3) console.log('many')"`,
+    `python3 -c "import json; print([k for k in json.load(open('package.json')) if len(k)>3])"`,
+    `python3 - <<'EOF'\nimport json\nd = json.load(open('package.json'))\nprint([k for k in d if len(k)>3], 'a -> b')\nEOF`,
+    'jq .version package.json > /tmp/version',
+    'cat package.json | head -20',
+    "grep -n 'x > y' ruff.toml",
+    "awk 'length > 100' src/a.js",
+    'git status && git diff --stat',
+    'git add -A && git commit -m "Say why --no-verify is refused"',
+    `git commit -m "$(cat <<'EOF'\nExplain --no-verify\n\ngit commit --no-verify skips the hooks.\nEOF\n)"`,
+    'time npm test',
+    'env CI=1 npm test 2>&1 | tail -40',
+    'timeout 60 npx jest tests/a.test.js',
+    '(cd src && ls -n)',
+    'if git diff --quiet; then echo clean; fi',
+    'for f in src/*.js; do node --check "$f"; done',
+    'bash -c "git commit -m x" && echo "--no-verify"',
+    'git push -u origin "$(git branch --show-current)"',
+    'git log -n 5 --oneline',
+    'git config --get core.hookspath',
+    'rm -rf dist node_modules && npm ci',
+    'mkdir -p tests/fixtures && touch tests/fixtures/b.json',
+    'npx eslint . 2>&1 | grep -c warning',
+  ])
+    assert.equal(pre(p, 'Bash', { command }).json, null, command);
+  assert.equal(pre(p, 'Write', { file_path: path.join(p.dir, 'src/resize.js'), content: 'function fit(box) { return box; }\nfit(1);\n' }).json, null, 'a function named fit');
+});
+
+test('guard: the same commands, once they do add, write or skip something, are still caught', () => {
+  const p = project({ 'package.json': '{"dependencies":{}}\n', 'requirements.txt': 'flask\n', 'tests/a.test.js': '' });
+  start(p);
+  const run = (command) => pre(p, 'Bash', { command });
+  for (const [command, names] of [
+    ['npm install left-pad 2>&1 | tail -5', '(left-pad)'],
+    ['npm install left-pad&', '(left-pad)'],
+    ['pip install "requests[socks]>=2" > /dev/null', '(requests[socks])'],
+  ]) {
+    assert.equal(decision(run(command)), 'ask', command);
+    assert.ok(run(command).json.hookSpecificOutput.permissionDecisionReason.includes(names), command);
+  }
+  for (const command of [
+    `node -e "require('fs').writeFileSync('package.json', '{}')"`,
+    `node -e "require('child_process').execSync('echo x > package.json')"`,
+    `python3 -c "import os; os.system('echo left-pad >> requirements.txt')"`,
+    `python3 -c "f = 'requirements.txt'; import os; os.system('echo left-pad >> ' + f)"`,
+    `python3 -c "open('requirements.txt', 'a').write('x')"`,
+    `perl -e "open(F, '>', 'package.json')"`,
+    `bash <<'EOF'\necho x > "package.json"\nEOF`,
+  ])
+    assert.match((run(command).json || { hookSpecificOutput: {} }).hookSpecificOutput.permissionDecisionReason || '', /writes (package\.json|requirements\.txt) from the shell/, command);
+  for (const command of [
+    'bash -c "git commit --no-verify"',
+    'bash -c "git commit --no-verify" && echo "done"',
+    `sh -c 'git add -A && git commit -n -m x'`,
+    'eval "git push --no-verify"',
+    'env git commit --no-verify -m x',
+    'env CI=1 git commit --no-verify -m x',
+    'env HUSKY=0 git commit -m x',
+    'time git commit --no-verify -m x',
+    'timeout 60 git commit --no-verify -m x',
+    '(git commit --no-verify)',
+    '(cd src; git commit --no-verify -m x) 2>&1 | tail -3',
+    'if true; then git commit --no-verify -m x; fi',
+    'git -c core.hookspath=/dev/null commit -m x',
+    'git config core.hookspath /dev/null',
+    'git commit -m x$(date) --no-verify',
+  ])
+    assert.match((run(command).json || { hookSpecificOutput: {} }).hookSpecificOutput.permissionDecisionReason || '', /bypasses the repository's commit hooks/, command);
+  assert.equal(decision(hook(p, 'potato-guard.js', { hook_event_name: 'PreToolUse', tool_name: 'PowerShell', tool_input: { command: `pwsh -c 'git commit --no-verify'` } })), 'deny');
+  for (const file of ['tests/fit.js', 'src/box.test.ts', 'src/box_spec.js', 'src/__tests__/box.js', 'src/BoxSpec.js'])
+    assert.equal(decision(pre(p, 'Write', { file_path: path.join(p.dir, file), content: 'fit("a", () => {});\n' })), 'deny', file);
+});
+
+test('guard: deleting tests is approved only by a prompt that has the tests, or that file, as what is removed', () => {
+  const files = { 'tests/a.test.js': 'a\n', 'tests/legacy/b.test.js': 'b\n' };
+  const p = project(files);
+  config(p, { mode: 'strict' });
+  start(p);
+  const all = 'rm -rf tests';
+  const one = 'rm tests/a.test.js';
+  for (const [prompt, command, want] of [
+    ['Remove the console.log calls from the tests', all, 'deny'],
+    ['Remove the console.log calls from tests/a.test.js', one, 'deny'],
+    ['Delete tests/old.test.js', one, 'deny'],
+    ['Remove export_v1 but not its tests', one, 'deny'],
+    ['Remove export_v1 and update its tests', one, 'deny'],
+    ['Remove export_v1 without touching the tests', one, 'deny'],
+    ['Remove the legacy export', 'rm -rf tests/legacy', 'deny'],
+    ['Remove the test helper', all, 'deny'],
+    ['Remove export_v1 and its tests', one, undefined],
+    ['Remove foo, bar, and their unit tests.', one, undefined],
+    ['Delete the old login tests', one, undefined],
+    ['Delete all of the tests for export_v1', one, undefined],
+    ['Please delete `tests/a.test.js`.', one, undefined],
+    ['Remove the parser from src and delete a.test.js', one, undefined],
+    ['Delete tests/legacy', 'rm -rf tests/legacy', undefined],
+    ['Delete the tests directory', all, undefined],
+  ]) {
+    say(p, prompt);
+    assert.equal(decision(pre(p, 'Bash', { command })) || undefined, want, `${prompt} -> ${command}`);
+  }
+});
