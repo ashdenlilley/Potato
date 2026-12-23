@@ -30,6 +30,12 @@
   - The guard asks before an edit changes a script or tool section the checks rely on; `strict` refuses. The Stop gate names any that differ from the commit the session started at, however they were changed; `strict` blocks. Dependencies, versions, other scripts and new checks pass as before.
   - Creating `.potato/config.json` now asks too, not only changing it, because the hooks run its commands outside Claude Code's sandbox. `/potato:init` still creates it without a question.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
+- **The unattended loop (`/potato loop-indestructible`) needs a cost cap and can be stopped at once.**
+  - **It does not start without a cap:** `loop.maxCost`, or `--max-cost <dollars>` when starting it. Each session gets what is left as `--max-budget-usd`. **Upgrading:** a loop that ran without a cap is refused until you set one.
+  - **`/potato loop off` ends the running session** and what it started, and says so if it could not. Before, that session finished its turn first.
+  - **A session that dies without reporting its cost counts as all it was allowed,** not as nothing, so it ends the loop.
+  - **It neither starts nor goes on in `off` or `advise` mode,** where nothing would hold back a session with no permission prompts.
+  - **A second driver can no longer start beside the first** after the machine slept. A dead driver is told from a sleeping one by its process, not by the age of its lock, and the session it left running is ended before another starts.
 
 ## 0.7.0 (2026-12-10)
 

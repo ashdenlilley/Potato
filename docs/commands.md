@@ -5,8 +5,8 @@
 | Command | |
 |---|---|
 | `/potato [mode]` | Show status, or switch mode (`off`, `advise`, `gate`, `strict`). |
-| `/potato loop-fragile [goal]`, `/potato loop-indestructible [goal]` | Start [the loop](loop-and-test-first.md#the-loop). |
-| `/potato loop [status]`, `/potato loop off` | Show or stop the loop. |
+| `/potato loop-fragile [goal]`, `/potato loop-indestructible [--max-cost <dollars>] [goal]` | Start [the loop](loop-and-test-first.md#the-loop). The second needs a cost cap. |
+| `/potato loop [status]`, `/potato loop off` | Show the loop, or stop it and end its running session. |
 | `/potato:init` | Set a project up: `.potato/`, confirm the gate, green baseline, CI step. |
 | `/potato:promote` | Turn a mistake or correction into the highest layer that holds it. |
 | `/potato:audit` | Rank what can move up: prose rules that could be checks, bad examples agents will copy, missing layers, code nobody needs. Changes nothing unless asked. |
@@ -43,7 +43,7 @@ The agent is given the full path at session start and in every message that name
 | `debt add\|list\|pay` | Record, list or clear shortcuts. |
 | `prose` | Lint CLAUDE.md, AGENTS.md and `.claude/rules`. Dead references, duplicated lines and files over budget fail. Lines that read as hard rules and could be checks are listed. |
 | `summary [--publish] [--page <url>]` | Project summary as markdown. `--publish` appends it to Notion, but [needs a token that only hooks are given](configuration.md#notion-summaries). |
-| `loop run [--goal "<goal>"]`, `loop stop`, `loop status` | Run, stop or show the loop. |
+| `loop run [--goal "<goal>"] [--max-cost <dollars>]`, `loop stop`, `loop status` | Run, stop or show the loop. |
 | `help` | Every flag. |
 
 The tool can only tighten. Rules are added by command and removed by a human editing `.potato/rules.json`, which is a protected file.

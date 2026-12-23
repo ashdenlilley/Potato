@@ -55,10 +55,12 @@ Run every command below as:  ${potato('<command>')}
   potato summary [--publish]            project summary as markdown; --publish appends it to Notion
                                         where the plugin's token is available (hooks only)
 
-  potato loop run [--goal "<goal>"]     the indestructible loop: research, challenge, build, audit, commit, repeat,
+  potato loop run [--goal "<goal>"] [--max-cost <dollars>]
+                                        the indestructible loop: research, challenge, build, audit, commit, repeat,
                                         each cycle in a fresh \`claude -p\` with bypassPermissions, on a new branch.
-                                        Resumes a loop that is already running. /potato loop-indestructible starts it too
-  potato loop stop | status             end the running loop (fragile or indestructible) | where it is
+                                        Needs a cost cap: --max-cost or loop.maxCost. Resumes a loop that is already
+                                        running. /potato loop-indestructible starts it too
+  potato loop stop | status             end the running loop (fragile or indestructible) and its session | where it is
 `;
 
 const SWITCHES = new Set(['all', 'publish', 'help', 'tokens', 'rules']);
@@ -409,25 +411,23 @@ async function cmdSummary(root, flags) {
 }
 
 async function cmdLoop(root, sub, flags) {
-  if (sub === 'stop') {
-    const cur = loop.active(root);
-    if (!cur) return console.log('potato loop: none is running.');
-    loop.stop(root, cur);
-    return console.log(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). The work is on branch ${cur.branch}.`);
-  }
+  if (sub === 'stop') return console.log(await loop.off(root, 20000));
   if (sub === 'run') {
+    // A misspelt cap must not be a missing one.
+    const odd = Object.keys(flags).find((k) => k !== 'goal' && k !== 'maxCost');
+    if (odd) fail(`loop run takes --goal "<goal>" and --max-cost <dollars>, not --${odd}.`);
     const cur = loop.active(root);
     if (cur && cur.kind !== 'indestructible') fail(`a ${cur.kind} loop is running in a session; end it with \`${potato('loop stop')}\` first.`);
     if (!cur) {
-      const r = loop.start(root, { kind: 'indestructible', goal: typeof flags.goal === 'string' ? flags.goal : '' });
+      const r = loop.start(root, { kind: 'indestructible', goal: typeof flags.goal === 'string' ? flags.goal : '', maxCost: flags.maxCost });
       if (r.error) fail(r.error);
       console.log(`potato loop started on branch ${r.loop.branch}.`);
     }
-    const error = await loop.drive(root, (msg) => console.log(`${new Date().toISOString()} ${msg}`));
+    const error = await loop.drive(root, (msg) => console.log(`${new Date().toISOString()} ${msg}`), { maxCost: flags.maxCost });
     if (error) fail(error);
     return;
   }
-  if (sub && sub !== 'status') fail(`usage: ${potato('loop run [--goal "<goal>"] | stop | status')}`);
+  if (sub && sub !== 'status') fail(`usage: ${potato('loop run [--goal "<goal>"] [--max-cost <dollars>] | stop | status')}`);
   console.log(loop.describe(loop.load(root)));
 }
 

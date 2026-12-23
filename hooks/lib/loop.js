@@ -7,13 +7,16 @@
 // that starts a fresh headless session per cycle, so context never fills and a crashed session is retried.
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn, spawnSync } = require('child_process');
 const rt = require('./runtime');
 const git = require('./git');
-const { CLI } = require('./command');
-const { killTree } = require('./tree');
+const { CLI, potato } = require('./command');
+const { killFamily, family, running, startedAt } = require('./tree');
+
+const WINDOWS = process.platform === 'win32';
 
 const PHASES = ['research', 'challenge', 'build', 'audit'];
 // Seams is phase 0 in the notes, so the four notes every loop writes keep their numbers whether tdd is on or off.
@@ -27,15 +30,18 @@ const MAX_EMPTY = 3;
 const SESSION_MS = 4 * 3600 * 1000;
 const MAX_FAILURES = 5;
 
-const DRIVER_STALE_MS = 90000;
-const DRIVER_BEAT_MS = 20000;
+const POLL_MS = 500; // how soon a running session is ended after a stop
+const KILL_MS = 10000; // how long a killed session may take to go before it is reported as still running
+const MIN_BUDGET = 0.01;
 
 const file = (root) => path.join(rt.stateDir(root), 'loop.json');
 const logFile = (root) => path.join(rt.stateDir(root), 'loop.log');
 // A human stop is its own file, which nothing but a stop writes. loop.json is rewritten by the hook and the
 // driver, and a write that read the state just before the stop would otherwise bring the loop back.
 const stopFile = (root) => path.join(rt.stateDir(root), 'loop.stop');
-const lockFile = (root) => path.join(rt.stateDir(root), 'loop.lock');
+// The session the driver is running. Written by the driver only, so it does not race with the hook over loop.json.
+// Found without a live driver, it says that a session was left running and what it may have cost.
+const sessionFile = (root) => path.join(rt.stateDir(root), 'loop.session');
 const save = (root, loop) => rt.writeJson(file(root), loop);
 
 function stopRequested(root, id) {
@@ -103,6 +109,35 @@ function ranAgent(input, loop, agent) {
   return new RegExp(`"subagent_type"\\s*:\\s*"(potato:)?${agent}"`).test(text);
 }
 
+// A cost setting as a number, or 0 for one that caps nothing.
+function dollars(v) {
+  const n = Number(String(v === undefined || v === null ? '' : v).replace(/^\$/, ''));
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+const badCost = (v) => `--max-cost needs an amount in US dollars, such as --max-cost 20, not "${v}".`;
+
+// The config is read again each round, but it can only lower the cap a loop was started with.
+const capOf = (cfg, loop) => Math.min(...[loop.maxCost, dollars(cfg.loop.maxCost)].filter(Boolean));
+// Rounded down to the cent, which is what the session is given.
+const remaining = (cfg, loop) => Math.floor((capOf(cfg, loop) - (loop.costUsd || 0)) * 100 + 1e-6) / 100;
+const spent = (cfg, loop) => `spent ${usd(loop.costUsd || 0)} of loop.maxCost (${usd(capOf(cfg, loop))})`;
+
+const UNGATED = ['off', 'advise'];
+const ungated = (mode) => `potato's mode is "${mode}", so nothing would hold back a session that has no permission prompts. The indestructible loop needs "mode": "gate" or "strict" in .potato/config.json (POTATO_MODE, when set, wins)`;
+
+// Why a loop with no permission prompts must not run on these settings, or null.
+function refusal(cfg, cap) {
+  const mode = rt.defaultMode(cfg);
+  if (UNGATED.includes(mode)) return ungated(mode);
+  if (cap) return null;
+  return (
+    'the indestructible loop runs with no permission prompts and nobody watching, so it needs a cost cap, in US dollars. ' +
+    'Set "loop": { "maxCost": 20 } in .potato/config.json and commit it, or give the cap for this loop only: `/potato loop-indestructible --max-cost 20 <goal>`' +
+    ` (from a shell, \`${potato('loop run --max-cost 20')}\`). 20 is only an example; the amount is yours to choose`
+  );
+}
+
 function start(root, opts) {
   if (!git.isRepo(root)) return { error: 'the loop commits every cycle, so it needs a git repository.' };
   // Checked before the branch is made: nobody watches the loop, so it must not start on settings it cannot read.
@@ -111,6 +146,16 @@ function start(root, opts) {
   if (unread) return { error: `${unread}. Fix it first: the loop runs unattended on these settings, its caps among them.` };
   const cur = active(root);
   if (cur) return { error: `a ${cur.kind} loop is already running (cycle ${cur.cycle}, ${cur.phase}). End it with /potato loop off first.` };
+  const unattended = opts.kind === 'indestructible';
+  const given = opts.maxCost !== undefined;
+  if (given && !unattended) return { error: '--max-cost is for the indestructible loop only; what a fragile loop costs is not measured.' };
+  if (given && !dollars(opts.maxCost)) return { error: badCost(opts.maxCost) };
+  const maxCost = dollars(opts.maxCost) || dollars(cfg.loop.maxCost);
+  const no = unattended && refusal(cfg, maxCost);
+  if (no) return { error: `${no}.` };
+  // Just after a stop the last loop's session may still be working in this tree.
+  const h = holder(root);
+  if (h) return { error: `the last loop has not finished ending: ${busy(h)}` };
   // Every cycle commits the whole tree, so anything already in it would be committed under the loop's name.
   // The whole repository, not just root: a commit takes everything staged, wherever it is.
   const dirty = git.status(root, { whole: true }).map((c) => c.path);
@@ -135,6 +180,7 @@ function start(root, opts) {
     redCycles: 0,
     emptyCycles: 0,
     costUsd: 0,
+    ...(unattended ? { maxCost } : {}),
     startedAt: Date.now(),
   };
   save(root, loop);
@@ -157,7 +203,8 @@ function stop(root, loop) {
 
 function describe(loop) {
   if (!loop) return 'potato loop: none has run in this project.';
-  const cost = loop.costUsd ? `, $${loop.costUsd.toFixed(2)} spent` : '';
+  const assumed = loop.assumedUsd ? ` (${usd(loop.assumedUsd)} of it assumed, for sessions that ended without saying what they cost)` : '';
+  const cost = loop.costUsd ? `, ${usd(loop.costUsd)} spent${assumed}` : '';
   if (!loop.active) return `potato loop: not running. The last (${loop.kind}) ended in cycle ${loop.cycle}: ${loop.ended ? loop.ended.reason : 'unknown'}${cost}. Branch ${loop.branch}.`;
   return `potato loop (${loop.kind}): cycle ${loop.cycle}, ${loop.phase}${cost}, on branch ${loop.branch}${loop.goal ? `. Goal: ${loop.goal}` : ''}. /potato loop off ends it.`;
 }
@@ -246,6 +293,12 @@ function nextCycle(root, loop, input) {
 function afterGate(root, sid, cfg, input, res) {
   const loop = load(root);
   if (!owns(loop, sid)) return res.out;
+  // Checked here too: the session's settings can set a mode the driver does not see.
+  const mode = [(rt.loadSession(root, sid) || {}).mode, rt.defaultMode(cfg)].find((m) => UNGATED.includes(m));
+  if (loop.kind === 'indestructible' && mode) {
+    end(root, loop, ungated(mode));
+    return { systemMessage: `potato loop ended in cycle ${loop.cycle}: ${ungated(mode)}.` };
+  }
   if (res.kind === 'red') return res.out; // the gate is holding the agent; the phase waits for green
 
   const cycleNow = loop.cycle;
@@ -345,44 +398,73 @@ function afterGate(root, sid, cfg, input, res) {
 
 // --- The indestructible driver ---
 
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+const usd = (n) => `$${n.toFixed(2)}`;
+const markOf = (id) => `POTATO_LOOP=${id}`;
+
+// Set by a signal to the driver; ends the session it is running, if any.
+let interrupted = false;
+let interrupt = null;
+
 // One headless session on the current phase. A `.js` POTATO_CLAUDE is run with node (the tests' stand-in).
 // The prompt goes in on stdin, so on Windows the command can go through the shell (npm installs claude as a
 // .cmd, which cannot be spawned directly) without the prompt ever being parsed by cmd.exe.
-function session(root, loop) {
+// Resolves to { code, err, cost, halted, stuck }: cost is null when it is not known, stuck is the pid that would not end.
+function session(root, loop, budget) {
   const bin = process.env.POTATO_CLAUDE || 'claude';
-  const argv = ['-p', '--permission-mode', 'bypassPermissions', '--output-format', 'json'];
+  const argv = ['-p', '--permission-mode', 'bypassPermissions', '--output-format', 'json', '--max-budget-usd', budget.toFixed(2)];
   const js = /\.js$/i.test(bin);
-  const shell = !js && process.platform === 'win32';
+  const shell = !js && WINDOWS;
   const env = { ...process.env, POTATO_LOOP: loop.id };
   // A session started from inside Claude Code would otherwise be taken for a nested one.
   for (const k of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_PROJECT_DIR']) delete env[k];
-  const opts = { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true };
+  // Leader of its own process group, so killTree can end the group.
+  const opts = { cwd: root, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, detached: !WINDOWS };
+  const record = { loop: loop.id, budget };
+  rt.writeJson(sessionFile(root), record);
+  // Looked at after the record is there: whoever stops the loop now sees the record, or is seen here.
+  if (interrupted || stopRequested(root, loop.id)) return Promise.resolve({ code: 0, cost: 0 });
   return new Promise((resolve) => {
     let out = '';
+    let errOut = '';
     let child;
     try {
       // Through the shell the command is one string (Node deprecates an argument list with shell: true);
-      // every argument is a fixed word, so only the program's path needs quoting.
+      // every argument is a fixed word or a number, so only the program's path needs quoting.
       if (shell) child = spawn([`"${bin}"`, ...argv].join(' '), { ...opts, shell: true });
       else child = js ? spawn(process.execPath, [bin, ...argv], opts) : spawn(bin, argv, opts);
     } catch (e) {
       resolve({ code: -1, cost: 0, err: e.message });
       return;
     }
-    child.stdin.on('error', () => {});
-    child.stdin.end(prompt(loop));
-    // Through a shell, killing the child would only kill cmd.exe; take the whole tree.
-    const kill = () => (shell ? killTree(child.pid) : child.kill());
-    const timer = setTimeout(kill, SESSION_MS);
-    child.stdout.on('data', (d) => (out += d));
-    child.stderr.on('data', () => {});
-    child.on('error', (e) => {
+    const alive = () => child.pid && child.exitCode === null && child.signalCode === null;
+    let halted = false;
+    let giveUp;
+    let drain;
+    const halt = () => {
+      if (halted) return;
+      halted = true;
+      // Once the child has exited its pid may be another program's; only the mark is safe then.
+      killFamily(alive() ? child.pid : null, markOf(loop.id));
+      giveUp = setTimeout(() => done(child.exitCode), KILL_MS);
+    };
+    interrupt = halt;
+    const timer = setTimeout(halt, SESSION_MS);
+    const poll = setInterval(() => stopRequested(root, loop.id) && halt(), POLL_MS);
+    let over = false;
+    const done = (code, failed) => {
+      if (over) return;
+      over = true;
+      interrupt = null;
       clearTimeout(timer);
-      resolve({ code: -1, cost: 0, err: e.message });
-    });
-    child.on('close', (code) => {
-      clearTimeout(timer);
-      let cost = 0;
+      clearInterval(poll);
+      clearTimeout(giveUp);
+      clearTimeout(drain);
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.unref();
+      // A program that never started cost nothing. Anything else that did not say what it cost is unknown.
+      let cost = failed && !child.pid ? 0 : null;
       for (const line of out.trim().split('\n').reverse()) {
         try {
           const r = JSON.parse(line);
@@ -394,42 +476,171 @@ function session(root, loop) {
           // not the result line
         }
       }
-      resolve({ code, cost });
-    });
+      resolve({ code, cost, stuck: alive() ? child.pid : null, halted, err: failed || (cost === null && errOut.trim().replace(/\s+/g, ' ').slice(0, 300)) || undefined });
+    };
+    child.stdout.on('data', (d) => (out += d));
+    child.stderr.on('data', (d) => (errOut = (errOut + d).slice(0, 2000)));
+    child.on('error', (e) => done(-1, e.message));
+    child.on('close', (code) => done(code));
+    // Something it left in the background may hold its output open for good.
+    child.on('exit', (code) => (drain = setTimeout(() => done(code), 2000)));
+    child.stdin.on('error', () => {});
+    child.stdin.end(prompt(loop));
+    if (!child.pid) return;
+    // The pid first: asking when it started takes a moment on Windows, and the driver may die in it.
+    rt.writeJson(sessionFile(root), { ...record, pid: child.pid });
+    rt.writeJson(sessionFile(root), { ...record, ...identity(child.pid) });
   });
 }
 
-const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+// --- Which process is which ---
 
-// One driver per loop. The lock is a file the driver keeps touching; one nobody has touched for a while was
-// left by a driver that died, and is taken over. A pid alone cannot say that: Windows reuses them.
-function takeLock(root) {
-  const f = lockFile(root);
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  for (let i = 0; i < 2; i++) {
+function here() {
+  if (process.platform !== 'linux') return { platform: process.platform };
+  const read = (f) => {
     try {
-      fs.writeFileSync(f, String(process.pid), { flag: 'wx' });
-      const beat = setInterval(() => {
-        try {
-          fs.utimesSync(f, new Date(), new Date());
-        } catch {
-          // gone or locked for a moment; the next beat tries again
-        }
-      }, DRIVER_BEAT_MS);
-      return { release: () => (clearInterval(beat), fs.rmSync(f, { force: true })) };
-    } catch (e) {
-      if (e.code !== 'EEXIST') return { error: `cannot take the driver lock ${f}: ${e.message}` };
-    }
-    let age;
-    try {
-      age = Date.now() - fs.statSync(f).mtimeMs;
+      return f();
     } catch {
-      continue; // released between the two calls
+      return '';
     }
-    if (age < DRIVER_STALE_MS) return { error: `a driver is already running this loop (pid ${fs.readFileSync(f, 'utf8').trim()}); two would work the same tree at once.` };
-    fs.rmSync(f, { force: true });
+  };
+  return {
+    platform: 'linux',
+    host: os.hostname(),
+    boot: read(() => fs.readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim()),
+    ns: read(() => fs.readlinkSync('/proc/self/ns/pid')), // a container sees only its own processes
+  };
+}
+
+const identity = (pid) => ({ pid, started: startedAt(pid), ...here() });
+
+// Whether the process a record names still runs: true, false, or null when that cannot be told from here.
+// Never judged by age: a sleeping machine ages every file on it.
+function alive(rec) {
+  if (!rec || !rec.pid) return null;
+  const now = here();
+  if (rec.platform && rec.platform !== now.platform) return null;
+  if (rec.boot && rec.boot !== now.boot) return rec.host === now.host ? false : null; // restarted since, or another machine
+  if (rec.ns && rec.ns !== now.ns) return null;
+  const started = startedAt(rec.pid);
+  if (started === '') return false;
+  return started && rec.started ? started === rec.started : null;
+}
+
+// One driver per loop. Each driver that takes the lock creates loop.lock.<n>, one above the last, and the highest is
+// the holder's. A dead driver's file is never removed to make way, only outnumbered: two that both find it dead
+// then race to create the same file, and one of them wins. The last one is left behind when its driver ends.
+function locks(root) {
+  return fs
+    .readdirSync(rt.stateDir(root))
+    .map((name) => name.match(/^loop\.lock(?:\.(\d+))?$/)) // the bare name is what earlier versions wrote
+    .filter(Boolean)
+    .map((m) => ({ n: Number(m[1] || 0), file: path.join(rt.stateDir(root), m[0]) }))
+    .sort((a, b) => b.n - a.n);
+}
+
+// The highest lock's number (0 when there is none), and its driver unless that is known to be dead.
+function look(root) {
+  let top;
+  try {
+    [top] = locks(root);
+  } catch {
+    // no state directory yet
   }
-  return { error: `another driver took the lock ${f} at the same moment.` };
+  if (!top) return { n: 0, driver: null };
+  const read = rt.readJson(top.file, null);
+  const rec = typeof read === 'number' ? { pid: read } : read || {}; // earlier versions wrote the bare pid
+  const state = alive(rec);
+  return { n: top.n, driver: state === false ? null : { pid: rec.pid, sure: state === true, file: top.file } };
+}
+
+const holder = (root) => look(root).driver;
+
+const busy = (h) =>
+  `a driver is already running this loop (pid ${h.pid || 'unknown'}); two would work the same tree at once.` +
+  (h.sure ? '' : ` That cannot be checked from here: if you know it has ended, delete ${h.file}.`);
+
+function takeLock(root) {
+  fs.mkdirSync(rt.stateDir(root), { recursive: true });
+  const me = JSON.stringify(identity(process.pid));
+  for (let i = 0; i < 3; i++) {
+    // One above the very lock that was found dead. Counting from a second look could step over a driver that came between.
+    const seen = look(root);
+    if (seen.driver) return busy(seen.driver);
+    const n = seen.n + 1;
+    const f = path.join(rt.stateDir(root), `loop.lock.${n}`);
+    try {
+      fs.writeFileSync(f, me, { flag: 'wx' });
+    } catch (e) {
+      if (e.code === 'EEXIST') continue;
+      return `cannot take the driver lock ${f}: ${e.message}`;
+    }
+    const now = locks(root);
+    // Another may have gone past this number and cleared it away between the look and the write.
+    if (now[0].n !== n) {
+      fs.rmSync(f, { force: true });
+      continue;
+    }
+    for (const old of now.slice(1)) fs.rmSync(old.file, { force: true });
+    return null;
+  }
+  return 'another driver took the lock at the same moment.';
+}
+
+// What is still running of a killed session, after giving it a moment to go. `top` returns its pid while that runs.
+async function remains(top, mark) {
+  for (const until = Date.now() + 5000; ; ) {
+    const left = [top(), ...(WINDOWS ? [] : family(null, mark))].filter(Boolean);
+    if (!left.length || Date.now() >= until) return [...new Set(left)];
+    await sleep(100);
+  }
+}
+
+// A session whose driver died goes on by itself. Ends it and counts it. Returns { error } if it cannot.
+async function clearSession(root, loop) {
+  const rec = rt.readJson(sessionFile(root), null);
+  if (!rec) return {};
+  const stuck = (pids) => ({ error: `a session left by an earlier driver could not be ended (still running: pid ${pids.join(', ')}). End it yourself, then delete ${sessionFile(root)}.` });
+  const mark = markOf(rec.loop);
+  const was = rec.pid ? alive(rec) : false;
+  if (was === null) return stuck([rec.pid]);
+  killFamily(was ? rec.pid : null, mark);
+  const left = await remains(() => alive(rec) === true && rec.pid, mark);
+  if (left.length) return stuck(left);
+  // Unless its cost was already added by the driver that wrote the record.
+  if (loop && loop.id === rec.loop && !rec.counted) count(root, loop, null, rec.budget);
+  fs.rmSync(sessionFile(root), { force: true });
+  return {};
+}
+
+// Adds what a session cost. One that did not say may have spent all it was allowed, so that is what counts.
+function count(root, loop, cost, budget) {
+  loop.costUsd = (loop.costUsd || 0) + (cost === null ? budget : cost);
+  if (cost === null) loop.assumedUsd = (loop.assumedUsd || 0) + budget;
+  save(root, loop);
+}
+
+// The human's stop: ends the loop, waits for the running session to be over, and says what became of it. A live driver
+// ends its own session, because only it knows for certain that the pid is still its child's.
+async function off(root, ms) {
+  const until = Date.now() + ms;
+  const cur = active(root);
+  const had = fs.existsSync(sessionFile(root));
+  const last = cur || (had && load(root)); // an earlier stop that could not be confirmed can be tried again
+  if (!last) return 'potato loop: none is running.';
+  if (cur) stop(root, cur);
+  const say = (what) => `potato loop stopped in cycle ${last.cycle} (${last.phase}). ${what}The work is on branch ${last.branch}.`;
+  if (last.kind !== 'indestructible') return say('');
+  const h = holder(root);
+  while (h && h.sure && running(h.pid) && Date.now() < until) await sleep(100);
+  if (h && (!h.sure || running(h.pid)))
+    return say(
+      `NOT CONFIRMED: its driver (pid ${h.pid || 'unknown'}) has not ended yet, so a session may still be running with no permission prompts. The driver looks for the stop twice a second and says in ${logFile(root)} when it is done. ` +
+        `If it does not, end that process yourself and run \`${potato('loop stop')}\` again. `
+    );
+  const r = await clearSession(root, load(root));
+  if (r.error) return say(`COULD NOT BE STOPPED: ${r.error} `);
+  return say(had ? 'The session it was running has been ended, with what that session started. ' : 'No session was running. ');
 }
 
 // A read that fails while another process replaces the file is retried, never mistaken for "no loop":
@@ -444,15 +655,29 @@ async function reload(root) {
 }
 
 // Returns an error string when it cannot drive, otherwise runs until the loop ends.
-async function drive(root, log) {
-  const lock = takeLock(root);
-  if (lock.error) return lock.error;
-  try {
-    await driveLocked(root, log);
-    return null;
-  } finally {
-    lock.release();
+async function drive(root, log, opts) {
+  const given = opts && opts.maxCost;
+  if (given !== undefined && !dollars(given)) return badCost(given);
+  const held = takeLock(root);
+  if (held) return held;
+  for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
+    process.on(s, () => {
+      interrupted = true;
+      if (interrupt) interrupt();
+    });
   }
+  const loop = await reload(root);
+  const left = await clearSession(root, loop);
+  if (left.error) return left.error;
+  const cfg = rt.loadConfig(root);
+  if (loop && loop.active && !cfg.error) {
+    // Whoever runs this sets the cap anew, so a loop that has spent its cap can be given more.
+    loop.maxCost = dollars(given) || dollars(cfg.loop.maxCost) || loop.maxCost;
+    const no = refusal(cfg, loop.maxCost) || (remaining(cfg, loop) < MIN_BUDGET && `${spent(cfg, loop)}. To go on, raise it: both loop.maxCost and --max-cost count from the start of the loop, and the lower applies`);
+    if (no) return `${no}.`;
+    save(root, loop);
+  }
+  return driveLocked(root, log);
 }
 
 async function driveLocked(root, log) {
@@ -461,31 +686,51 @@ async function driveLocked(root, log) {
   for (;;) {
     let loop = await reload(root);
     if (!loop || !loop.active || loop.kind !== 'indestructible') {
+      // Sessions that ended by themselves may have left something in the background.
+      if (loop && stopRequested(root, loop.id)) killFamily(null, markOf(loop.id));
       log(loop && loop.ended ? `loop ended: ${loop.ended.reason}` : 'no indestructible loop is running');
-      return;
+      return null;
     }
+    if (interrupted) return `the driver was interrupted; the loop is not over. ${describe(loop)} \`${potato('loop run --max-cost <dollars>')}\` resumes it.`;
     // Nobody is watching this driver. On settings it cannot read, its caps (loop.maxCost, loop.maxCycles) may be
     // gone, so it stops rather than run on defaults.
-    const unread = rt.loadConfig(root).error;
-    if (unread) {
-      end(root, loop, `${unread}. Fix it, then start the loop again`);
+    let cfg = rt.loadConfig(root);
+    if (cfg.error) {
+      end(root, loop, `${cfg.error}. Fix it, then start the loop again`);
+      continue;
+    }
+    const no = refusal(cfg, loop.maxCost);
+    if (no) {
+      end(root, loop, no);
+      continue;
+    }
+    const budget = remaining(cfg, loop);
+    if (budget < MIN_BUDGET) {
+      end(root, loop, spent(cfg, loop));
       continue;
     }
     const before = `${loop.cycle}:${loop.phase}`;
-    log(`cycle ${loop.cycle}, ${loop.phase}: starting a session`);
-    const r = await session(root, loop);
+    log(`cycle ${loop.cycle}, ${loop.phase}: starting a session, allowed ${usd(budget)}`);
+    const r = await session(root, loop, budget);
     loop = await reload(root);
     if (!loop) {
       log('the loop state could not be read after the session; stopping the driver');
-      return;
+      return null;
     }
-    loop.costUsd = (loop.costUsd || 0) + r.cost;
-    save(root, loop);
-    log(`session ended: exit ${r.code}${r.err ? ` (${r.err})` : ''}, $${r.cost.toFixed(2)}, $${loop.costUsd.toFixed(2)} in all`);
-    if (!loop.active) continue;
-    const cfg = rt.loadConfig(root);
-    if (cfg.loop.maxCost > 0 && loop.costUsd >= cfg.loop.maxCost) {
-      end(root, loop, `spent $${loop.costUsd.toFixed(2)} of loop.maxCost`);
+    count(root, loop, r.cost, budget);
+    const cost = r.cost === null ? `it did not say what it cost, so it counts as all of the ${usd(budget)} it was allowed` : usd(r.cost);
+    log(`session ended: exit ${r.code}${r.err ? ` (${r.err})` : ''}; ${cost}; ${usd(loop.costUsd)} in all`);
+    const left = r.halted ? await remains(() => r.stuck, markOf(loop.id)) : [];
+    if (left.length) {
+      rt.writeJson(sessionFile(root), { ...rt.readJson(sessionFile(root), {}), counted: true });
+      if (loop.active) end(root, loop, `its session could not be ended (pid ${left.join(', ')})`);
+      return `the session could not be ended; still running: pid ${left.join(', ')}.`;
+    }
+    fs.rmSync(sessionFile(root), { force: true });
+    if (!loop.active || interrupted) continue;
+    cfg = rt.loadConfig(root);
+    if (!cfg.error && remaining(cfg, loop) < MIN_BUDGET) {
+      end(root, loop, `${spent(cfg, loop)}${r.cost === null ? `. The last session ended (exit ${r.code}${r.err ? `: ${r.err}` : ''}) without saying what it cost, so all it was allowed is counted` : ''}`);
       continue;
     }
     failures = `${loop.cycle}:${loop.phase}` === before ? failures + 1 : 0;
@@ -493,15 +738,18 @@ async function driveLocked(root, log) {
       end(root, loop, `${MAX_FAILURES} sessions in a row made no progress (last exit ${r.code}${r.err ? `: ${r.err}` : ''}); check that claude runs headless here with the potato plugin enabled`);
       continue;
     }
-    if (failures) await sleep(Math.min(backoff * 2 ** (failures - 1), 600000));
+    if (failures) {
+      const until = Date.now() + Math.min(backoff * 2 ** (failures - 1), 600000);
+      while (Date.now() < until && !interrupted && !stopRequested(root, loop.id)) await sleep(Math.min(POLL_MS, until - Date.now()));
+    }
   }
 }
 
 // Started from `/potato loop-indestructible`: the driver outlives the hook, writing to loop.log.
-function spawnDriver(root) {
+function spawnDriver(root, loop) {
   fs.mkdirSync(path.dirname(logFile(root)), { recursive: true });
   const out = fs.openSync(logFile(root), 'a');
-  const child = spawn(process.execPath, [CLI, 'loop', 'run'], {
+  const child = spawn(process.execPath, [CLI, 'loop', 'run', '--max-cost', String(loop.maxCost)], {
     cwd: root,
     detached: true,
     stdio: ['ignore', out, out],
@@ -513,4 +761,4 @@ function spawnDriver(root) {
   return child.pid;
 }
 
-module.exports = { PHASES, load, active, owns, start, end, stop, describe, prompt, afterGate, drive, spawnDriver, logFile, noteRel };
+module.exports = { PHASES, load, active, owns, start, end, off, describe, prompt, afterGate, drive, spawnDriver, logFile, noteRel };

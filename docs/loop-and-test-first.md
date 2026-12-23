@@ -6,7 +6,7 @@ Neither of these has been through [the evals](../evals/RESULTS.md).
 
 ## The loop
 
-Only start it on a repository you trust an unattended agent with. It works until something stops it, and with `loop-indestructible` no permission prompt protects you.
+Only start it on a repository you trust an unattended agent with. It works until something stops it, and with `loop-indestructible` no permission prompt protects you: a cost cap and Potato's own hooks are what holds it.
 
 `/potato loop-fragile [goal]` and `/potato loop-indestructible [goal]` put the agent in a cycle with no human in between:
 
@@ -25,21 +25,27 @@ The loop starts on a new `potato/loop-<time>` branch and commits the whole worki
 | Runs in | the session you typed it in | a detached driver (`potato loop run`) that starts a fresh `claude -p` for each cycle |
 | Context | grows; relies on compaction | clean every cycle |
 | Permissions | the session's own | `--permission-mode bypassPermissions` |
-| Potato mode | the session's own | the project default (`"mode"` or `POTATO_MODE`), not the mode of the session you started it from |
-| A crash | ends the loop with the session | the next session resumes the same phase; five sessions in a row with no progress end it. One driver per loop: a second `potato loop run` is refused while the first is alive |
-| Cost cap | not measured | `loop.maxCost`, summed from each session's own figure and checked between sessions |
+| Potato mode | the session's own | the project default (`"mode"` or `POTATO_MODE`), not the mode of the session you started it from. It must be `gate` or `strict`: in `off` or `advise` the loop does not start, and a running one ends |
+| A crash | ends the loop with the session | a session that reported its cost is followed by another on the same phase; five in a row with no progress end the loop. One that did not report it uses up the cap (below). One driver per loop: a second `potato loop run` is refused while the first is alive, even after the machine slept |
+| Cost cap | not measured | required: `loop.maxCost` or `--max-cost` |
+
+**The cost cap.** `/potato loop-indestructible` does not start without one. Set `"loop": { "maxCost": 20 }` in `.potato/config.json` and commit it, or give it for one loop: `/potato loop-indestructible --max-cost 20 <goal>`. The amount is in US dollars and yours to choose; Potato has no default. With both, the lower applies.
+
+- Each session is started with `--max-budget-usd` set to what is left. Claude Code checks that against its own estimate, which can differ from your bill, and a session can go somewhat past it. Leave headroom.
+- A session that was killed or crashed does not say what it cost. It counts as everything it was allowed, which is all that was left, so the loop ends there. `/potato loop` shows how much of the total is assumed.
+- `potato loop run --max-cost <dollars>` takes up a loop whose driver died or was interrupted. The cap counts from the start of the loop, so give a higher one if the first is used up.
 
 One session of the indestructible loop is stopped after four hours.
 
 It stops:
 
-- when you type `/potato loop off`, or run `potato loop stop` from any shell. The indestructible loop's current session finishes its turn first;
+- when you type `/potato loop off`, or run `potato loop stop` from any shell. The indestructible loop's running session is killed within about a second, with what it started, and you are told if that could not be confirmed. Work it had not committed stays in the tree. On Windows, a program it left in the background whose own parent had already exited is not found; on macOS that can happen for the system's own programs;
 - when research writes `NOTHING WORTH DOING`;
-- at `loop.maxCycles` or `loop.maxCost`. Both are off by default;
-- after `loop.maxRedCycles` cycles in a row that ended with the gate red (default 2). Each is committed as it was, marked `(gate red)`, and the next cycle is told to fix it first. In `advise` mode red never blocks but still counts here;
+- at `loop.maxCycles` (off by default) or the cost cap;
+- after `loop.maxRedCycles` cycles in a row that ended with the gate red (default 2). Each is committed as it was, marked `(gate red)`, and the next cycle is told to fix it first. In a fragile loop in `advise` mode red never blocks but still counts here;
 - when a phase is still not done after three reminders;
 - after three cycles in a row in which nothing survived the challenge. After one, the next cycle researches again and is pointed at what was refuted;
-- for the indestructible loop, when `.potato/config.json` cannot be read, because its caps may be lost.
+- for the indestructible loop, when `.potato/config.json` cannot be read, because its caps may be lost, or when Potato's mode becomes `off` or `advise`.
 
 `/potato loop` or `potato loop status` says where it is. The driver logs to `loop.log` in [Potato's state directory](configuration.md#files).
 

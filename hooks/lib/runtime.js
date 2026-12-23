@@ -29,7 +29,8 @@ const DEFAULTS = {
   report: { required: true },
   shrink: { enabled: true, maxChars: 8000 },
   map: { enabled: true, maxLines: 24 },
-  // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible driver only.
+  // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible
+  // driver only, which will not run without one.
   loop: { maxCycles: 0, maxCost: 0, maxRedCycles: 2 },
   // Test-first: every prompt is reminded to name the seams, the gate refuses a logic change with no test change,
   // and the loop names its seams before it researches. confirm: the agent also waits for the human's yes to the
