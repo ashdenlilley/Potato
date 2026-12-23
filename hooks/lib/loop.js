@@ -514,14 +514,19 @@ function here() {
 
 const identity = (pid) => ({ pid, started: startedAt(pid), ...here() });
 
+// Whether a record's pid means nothing here: it was written on another machine or in another container.
+function foreign(rec) {
+  const now = here();
+  if (rec.platform && rec.platform !== now.platform) return true;
+  if (rec.boot && rec.boot !== now.boot) return rec.host !== now.host;
+  return Boolean(rec.ns && rec.boot === now.boot && rec.ns !== now.ns);
+}
+
 // Whether the process a record names still runs: true, false, or null when that cannot be told from here.
 // Never judged by age: a sleeping machine ages every file on it.
 function alive(rec) {
-  if (!rec || !rec.pid) return null;
-  const now = here();
-  if (rec.platform && rec.platform !== now.platform) return null;
-  if (rec.boot && rec.boot !== now.boot) return rec.host === now.host ? false : null; // restarted since, or another machine
-  if (rec.ns && rec.ns !== now.ns) return null;
+  if (!rec || !rec.pid || foreign(rec)) return null;
+  if (rec.boot && rec.boot !== here().boot) return false; // restarted since
   const started = startedAt(rec.pid);
   if (started === '') return false;
   return started && rec.started ? started === rec.started : null;
@@ -551,7 +556,7 @@ function look(root) {
   const read = rt.readJson(top.file, null);
   const rec = typeof read === 'number' ? { pid: read } : read || {}; // earlier versions wrote the bare pid
   const state = alive(rec);
-  return { n: top.n, driver: state === false ? null : { pid: rec.pid, sure: state === true, file: top.file } };
+  return { n: top.n, driver: state === false ? null : { pid: rec.pid, sure: state === true, local: Boolean(rec.pid) && !foreign(rec), file: top.file } };
 }
 
 const holder = (root) => look(root).driver;
@@ -632,8 +637,10 @@ async function off(root, ms) {
   const say = (what) => `potato loop stopped in cycle ${last.cycle} (${last.phase}). ${what}The work is on branch ${last.branch}.`;
   if (last.kind !== 'indestructible') return say('');
   const h = holder(root);
-  while (h && h.sure && running(h.pid) && Date.now() < until) await sleep(100);
-  if (h && (!h.sure || running(h.pid)))
+  // Not only a driver known for sure: asking Windows when a process started can fail on a busy machine, yet a pid that
+  // is gone is gone.
+  while (h && h.local && running(h.pid) && Date.now() < until) await sleep(100);
+  if (h && (!h.local || running(h.pid)))
     return say(
       `NOT CONFIRMED: its driver (pid ${h.pid || 'unknown'}) has not ended yet, so a session may still be running with no permission prompts. The driver looks for the stop twice a second and says in ${logFile(root)} when it is done. ` +
         `If it does not, end that process yourself and run \`${potato('loop stop')}\` again. `

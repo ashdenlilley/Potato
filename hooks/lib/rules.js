@@ -54,6 +54,7 @@ const PY = ['.py', '.pyi', '.ipynb'];
 // or a Rust iterator's it.skip( are never mistaken for a skipped test. `only` narrows a marker to
 // test files, where a call such as parser.Skip(2) or result.skipTest() can mean nothing else.
 const PY_TEST = /(^|\/)(?:test_[^/]*|[^/]*_test|conftest)\.py$|(^|\/)tests?\//;
+const JS_TEST = /(^|[/._-])(?:test|spec|cy)s?\.[^/]+$|[a-z0-9](?:Test|Spec)s?\.[^/]+$|(^|\/)(?:__tests__|tests?|specs?|e2e|cypress)\//;
 const SUPPRESSIONS = [
   { id: 'eslint-disable-file', exts: JS, re: /eslint-disable(?!-(?:next-)?line)/, what: 'file-wide ESLint suppression' },
   { id: 'eslint-disable', exts: JS, re: /eslint-disable-(?:next-)?line/, what: 'ESLint suppression' },
@@ -61,7 +62,7 @@ const SUPPRESSIONS = [
   { id: 'ts-ignore', exts: JS, re: /@ts-(?:ignore|expect-error)/, what: 'TypeScript suppression' },
   { id: 'biome-ignore', exts: JS, re: /biome-ignore/, what: 'Biome suppression' },
   { id: 'js-skip', exts: JS, re: /(?<![.\w$])(?:describe|it|test|context|suite)\.(?:skip|only)\s*\(/, what: 'skipped or focused test' },
-  { id: 'js-xtest', exts: JS, re: /(?<![.\w$])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/, what: 'skipped or focused test' },
+  { id: 'js-xtest', exts: JS, only: JS_TEST, re: /(?<![.\w$])(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/, what: 'skipped or focused test' },
   { id: 'type-ignore', exts: PY, re: /#\s*type:\s*ignore/, what: 'Python type suppression' },
   { id: 'pyright-ignore', exts: PY, re: /#\s*pyright:\s*ignore/, what: 'Pyright suppression' },
   { id: 'noqa', exts: PY, re: /#\s*noqa\b/, what: 'Ruff/flake8 suppression' },

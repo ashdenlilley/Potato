@@ -458,6 +458,23 @@ test('loop off ends the session that is running and everything it started, at on
   assert.match(say(p, '/potato loop off').json.reason, /none is running/);
 });
 
+test('loop off waits for a driver whose start time could not be read, as on a busy Windows, but trusts no pid from elsewhere', () => {
+  const p = setup({ loop: { maxCost: 3 } });
+  const lock = path.join(p.state, 'loop.lock.1');
+  const rewrite = (change) => fs.writeFileSync(lock, JSON.stringify({ ...JSON.parse(fs.readFileSync(lock, 'utf8')), ...change }));
+  startDetached(p, hanging(p));
+  rewrite({ started: null });
+  assert.match(say(p, '/potato loop off').json.reason, /The session it was running has been ended/);
+  assertBeatsStop(p);
+
+  fs.rmSync(path.join(p.dir, 'beats'));
+  startDetached(p, hanging(p));
+  const [held] = fs.readdirSync(p.state).filter((n) => n.startsWith('loop.lock'));
+  fs.writeFileSync(path.join(p.state, held), JSON.stringify({ pid: 999999999, started: '1', platform: 'elsewhere' }));
+  assert.match(say(p, '/potato loop off').json.reason, /NOT CONFIRMED/);
+  assertBeatsStop(p);
+});
+
 test('loop: when the driver died, the session it left is still ended, by loop off or by the next driver', () => {
   const p = setup({ loop: { maxCycles: 1 } });
   const e = hanging(p);

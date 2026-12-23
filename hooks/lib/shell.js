@@ -10,7 +10,9 @@ const path = require('path');
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_]\w*)\1([^\n]*)\n([\s\S]*?)\n[ \t]*\2(?=\s|$)/g;
 const INTERPRETER = /^(?:\w+=\S*\s+)*(?:python[\d.]*|node|perl|ruby|bash|sh|zsh)\b/;
 const INLINE = /\b(?:python[\d.]*|node|perl|ruby)\b[^|;&\n]*?\s-[A-Za-z]*[ce]\s+(['"])([\s\S]*?)\1/g;
-const WRITES = /write_text|write_bytes|\.write\(|\.dump\(|open\([^)]*,\s*['"][wax+]|writeFile|appendFile|createWriteStream|File\.write|>\s*['"]?[\w./-]/;
+const SHELL = /\b(?:ba|z)?sh\b/;
+const WRITES = /write_text|write_bytes|(?<!\b(?:stdout|stderr))\.write\(|\.dump\(|open\b[^)]*,\s*['"](?:[wax+]|\+?>)|writeFile|appendFile|createWriteStream|File\.write/;
+const REDIRECTED = />\s*['"]?[\w./-]/;
 // potato's own settings, wherever the project root is.
 const SETTINGS = /(^|[\\/])\.potato[\\/]config\.json$/;
 const IN_PLACE = { sed: /^(?:-[a-zA-Z]*i|--in-place)/, perl: /^-[a-zA-Z]*i/ };
@@ -73,6 +75,11 @@ function isDir(abs) {
   }
 }
 
+// The command without its output redirects: `2>&1`, `> file` and `&> file` are not arguments.
+function unredirected(text) {
+  return text.replace(/[\d&]?>{1,2}\|?\s*[^\s<>&;()|]+|\d?>&\d/g, ' ');
+}
+
 function writes(cmd, cwd, root, opts) {
   const ps = !!(opts && opts.powershell);
   const found = new Set();
@@ -90,10 +97,10 @@ function writes(cmd, cwd, root, opts) {
   if (ps) text = text.replace(HERESTRING, '""').replace(/`\r?\n/g, ' ');
   text = text.replace(HEREDOC, (m, q, tag, rest, body, at, whole) => {
     const head = whole.slice(0, at).split(/\n|&&|\|\||[;|]/).pop().trim();
-    if (INTERPRETER.test(head)) scripts.push(body);
+    if (INTERPRETER.test(head)) scripts.push({ body, sh: SHELL.test(head.match(INTERPRETER)[0]) });
     return ` ${rest}\n`;
   });
-  for (const m of text.matchAll(INLINE)) scripts.push(m[2]);
+  for (const m of text.matchAll(INLINE)) scripts.push({ body: m[2] });
 
   // Quoted strings become single tokens, so a `>` inside one is not a redirect.
   const quoted = [];
@@ -110,8 +117,7 @@ function writes(cmd, cwd, root, opts) {
   let dir = cwd;
   for (const seg of text.split(/&&|\|\||[;|\n]/)) {
     for (const m of seg.matchAll(/(?:^|[^<>-])>{1,2}\|?\s*([^\s<>&;()]+)/g)) add(dir, plain(m[1]));
-    const tokens = seg
-      .replace(/\d?>{1,2}\|?\s*[^\s<>&;()]+|\d?>&\d/g, ' ')
+    const tokens = unredirected(seg)
       .trim()
       .split(/\s+/)
       .filter(Boolean)
@@ -143,8 +149,11 @@ function writes(cmd, cwd, root, opts) {
     }
   }
 
-  for (const body of scripts) {
-    if (!WRITES.test(body)) continue;
+  for (const { body, sh } of scripts) {
+    // In code a bare `>` compares, or ends an arrow. It redirects only in a string, which a shell may be given to run.
+    const commands = sh ? [] : [...body.matchAll(/(['"`])([^'"`\n]*>[^'"`\n]*)\1/g)].map((m) => m[2]);
+    for (const c of commands) for (const rel of writes(c, cwd, root, opts)) found.add(rel);
+    if (!WRITES.test(body) && !(sh && REDIRECTED.test(body)) && !commands.some((c) => /\w.*\s>{1,2}\s*$/.test(c))) continue;
     // Only an existing file counts, as most strings are not paths. potato's own settings count before they exist.
     for (const m of body.matchAll(/(['"`])([^'"`\n]{1,200})\1/g)) if (isFile(path.resolve(cwd, m[2])) || SETTINGS.test(m[2])) add(cwd, m[2]);
   }
@@ -193,8 +202,8 @@ function onlyText(cmd, opts) {
     .every((s) => takesOnlyText(s.split(/\s+/).map(plain)));
 }
 
-const SHELL_C = /(^|[\s;&|(/])(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c\s+["']?|(^|[\s;&|(])eval\s+["']?/g;
-const PS_SHELL_C = /(^|[\s;&|({/])(?:(?:powershell|pwsh)(?:\.exe)?\s[^;|&\n"']*?-c(?:ommand)?|cmd(?:\.exe)?\s+\/c|iex|invoke-expression)\s+["']?/gi;
+const SHELL_C = /(?:(?:^|[\s;&|(/])(?:ba|z|da|k)?sh\s+(?:-\S+\s+)*-\w*c|(?:^|[\s;&|(])eval)\s+(?:"((?:[^"\\]|\\[\s\S])*)"|'([^']*)'|["']?)/g;
+const PS_SHELL_C = /(?:^|[\s;&|({/])(?:(?:powershell|pwsh)(?:\.exe)?\s[^;|&\n"']*?-c(?:ommand)?|cmd(?:\.exe)?\s+\/c|iex|invoke-expression)\s+(?:"([^"]*)"|'([^']*)'|["']?)/gi;
 
 // The command with each script it runs inline (`sh -c "…"`, eval, $(…), backticks) starting on a line of its own.
 // For finding commands, not for running: it is not the same program.
@@ -203,7 +212,10 @@ function opened(cmd, opts) {
   const subs = (s) => s.replace(ps ? /\$\(/g : /\\[\s\S]|\$\(|`/g, (m) => (m[0] === '\\' ? m : '\n'));
   const joined = String(cmd).replace(ps ? /`\r?\n/g : /\\\r?\n/g, ' '); // continued lines
   const text = joined.replace(ps ? /'[^']*'|[^']+/g : /'[^']*'|"(?:[^"\\]|\\[\s\S])*"|\\[\s\S]|\$\(|`/g, (m) => (m[0] === "'" ? m : subs(m)));
-  return ps ? text.replace(PS_SHELL_C, '\n') : text.replace(SHELL_C, '\n').replace(/\\(["'])/g, '$1');
+  const plain = (s) => (ps ? s : s.replace(/\\(["'])/g, '$1'));
+  // The whole script comes out of its quotes, so that what follows it is still read as quoted or not.
+  const open = (s) => s.replace(ps ? PS_SHELL_C : SHELL_C, (m, dq, sq) => `\n${open(plain(dq || sq || ''))}${dq || sq ? '\n' : ''}`);
+  return plain(open(text));
 }
 
-module.exports = { SETTINGS, writes, onlyText, opened };
+module.exports = { SETTINGS, unredirected, writes, onlyText, opened };

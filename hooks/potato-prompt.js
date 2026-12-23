@@ -40,7 +40,7 @@ rt.run(async () => {
     const tell = (reason) => rt.emit({ decision: 'block', reason });
     if (!kind) {
       const at = [root, home].find((r) => loop.active(r)) || root;
-      if (/^(off|stop)$/i.test(arg)) return tell(await loop.off(at, 6000));
+      if (/^(off|stop)$/i.test(arg)) return tell(await loop.off(at, 10000));
       if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(at)));
       return tell('potato loop: use /potato loop-fragile [goal], /potato loop-indestructible [goal], /potato loop off or /potato loop status.');
     }
