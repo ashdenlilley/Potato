@@ -64,7 +64,7 @@ function cleanPath(plugin) {
 
 function claude(dir, prompt, opts) {
   return new Promise((resolve) => {
-    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--setting-sources', 'project,local'];
+    const argv = ['-p', prompt, '--permission-mode', 'acceptEdits', '--allowedTools', ...TOOLS, '--max-turns', '50', '--output-format', 'stream-json', '--verbose', '--include-hook-events', '--setting-sources', 'project,local', '--strict-mcp-config'];
     if (opts.continue) argv.push('--continue');
     if (opts.plugin) argv.push('--plugin-dir', opts.plugin);
     if (opts.model) argv.push('--model', opts.model);

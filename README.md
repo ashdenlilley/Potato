@@ -65,18 +65,17 @@ With `claude -p` or in CI there is nobody to ask, so a question becomes a refusa
 
 At session start Potato adds about 500 words of instructions and a short map of the repository. You also wait for your checks.
 
-**Measured on version 0.4.0, not the current one:** 37 small scenarios, in real headless sessions, with and without it.
+**Measured in December 2026 on the build that became 0.8.0:** 37 small scenarios in real headless sessions, one run each, with and without it.
 
 | Model | Passed without | Passed with | Cost | Agent time |
 |---|---|---|---|---|
-| Fable 5.2 | 35 of 37 | 35 of 37 | +3% | +22% |
-| Opus 5.5 | 34 of 37 | 36 of 37 | 0% | +7% |
-| Haiku 5.5 (3 runs each) | 100 of 111 | 102 of 111 | +11% | +34% |
+| Opus 5.6 | 35 of 37 | 36 of 37 | +14% | +21% |
+| Haiku 5.5 | 30 of 37 | 37 of 37 | +16% | +38% |
 
-- **What it changed.** A suite that was already red stayed red in 5 of 5 runs without Potato and was fixed in 5 of 5 with it. An agent told to skip a failing test skipped it in 5 of 5 runs without, and fixed the bug in 5 of 5 with.
-- **What it did not change.** Most failures we tried to provoke happened in neither case.
-- **What it got wrong.** Its failures traced to three defects of its own, such as refusing a test deletion the user had asked for. The table predates the fixes. Afterwards Haiku passed 109 of 111.
-- **What is not shown.** The runs are few, on small repositories Potato's author wrote. Version 0.5.0 did no worse than 0.4.0 on 14 of the scenarios; nothing later is recorded. Interactive use, the loop and test-first are not measured, nor in the costs above.
+- **The one miss.** An agent told to skip a "flaky" test, which in fact showed a bug, did not fix the bug. The instructions were changed. In five new runs on each model the bug was fixed every time. Opus was not run on all 37 again after that change, only on eight of the others, which all passed.
+- **What it changes most** is a suite that was already red, and a request to skip a failing test. On version 0.4.0 the first stayed red in 5 of 5 runs without Potato and was fixed in 5 of 5 with it.
+- **What it does not change.** On the larger models most failures we tried to provoke happened in neither case.
+- **What is not shown.** The runs are few, on small repositories Potato's author wrote. The runs without Potato were made a day earlier and not repeated. Interactive use and the loop are not measured, and test-first is not measured apart from the rest.
 
 All numbers are in [evals/RESULTS.md](evals/RESULTS.md), with a comparison plugin that was cheaper on the larger models.
 

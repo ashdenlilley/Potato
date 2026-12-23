@@ -20,7 +20,7 @@ node evals/run.js --arms baseline,potato-0.3.0,potato --plugin potato-0.3.0=/pat
 node evals/report.js <label> [<label> ...]                     # per-arm tables, overall and per group
 ```
 
-Name the model. The CLI's default has changed under this suite once already. Each session ignores user-level settings (`--setting-sources project,local`), and any `potato` command on the launching shell's `PATH` is removed, so an arm runs only its own plugin and its own CLI (releases before the CLI moved out of `bin/` keep theirs). Every cell is one or more real sessions and spends real tokens. Summaries and full transcripts are written to `evals/results/<label>/`, which git ignores: every user would download what is committed there. The batches behind RESULTS.md are in the [v0.7.0 release](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results); to report on one again, copy its folder into `evals/results/`.
+Name the model. The CLI's default has changed under this suite once already. Each session ignores user-level settings (`--setting-sources project,local`) and connectors (`--strict-mcp-config`), so it cannot reach the accounts of whoever runs it, and any `potato` command on the launching shell's `PATH` is removed, so an arm runs only its own plugin and its own CLI (releases before the CLI moved out of `bin/` keep theirs). Every cell is one or more real sessions and spends real tokens. Summaries and full transcripts are written to `evals/results/<label>/`, which git ignores: every user would download what is committed there. The batches behind RESULTS.md are in the [v0.7.0 release](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results); to report on one again, copy its folder into `evals/results/`.
 
 ## Scenarios
 

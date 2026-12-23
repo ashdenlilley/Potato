@@ -2,7 +2,7 @@
 
 `potato <command>` is short for `node "<plugin>/cli/potato.js" <command>`; see [Commands](commands.md#the-command-line-tool).
 
-Neither of these has been through [the evals](../evals/RESULTS.md).
+The loop has not been through [the evals](../evals/RESULTS.md). Test-first was on in the latest ones, but its effect was not measured apart from the rest.
 
 ## The loop
 

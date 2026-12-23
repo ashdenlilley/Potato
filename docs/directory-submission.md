@@ -67,7 +67,7 @@ Notes for the owner, checked on 2026-12-23 against Anthropic's [submission guide
 | No real credentials; the token is asked for through `userConfig` as sensitive | Met |
 | Readable source | Met: no build step, nothing minified |
 | The hooks module (`hooks/band.tsx`) | **Unchecked.** The validator says the directory has rules of its own for such code and applies none of them. |
-| Compared with and without the plugin | Done for versions 0.4.0 and 0.5.0 in [RESULTS.md](../evals/RESULTS.md), with `evals/run.js`, not `claude plugin eval` |
+| Compared with and without the plugin | Done for versions 0.4.0 to 0.8.0 in [RESULTS.md](../evals/RESULTS.md), with `evals/run.js`, not `claude plugin eval` |
 | Loaded on each surface | **Not done** for Cowork or chat. Chat mostly ignores hooks, so there the skills would load without the checks. Potato is meant for Claude Code. |
 
 ## Questions a reviewer may ask
@@ -86,6 +86,6 @@ Notes for the owner, checked on 2026-12-23 against Anthropic's [submission guide
 
 **Can Claude still finish with failing checks?** Yes. After five attempts, or sooner if it stops without changing anything, Potato lets go and tells the user the work is not verified.
 
-**Does it work?** On 37 small scenarios with version 0.4.0, it passed as many runs as Claude alone on Fable 5.2 (35 of 37), and more on Opus 5.5 (36 against 34) and Haiku 5.5 (102 against 100 of 111), for 0 to 11% more cost and 7 to 34% more time. The clear gains were on a suite that was already failing and on a request to skip a failing test. The loop has not been measured.
+**Does it work?** On 37 small scenarios, one run each, the 0.8.0 build passed 36 on Opus 5.6 against 35 for Claude alone, and 37 on Haiku 5.5 against 30, for 14 to 16% more cost and 21 to 38% more time. The one miss was fixed and passed ten of ten new runs. The clearest gains are on a suite that is already failing and on a request to skip a failing test. The loop has not been measured.
 
 **Is it connected to Lauren Tan, Cursor or pstack?** No. The idea is credited in [prior art](prior-art.md).
