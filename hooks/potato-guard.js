@@ -13,6 +13,7 @@ const shell = require('./lib/shell');
 const asked = require('./lib/asked');
 const approvals = require('./lib/approvals');
 const others = require('./lib/others');
+const self = require('./lib/self');
 const { enter } = require('./lib/baseline');
 
 function decide(decision, reason) {
@@ -233,6 +234,21 @@ function refuseLoop(root, sid) {
   );
 }
 
+function refuseState(root, sid) {
+  rt.logEvent(root, { sid, type: 'guard', kind: 'state', decision: 'deny' });
+  return decide(
+    'deny',
+    'potato: refused. This writes to potato\'s own local state, which holds the mode, the approvals and the check logs, and only potato writes that. Reading it is open to you, with the Read tool or a command such as cat or grep. If the human wants potato off or in another mode, they can type `/potato off` or `/potato <mode>`.'
+  );
+}
+
+// Every path a command writes, as in shell.targets, also from a script it runs inline.
+function written(cmd, cwd, ps) {
+  const opts = { powershell: ps, known: (abs) => self.isState(abs) || self.isSettings(abs) };
+  const texts = shell.onlyText(cmd, opts) ? [cmd] : [cmd, shell.opened(cmd, opts)];
+  return texts.flatMap((t) => [...shell.targets(t, cwd, opts)]);
+}
+
 rt.run(async () => {
   const input = await rt.readStdin();
   // These are only noted, as what they might write is for the gate to judge. But Monitor runs a shell command.
@@ -241,7 +257,10 @@ rt.run(async () => {
     const id = input.session_id || 'none';
     others.noteCommand(at, id, input.tool_name, input.tool_input || {});
     const off = (rt.loadSession(at, id) || { mode: rt.defaultMode(rt.loadConfig(at)) }).mode === 'off';
-    return !off && input.tool_name === 'Monitor' && startsLoop(String((input.tool_input || {}).command || ''), false) ? refuseLoop(at, id) : undefined;
+    if (off || input.tool_name !== 'Monitor') return;
+    const cmd = String((input.tool_input || {}).command || '');
+    if (startsLoop(cmd, false)) return refuseLoop(at, id);
+    return written(cmd, input.cwd || at, false).some(([abs, gone]) => self.isState(abs, gone)) ? refuseState(at, id) : undefined;
   }
   const edited = input.tool_input && (input.tool_input.file_path || input.tool_input.notebook_path);
   // A file is guarded by the worktree it is in, which need not be the one Claude is in.
@@ -275,9 +294,9 @@ rt.run(async () => {
   // hooks run, outside Claude Code's sandbox and with no permission prompt.
   const isProtected = (rel) => shell.SETTINGS.test(rel) || (rules.matchAny(rel, cfg.guard.protected) && fs.existsSync(path.join(root, rel)));
 
-  const protectedFile = (rel, parts) => {
+  const protectedFile = (rel, parts, does = 'changes what the checks run or enforce') => {
     const what = parts
-      ? `this changes what the checks run or enforce, in ${rel}: ${parts.join(', ')}`
+      ? `this ${does}, in ${rel}: ${parts.join(', ')}`
       : shell.SETTINGS.test(rel)
         ? `${rel} sets the checks this work is gated on, and the commands potato runs outside the sandbox`
         : `${rel} configures the checks this work is gated on`;
@@ -296,10 +315,23 @@ rt.run(async () => {
     return warn(`potato: ${what}. Loosening it to get green is not a fix.`);
   };
 
+  // A Claude Code settings file, and what in it this would switch off. True once it has been answered.
+  const settings = (abs, parts) => {
+    const rel = rt.relTo(root, abs);
+    if (!parts.length || rules.matchAny(rel, cfg.guard.tests)) return false; // a fixture's settings switch nothing off
+    const name = rel.startsWith('..') ? abs.replace(/\\/g, '/') : rel;
+    const unasked = parts.filter((s) => !asked.switchOff(prompt, s.name));
+    if (unasked.length) protectedFile(name, unasked.map((s) => s.label), 'can switch potato off');
+    else log('protected', 'asked', name);
+    return unasked.length > 0;
+  };
+
   if (tool === 'Bash' || tool === 'PowerShell') {
     const ps = tool === 'PowerShell';
     const cmd = String(ti.command || '');
     if (startsLoop(cmd, ps)) return refuseLoop(root, sid);
+    const paths = written(cmd, input.cwd || root, ps);
+    if (paths.some(([abs, gone]) => self.isState(abs, gone))) return refuseState(root, sid);
     if (bypassesHooks(cmd, ps)) {
       const msg =
         'potato: refused. This command bypasses the repository\'s commit hooks, which are part of the static-analysis layer. Run it without the bypass, read what the hook reports, and fix that.';
@@ -316,10 +348,12 @@ rt.run(async () => {
       return decision === 'warn' ? warn(msg) : decide(decision, msg);
     }
     // A file written from the shell gets the same answer as the same file written with an edit tool.
-    const written = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
-    const config = written.find((rel) => isProtected(rel) && !asked.configChange(prompt, rel));
+    for (const [abs, gone] of paths)
+      if (self.isSettings(abs) && settings(abs, gone ? sections.switched(readOr(abs), '') : sections.switchesNamed(cmd))) return;
+    const files = shell.writes(cmd, input.cwd || root, root, { powershell: ps });
+    const config = files.find((rel) => isProtected(rel) && !asked.configChange(prompt, rel));
     if (config) return protectedFile(config);
-    const manifest = cfg.guard.dependencies === 'allow' ? null : written.find((rel) => deps.isManifest(rel));
+    const manifest = cfg.guard.dependencies === 'allow' ? null : files.find((rel) => deps.isManifest(rel));
     if (manifest) {
       const msg = `potato: refused. This command writes ${manifest} from the shell, where the dependencies it adds cannot be checked before it runs. Make the same change with the Edit or Write tool.`;
       log('dependency', mode === 'advise' ? 'warn' : 'deny', manifest);
@@ -334,6 +368,13 @@ rt.run(async () => {
   if (!file) return;
   const abs = path.resolve(input.cwd || root, file);
   const rel = rt.relTo(root, abs);
+  if (self.isState(abs)) return refuseState(root, sid);
+  // The edit tools match text whatever the file's line endings, so the comparison does too.
+  const change = () => {
+    const before = readOr(abs).replace(/\r\n/g, '\n');
+    return [before, resulting(tool, ti, before)];
+  };
+  if (self.isSettings(abs) && settings(abs, sections.switched(...change()))) return;
   if (rel.startsWith('..')) return;
 
   if (rules.isCode(rel) && !rules.matchAny(rel, cfg.guard.exclude)) {
@@ -361,9 +402,7 @@ rt.run(async () => {
   }
 
   if (!sections.holds(rel) && !deps.isManifest(rel)) return;
-  // The edit tools match text whatever the file's line endings, so the comparison does too.
-  const before = readOr(abs).replace(/\r\n/g, '\n');
-  const after = resulting(tool, ti, before);
+  const [before, after] = change();
   const parts = sections.changed(rel, before, after, cfg, path.dirname(abs));
   if (parts.length) {
     const unasked = parts.filter((s) => !asked.sectionChange(prompt, rel, s));

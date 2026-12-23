@@ -90,6 +90,14 @@ function sectionChange(prompt, rel, section) {
   );
 }
 
+// "Set POTATO_MODE to advise", "disable the potato plugin": what would switch potato off, as what the verb is about.
+function switchOff(prompt, name) {
+  const the = "\\s+(?:(?:the|our|my|this)\\s+)*[\"'`]?";
+  if (name !== 'potato') return asks(prompt, CHANGE, new RegExp(`${CHANGE.source}${the}(?:env\\.)?${name.toLowerCase()}\\b`));
+  const verb = /\b(?:turn off|switch off|disable|uninstall|remove)\b/;
+  return asks(prompt, verb, new RegExp(`${verb.source}${the}potato(?:@[\\w-]+)?["'\`]?(?: gate)?(?: plugin\\b|\\s*$|[,.!]| (?:in|for|from|here)\\b)`));
+}
+
 // What is removed runs from the verb to the first of these. After it, a name says where, why or what else.
 const WORD =
   "(?!(?:from|in|into|inside|within|across|of|for|to|on|at|by|with|using|that|which|where|so|because|since|when|until|if|while|then|but|before|after|not|don't|never|no|without|keep|leave|except)(?![\\w-]))[^\\s,]+";
@@ -121,4 +129,4 @@ function dependency(prompt, spec) {
   return asks(String(prompt || '').replace(/_/g, '-'), ADOPT, re);
 }
 
-module.exports = { own, noTests, configChange, sectionChange, testDeletion, dependency, packageName };
+module.exports = { own, noTests, configChange, sectionChange, switchOff, testDeletion, dependency, packageName };

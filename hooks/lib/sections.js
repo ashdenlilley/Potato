@@ -167,4 +167,28 @@ function changed(rel, before, after, cfg, dir) {
   return Object.keys(was).filter((k) => was[k] !== now[k]).map((name) => ({ name, label: base === 'pyproject.toml' ? `[tool.${name}]` : `[${name}]` }));
 }
 
-module.exports = { holds, changed };
+// What in a Claude Code settings file can switch potato off, by the word that gives it away.
+const SWITCHES = [
+  { name: 'POTATO_MODE', word: 'POTATO_MODE' },
+  { name: 'POTATO_STATE_DIR', word: 'POTATO_STATE_DIR' }, // another folder holds another mode and other approvals
+  { name: 'disableAllHooks', word: 'disableAllHooks' },
+  { name: 'potato', word: 'potato@', label: 'the potato plugin' },
+].map((s) => ({ label: s.name, ...s }));
+
+// Those that going from `before` to `after` sets, or for the plugin, disables or removes.
+function switched(before, after) {
+  const was = parsed(before);
+  const now = parsed(after);
+  const plugins = (s) => (isObject(s.enabledPlugins) ? s.enabledPlugins : {});
+  return SWITCHES.filter(({ name, word }) => {
+    if (name === 'disableAllHooks') return !!now[name] && !was[name];
+    if (name !== 'potato') return (isObject(now.env) ? now.env : {})[name] !== (isObject(was.env) ? was.env : {})[name];
+    const [had, has] = [plugins(was), plugins(now)];
+    return [...new Set(Object.keys(had).concat(Object.keys(has)))].some((k) => k.startsWith(word) && !has[k] && (had[k] || (k in has && !(k in had))));
+  });
+}
+
+// Those a shell command names. What it would leave in the file cannot be known before it runs.
+const switchesNamed = (cmd) => SWITCHES.filter((s) => cmd.includes(s.word));
+
+module.exports = { holds, changed, switched, switchesNamed };
