@@ -66,7 +66,7 @@ function backlogDir(root) {
 function openCorrection(root, sid, prompt, deferred) {
   const entry = { id: newId(), session: sid, at: new Date().toISOString(), prompt: asked.own(prompt).trim().slice(0, 300) };
   if (deferred) entry.deferred = true;
-  writeJson(path.join(deferred ? backlogDir(root) : openDir(root), `${entry.id}.json`), entry);
+  writeJson(path.join(deferred ? backlogDir(root) : openDir(root), `${entry.id}.json`), entry, deferred);
   return entry;
 }
 
@@ -146,7 +146,7 @@ function resolve(root, opts) {
   const entry = { id, date, layer, lesson: String(opts.lesson).slice(0, 400), ref: opts.ref || null };
   if (opts.whyNot) entry.whyNot = String(opts.whyNot).slice(0, 400);
   if (open) entry.correction = open.prompt;
-  writeJson(path.join(ledgerDir(root), `${date}-${id}.json`), entry);
+  writeJson(path.join(ledgerDir(root), `${date}-${id}.json`), entry, true);
   return { entry };
 }
 
@@ -190,7 +190,7 @@ function addDebt(root, opts) {
   const entry = { id: 'd-' + crypto.randomBytes(3).toString('hex'), date, what: what.slice(0, 400), upgrade: upgrade.slice(0, 300), ref: opts.ref || null };
   if (opts.auto) entry.auto = true;
   if (opts.accepts) entry.accepts = opts.accepts; // read by rules.acceptedIn
-  writeJson(path.join(debtDir(root), `${date}-${entry.id}.json`), entry);
+  writeJson(path.join(debtDir(root), `${date}-${entry.id}.json`), entry, true);
   return { entry };
 }
 

@@ -210,14 +210,59 @@ function readJson(file, fallback) {
   }
 }
 
-function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  replaceFile(file, JSON.stringify(value, null, 2) + '\n');
+// Local state holds prompts, commands and their output, so only this account may read it. Windows has no such modes;
+// there the user's profile folder keeps other accounts out.
+const PRIVATE = 0o600;
+
+function privateDir(dir) {
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
 }
 
-function replaceFile(file, text) {
+function writePrivate(file, text) {
+  privateDir(path.dirname(file));
+  fs.writeFileSync(file, text, { mode: PRIVATE });
+}
+
+function appendPrivate(file, text) {
+  privateDir(path.dirname(file));
+  fs.appendFileSync(file, text, { mode: PRIVATE });
+}
+
+// A mode given when writing does not change what exists, and earlier versions left state readable by every account.
+function lock(file, mode, stat) {
+  try {
+    if (process.platform !== 'win32' && (stat || fs.statSync(file)).mode & 0o077) fs.chmodSync(file, mode);
+  } catch {
+    // Not there, or not ours to change.
+  }
+}
+
+// Run at session start on a state directory: once its folders are closed, what is in them cannot be reached. A
+// directory named in POTATO_STATE_DIR may hold other things, so only what potato puts there is touched.
+function lockState(dir) {
+  if (dir !== process.env.POTATO_STATE_DIR) lock(dir, 0o700);
+  let names;
+  try {
+    names = fs.readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const n of names) {
+    if (/^(?:sessions|open|logs|worktrees)$/.test(n)) lock(path.join(dir, n), 0o700);
+    else if (/^(?:events\.jsonl|doctor\.json|notion\.json|loop\.[\w.]+)$/.test(n)) lock(path.join(dir, n), PRIVATE);
+  }
+}
+
+// `shared` is for files in the repository, which keep the modes git and teammates expect.
+function writeJson(file, value, shared) {
+  if (shared) fs.mkdirSync(path.dirname(file), { recursive: true });
+  else privateDir(path.dirname(file));
+  replaceFile(file, JSON.stringify(value, null, 2) + '\n', shared ? undefined : PRIVATE);
+}
+
+function replaceFile(file, text, mode) {
   const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, text);
+  fs.writeFileSync(tmp, text, { mode });
   // Windows refuses to replace a file while another process has it open, and hooks read each other's
   // state all the time. The reader is gone within a millisecond, so try again instead of crashing.
   // The pause is a short spin of random length: a timed sleep wakes on the same system tick as a
@@ -389,9 +434,7 @@ function touchedFile(root, sid) {
 
 // Append-only so parallel PostToolUse hooks never clobber each other.
 function recordTouched(root, sid, rel) {
-  const file = touchedFile(root, sid);
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, rel + '\n');
+  appendPrivate(touchedFile(root, sid), rel + '\n');
 }
 
 function readTouched(root, sid) {
@@ -404,9 +447,7 @@ function readTouched(root, sid) {
 
 function logEvent(root, event) {
   try {
-    const file = path.join(stateDir(root), 'events.jsonl');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify({ t: new Date().toISOString(), ...event }) + '\n');
+    appendPrivate(path.join(stateDir(root), 'events.jsonl'), JSON.stringify({ t: new Date().toISOString(), ...event }) + '\n');
   } catch {
     // Telemetry is best effort; never fail a hook over it.
   }
@@ -445,7 +486,7 @@ function pruneEvents(dir, days) {
     const lines = before.toString('utf8').split('\n').filter(Boolean);
     if (!lines.length || recent(lines[0])) return;
     if (fs.statSync(file).size !== before.length) return;
-    replaceFile(file, lines.filter(recent).map((l) => l + '\n').join(''));
+    replaceFile(file, lines.filter(recent).map((l) => l + '\n').join(''), PRIVATE);
   } catch {
     // No events yet, or raced with another session.
   }
@@ -462,7 +503,9 @@ function prune(dir, days) {
   for (const n of names) {
     const f = path.join(dir, n);
     try {
-      if (fs.statSync(f).mtimeMs < cutoff) fs.rmSync(f, { force: true });
+      const stat = fs.statSync(f);
+      if (stat.mtimeMs < cutoff) fs.rmSync(f, { force: true });
+      else lock(f, PRIVATE, stat);
     } catch {
       // Raced with another session; ignore.
     }
@@ -482,9 +525,7 @@ function modelChars(obj) {
 // in a small per-session file, so the status line can add it up on every refresh.
 function count(root, sid, entry) {
   try {
-    const file = sidecar(root, sid, 'usage');
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, JSON.stringify(entry) + '\n');
+    appendPrivate(sidecar(root, sid, 'usage'), JSON.stringify(entry) + '\n');
   } catch {
     // Accounting is best effort; never fail a hook over it.
   }
@@ -561,6 +602,11 @@ module.exports = {
   stateDirs,
   readJson,
   writeJson,
+  privateDir,
+  writePrivate,
+  appendPrivate,
+  lock,
+  lockState,
   loadConfig,
   userOption,
   notionToken,

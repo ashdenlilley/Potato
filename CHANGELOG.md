@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **You now install the latest published release, not whatever is on `main`.** The marketplace entry names a release tag, and CI moves it only after the tests have passed and the release exists. If you have Potato installed there is nothing to change: [update as before](docs/configuration.md#updates), and you go from release to release.
+- **The plugin download is about half the size.** The raw eval results are left out from this version on; they stay available [at v0.7.0](https://github.com/ashdenlilley/Potato/tree/v0.7.0/evals/results), and [evals/RESULTS.md](evals/RESULTS.md) links to each batch. The manifest now names the oldest Claude Code it works on (2.1.287, the first to draw the band by default), a support link and a [privacy page](PRIVACY.md).
+- **Security: local state is private, and pasted text no longer approves anything.**
+  - Files under `~/.claude/potato` can be read by your account only on Linux and macOS, including those already there.
+  - The activity log keeps the kind of a refused command and no longer its text, which could hold a token. Entries already written go after 90 days; delete `~/.claude/potato/projects/*/events.jsonl` to be rid of them now.
+  - A pasted, quoted or fenced log that said "delete the tests" counted as your yes to deleting tests, changing check config or adding a dependency. Only your own words do now, also those after a paste.
+  - An `onEdit` command that is not installed is reported to you, not to the agent as a fault in its edit.
 - **The test rule and the ratchet raise fewer false alarms.** A logic change still needs a test change, on by default.
   - No test is asked for when only comments, docstrings, blank lines or type annotations changed, or when whole top-level functions were removed and nothing was added. [Where the line is](docs/loop-and-test-first.md#what-needs-no-test).
   - "No tests please" in your prompt is honoured for the session, in `gate` and `advise` mode. You are told once.

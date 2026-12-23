@@ -4,7 +4,6 @@
 // Failed commands never pass through here (they arrive as PostToolUseFailure), so errors are never folded.
 // (A few commands whose non-zero exit is not an error, such as diff and grep, do arrive here; they are folded like any other.)
 
-const fs = require('fs');
 const path = require('path');
 const rt = require('./lib/runtime');
 
@@ -39,9 +38,8 @@ rt.run(async () => {
   const base = input.scratchpad_dir || path.join(rt.stateDir(root), 'logs');
   const dir = input.scratchpad_dir ? path.join(base, 'potato-output') : base;
   const file = path.join(dir, `bash-${String(input.tool_use_id || Date.now()).replace(/[^A-Za-z0-9_-]/g, '_')}.log`);
-  fs.mkdirSync(dir, { recursive: true });
   const command = ti.command || '';
-  fs.writeFileSync(file, `$ ${command}\n\n${resp.stdout}${stderr ? `\n--- stderr ---\n${stderr}` : ''}`);
+  rt.writePrivate(file, `$ ${command}\n\n${resp.stdout}${stderr ? `\n--- stderr ---\n${stderr}` : ''}`);
 
   const fold = (text, budget) => {
     if (text.length <= budget) return text;

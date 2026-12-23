@@ -196,8 +196,7 @@ function end(root, loop, reason) {
 }
 
 function stop(root, loop) {
-  fs.mkdirSync(path.dirname(stopFile(root)), { recursive: true });
-  fs.writeFileSync(stopFile(root), loop.id);
+  rt.writePrivate(stopFile(root), loop.id);
   end(root, loop, 'stopped by the human');
 }
 
@@ -566,7 +565,7 @@ const busy = (h) =>
   (h.sure ? '' : ` That cannot be checked from here: if you know it has ended, delete ${h.file}.`);
 
 function takeLock(root) {
-  fs.mkdirSync(rt.stateDir(root), { recursive: true });
+  rt.privateDir(rt.stateDir(root));
   const me = JSON.stringify(identity(process.pid));
   for (let i = 0; i < 3; i++) {
     // One above the very lock that was found dead. Counting from a second look could step over a driver that came between.
@@ -575,7 +574,7 @@ function takeLock(root) {
     const n = seen.n + 1;
     const f = path.join(rt.stateDir(root), `loop.lock.${n}`);
     try {
-      fs.writeFileSync(f, me, { flag: 'wx' });
+      fs.writeFileSync(f, me, { flag: 'wx', mode: 0o600 });
     } catch (e) {
       if (e.code === 'EEXIST') continue;
       return `cannot take the driver lock ${f}: ${e.message}`;
@@ -754,8 +753,8 @@ async function driveLocked(root, log) {
 
 // Started from `/potato loop-indestructible`: the driver outlives the hook, writing to loop.log.
 function spawnDriver(root, loop) {
-  fs.mkdirSync(path.dirname(logFile(root)), { recursive: true });
-  const out = fs.openSync(logFile(root), 'a');
+  rt.privateDir(path.dirname(logFile(root)));
+  const out = fs.openSync(logFile(root), 'a', 0o600);
   const child = spawn(process.execPath, [CLI, 'loop', 'run', '--max-cost', String(loop.maxCost)], {
     cwd: root,
     detached: true,

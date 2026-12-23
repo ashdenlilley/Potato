@@ -185,13 +185,14 @@ rt.run(async () => {
   const log = (kind, decision, target) => rt.logEvent(root, { sid, type: 'guard', kind, decision, target });
   // The human's prompt for this turn. What it asks for by name needs no second approval.
   const prompt = (state && state.prompt) || '';
+  const logged = (n) => (n.includes('://') ? 'a URL' : n); // an address can hold a token
   const dependency = (all) => {
     const names = all.filter((n) => !asked.dependency(prompt, n));
-    if (!names.length) return log('dependency', 'asked', all[0]);
+    if (!names.length) return log('dependency', 'asked', logged(all[0]));
     const what = `this adds ${names.length === 1 ? 'a dependency' : 'dependencies'} (${names.slice(0, 6).join(', ')})`;
     const ladder = 'Check the ladder first: is it already in this codebase, the standard library, or a dependency that is already installed?';
     const decision = mode === 'strict' ? 'deny' : mode === 'gate' ? 'ask' : 'warn';
-    log('dependency', decision, names[0]);
+    log('dependency', decision, logged(names[0]));
     if (decision === 'deny')
       return decide('deny', `potato (strict): refused. ${what}, and nobody is watching to approve it. ${ladder} If nothing else will do, stop and tell the human which dependency and why.`);
     if (decision === 'ask') return decide('ask', `potato: ${what}. ${ladder} Approve if it is needed.`);
@@ -229,7 +230,7 @@ rt.run(async () => {
     if (bypassesHooks(cmd, ps)) {
       const msg =
         'potato: refused. This command bypasses the repository\'s commit hooks, which are part of the static-analysis layer. Run it without the bypass, read what the hook reports, and fix that.';
-      log('bypass', mode === 'advise' ? 'warn' : 'deny', cmd.slice(0, 120));
+      log('bypass', mode === 'advise' ? 'warn' : 'deny'); // not the command, which can hold a token
       return mode === 'advise' ? warn(msg.replace('refused. ', '')) : decide('deny', msg);
     }
     const deleted = deletedTests(cmd, input.cwd || root, root, cfg.guard.tests, ps);

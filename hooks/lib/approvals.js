@@ -3,7 +3,6 @@
 // edit runs only after a yes, so a finished call (PostToolUse) with the id of the one asked about is that yes.
 
 const fs = require('fs');
-const path = require('path');
 const rt = require('./runtime');
 const loop = require('./loop');
 
@@ -27,8 +26,7 @@ const file = (root, sid) => rt.sidecar(root, sid, 'asked');
 
 // Appended, never rewritten: hooks of parallel calls run at the same time.
 function append(root, sid, row) {
-  fs.mkdirSync(path.dirname(file(root, sid)), { recursive: true });
-  fs.appendFileSync(file(root, sid), JSON.stringify(row) + '\n');
+  rt.appendPrivate(file(root, sid), JSON.stringify(row) + '\n');
 }
 
 function rows(root, sid) {

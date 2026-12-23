@@ -286,7 +286,7 @@ function cmdRule(root, sub, flags) {
   if (list(flags.except)) rule.except = list(flags.except);
   rule.added = new Date().toISOString().slice(0, 10);
   data.rules.push(rule);
-  rt.writeJson(file, data);
+  rt.writeJson(file, data, true);
   console.log(`Added rule "${rule.id}". It now fails any newly written line that matches, on edit, at the gate, and in CI.`);
   if (rule.except)
     console.log(`Note: --except switches the rule off in ${rule.except.join(', ')}. Old lines never fail a rule, so legacy files need no exception; keep --except only where the pattern is correct.`);

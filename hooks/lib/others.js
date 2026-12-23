@@ -20,10 +20,7 @@ const mtime = (file) => {
     return 0;
   }
 };
-const stamp = (file) => {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, '1\n');
-};
+const stamp = (file) => rt.writePrivate(file, '1\n');
 
 // Before a command or an MCP tool runs. Anything not known to only read counts as a possible write, in every tree of
 // the session, since a command can reach into another one.

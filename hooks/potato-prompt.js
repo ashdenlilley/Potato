@@ -80,8 +80,9 @@ rt.run(async () => {
   delete state.lastRed;
   state.reportAsks = 0;
   state.reportDue = false;
-  // Kept for this turn so the guards can tell what the human asked for by name (lib/asked.js).
-  state.prompt = prompt.slice(0, 4000);
+  // Kept for this turn so the guards and the gate can tell what the human asked for by name (lib/asked.js). Only their
+  // own words: a pasted log that says to delete a test is not a yes to it.
+  state.prompt = asked.own(prompt).slice(0, 4000);
   const first = state.prompts === 1;
   // Holds until the person asks for tests. Read from their prompt only, so an agent cannot excuse itself.
   const noTests = asked.noTests(prompt);

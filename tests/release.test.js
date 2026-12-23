@@ -7,6 +7,7 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const release = require('../scripts/release-notes');
+const { move } = require('../scripts/release-ref');
 
 const SCRIPT = path.join(__dirname, '..', 'scripts', 'release-notes.js');
 const run = (...args) => spawnSync(process.execPath, [SCRIPT, ...args], { encoding: 'utf8' });
@@ -54,7 +55,28 @@ test('release notes: one entry is cut out exactly, on either line ending; a miss
   assert.equal(fs.readFileSync(out, 'utf8'), run().stdout);
 });
 
-test('directory: no lockfile is installed on users, no file is too large to be inspected, and the icon is a valid listing icon', () => {
+test('release: the marketplace installs a release by tag, and the tag only moves forward', () => {
+  const text = fs.readFileSync(path.join(__dirname, '..', '.claude-plugin', 'marketplace.json'), 'utf8');
+  const [entry] = JSON.parse(text).plugins;
+  assert.equal(entry.source.source, 'url', 'an https address, so that nobody needs a GitHub SSH key');
+  assert.match(entry.source.ref, /^v\d+\.\d+\.\d+$/);
+  assert.equal(move(text, 'v0.0.1'), text, 'an older release does not take users back');
+  assert.equal(move(text, entry.source.ref), text);
+  const moved = JSON.parse(move(text, 'v99.10.0'));
+  assert.equal(moved.plugins[0].source.ref, 'v99.10.0');
+  assert.equal(move(JSON.stringify(moved, null, 2), 'v99.9.0'), JSON.stringify(moved, null, 2), '99.9 is older than 99.10');
+  assert.throws(() => move(text, 'main'), /not a release tag/);
+  assert.throws(() => move('{}', 'v1.0.0'), /names 0/);
+});
+
+test('release: every action in CI is pinned to a commit, since a tag can be moved to other code', () => {
+  const dir = path.join(__dirname, '..', '.github', 'workflows');
+  const uses = fs.readdirSync(dir).flatMap((f) => fs.readFileSync(path.join(dir, f), 'utf8').match(/uses:.*/g) || []);
+  assert.ok(uses.length);
+  for (const u of uses) assert.match(u, /^uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+\s*$/);
+});
+
+test('directory: no lockfile is installed on users, no file is too large to be inspected, no eval batch is shipped, and the icon is a valid listing icon', () => {
   const root = path.join(__dirname, '..');
   const files = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8' }).stdout.split('\0').filter((f) => f && fs.existsSync(path.join(root, f)));
   assert.ok(files.includes('package.json'), 'the file list was read');
@@ -62,7 +84,10 @@ test('directory: no lockfile is installed on users, no file is too large to be i
   const locks = ['package-lock.json', 'npm-shrinkwrap.json', 'bun.lock', 'bun.lockb'].filter((f) => files.includes(f));
   assert.deepEqual(locks, [], 'development packages belong in dev/, with their lockfile');
   const large = files.filter((f) => !/\.(png|jpe?g|gif|webp)$/.test(f) && fs.statSync(path.join(root, f)).size >= 256 * 1024);
-  assert.deepEqual(large, [], 'split it: evals/report.js reads results-1.json, results-2.json, … as one batch');
+  assert.deepEqual(large, [], 'every user downloads it: split it or leave it out');
+  // Checked in the index too: a file ignored by git is still shipped once it was added by force.
+  assert.deepEqual(files.filter((f) => f.startsWith('evals/results/')), [], 'raw eval results stay out of the plugin; put the numbers in evals/RESULTS.md');
+  assert.equal(spawnSync('git', ['check-ignore', '-q', 'evals/results/new/results.json'], { cwd: root }).status, 0, 'a new local batch is ignored');
   const icon = fs.readFileSync(path.join(root, '.claude-plugin', 'icon.png'));
   assert.equal(icon.toString('latin1', 1, 4), 'PNG');
   assert.deepEqual([icon.readUInt32BE(16), icon.readUInt32BE(20)], [1024, 1024]);
