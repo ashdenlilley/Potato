@@ -1,7 +1,7 @@
 {
   "name": "potato",
   "displayName": "Potato Gate",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Runs your project's own lint, type and test commands while Claude Code works, and sends Claude back to fix what fails. If it cannot, the work comes back to you marked as not verified. Asks you about, or refuses, edits it recognises as skipping a test or weakening a check, and suggests turning your corrections into checks.",
   "author": {
     "name": "Ashden Lilley",

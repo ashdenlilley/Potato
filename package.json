@@ -1,6 +1,6 @@
 {
   "name": "potato-claude-plugin",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Claude Code plugin that runs your project's own lint, type and test commands on the agent's work and sends it back to fix what fails.",
   "license": "MIT",
