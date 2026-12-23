@@ -6,7 +6,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
@@ -50,7 +50,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell",
+        "matcher": "Edit|Write|NotebookEdit|Bash|PowerShell|Monitor|mcp__.*",
         "hooks": [
           {
             "type": "command",

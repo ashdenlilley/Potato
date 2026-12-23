@@ -12,6 +12,7 @@ const git = require('./lib/git');
 const shell = require('./lib/shell');
 const asked = require('./lib/asked');
 const approvals = require('./lib/approvals');
+const others = require('./lib/others');
 const { enter } = require('./lib/baseline');
 
 function decide(decision, reason) {
@@ -168,10 +169,13 @@ function deletedTests(cmd, cwd, root, testGlobs, ps) {
 
 rt.run(async () => {
   const input = await rt.readStdin();
+  // These are only noted: what they might write is for the gate to judge.
+  if (/^(Monitor$|mcp__)/.test(input.tool_name)) return others.noteCommand(rt.findRoot(input.cwd), input.session_id || 'none', input.tool_name, input.tool_input || {});
   const edited = input.tool_input && (input.tool_input.file_path || input.tool_input.notebook_path);
   // A file is guarded by the worktree it is in, which need not be the one Claude is in.
   const root = enter(input, edited && path.dirname(path.resolve(input.cwd || '', edited)));
   const sid = input.session_id || 'none';
+  others.noteCommand(root, sid, String(input.tool_name), input.tool_input || {});
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid);
   const mode = state ? state.mode : rt.defaultMode(cfg);

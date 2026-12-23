@@ -89,7 +89,7 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 
 | Path | | Deleted |
 |---|---|---|
-| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, a hash of each file that was already uncommitted or that a green gate passed, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
+| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, whether it ran a command that may write files, a hash of each file that was already uncommitted or that a green gate passed, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
 | `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
 | `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | entries after 90 days |

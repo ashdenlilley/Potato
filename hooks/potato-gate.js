@@ -20,6 +20,8 @@ const humanNotes = require('./lib/notes');
 const loop = require('./lib/loop');
 const approvals = require('./lib/approvals');
 const logicOf = require('./lib/logic');
+const others = require('./lib/others');
+const background = require('./lib/background');
 const { potato } = require('./lib/command');
 
 const BUDGET_MS = 1000 * 1000;
@@ -66,6 +68,7 @@ function rulesOnlyAdded(root, base) {
 
 // Returns { kind, out }: kind is off, clean, red, released, advised, ask or green; out is what the hook prints.
 // detail is what an advised red would tell the agent.
+// Kind is waiting when background work has to end first: nothing was run, certified or counted as an attempt.
 // Kind is moved when the checks passed but files changed under them, so what passed is not what is there now.
 // In a loop the report and the large-change review are left to the loop's own audit phase.
 // away: this is a tree Claude left. again: the second pass, after files changed during the first.
@@ -109,6 +112,23 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   // "Already handed back" is specific to this tree and these open corrections; anything new is gated again.
   const settledKey = (print) => `${print}|${open.map((e) => e.id).sort().join(',')}`;
   if (!state.reportDue && (settledKey(fp) === state.releasedAt || settledKey(fp) === state.advisedAt)) return { kind: 'clean' };
+
+  const bg = background.pending(input, state.waiting || {}, { shells: !looping });
+  state.waiting = bg.seen;
+  if (bg.tasks.length) {
+    rt.saveSession(root, sid, state);
+    return { kind: 'waiting', out: bg.fresh ? { systemMessage: background.describe(bg.tasks) } : null };
+  }
+  // A loop's session is the one doing the work, and an open correction is this session's to answer.
+  const files = looping || open.length ? null : others.theirs(root, sid, state);
+  if (files) {
+    const list = `${files.slice(0, 8).join(', ')}${files.length > 8 ? ', …' : ''}`;
+    state.noted = state.noted || [];
+    if (state.noted.includes(`others ${list}`)) return { kind: 'clean' };
+    state.noted.push(`others ${list}`);
+    rt.saveSession(root, sid, state);
+    return { kind: 'clean', out: { systemMessage: `potato: this session changed nothing, so it is not held up over files another open session changed: ${list}. They were not checked here.` } };
+  }
 
   const kind = (p) => (rules.matchAny(p, cfg.gate.nonCode) || p.startsWith('.potato/') ? null : rules.matchAny(p, cfg.guard.tests) ? 'test' : 'src');
   const problems = [];
@@ -578,12 +598,12 @@ rt.run(async () => {
   tellOnce(root, sid, cfg, res, joined, slow);
   // Moving to another worktree does not finish the work in the one that was left.
   for (const left of res.kind === 'off' ? [] : baselineRun.owed(root, sid)) {
-    if (holds(res)) break;
+    if (holds(res) || res.kind === 'waiting') break;
     const leftCfg = rt.loadConfig(left);
     const leftSlow = [];
     const its = await gate(input, left, sid, leftCfg, looping, rt.loadSession(left, sid), { started, slow: leftSlow, away: true });
     if (leftSlow.length) tellOnce(left, sid, leftCfg, its, null, leftSlow);
-    if (!holds(its) && its.kind !== 'moved') baselineRun.settle(root, sid, left);
+    if (!holds(its) && !['moved', 'waiting'].includes(its.kind)) baselineRun.settle(root, sid, left);
     res = together(res, its, left);
   }
   const out = looping ? loop.afterGate(loopRoot, sid, cfg, input, res) : res.out;
