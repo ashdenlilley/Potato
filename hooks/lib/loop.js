@@ -302,6 +302,7 @@ function afterGate(root, sid, cfg, input, res) {
     if (loop.nudges > MAX_NUDGES) return finish(`the ${loop.phase} phase was still not done after ${MAX_NUDGES} reminders (${why})`);
     return keep(`potato loop: the ${loop.phase} phase is not done: ${why}.\n\n${prompt(loop)}`);
   };
+  if (res.kind === 'moved') return nudge('files changed while the checks ran, so the gate has not passed on them');
   if (!note.trim()) return nudge(`${rel} is missing or empty`);
   if (loop.tdd && loop.phase === 'build' && !RED_LINE.test(note)) return nudge(`${rel} has no \`Red:\` line naming the failing run seen before the fix`);
   const agent = AGENT[loop.phase];

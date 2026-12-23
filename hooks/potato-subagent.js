@@ -4,13 +4,14 @@
 
 const rt = require('./lib/runtime');
 const instructions = require('./lib/instructions');
+const { enter } = require('./lib/baseline');
 
 const READ_ONLY = /^(Explore|Plan|claude-code-guide|statusline-setup|web-fetch)$/i;
 const OWN_FORMAT = /^(potato:)?(reviewer|trimmer)$/i;
 
 rt.run(async () => {
   const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
+  const root = enter(input);
   const state = rt.loadSession(root, input.session_id || 'none');
   const mode = state ? state.mode : rt.defaultMode(rt.loadConfig(root));
   const type = input.agent_type || '';

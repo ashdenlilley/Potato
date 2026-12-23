@@ -10,13 +10,18 @@ const summary = require('./lib/summary');
 
 rt.run(async () => {
   const input = await rt.readStdin(500);
-  const root = rt.findRoot(input.cwd);
+  // The project the session was for, also when it ends in another worktree.
+  const at = rt.findRoot(input.cwd);
+  const root = rt.homeRoot(at);
+  const trees = [...new Set([root, at])];
   const sid = input.session_id || 'none';
   // A fragile loop lives in its session; once that ends (or is cleared) nothing would ever continue it.
-  const lp = loop.active(root);
-  if (lp && lp.kind === 'fragile' && lp.owner === sid) loop.end(root, lp, `its session ended (${input.reason || 'exit'})`);
+  for (const r of trees) {
+    const lp = loop.active(r);
+    if (lp && lp.kind === 'fragile' && lp.owner === sid) loop.end(r, lp, `its session ended (${input.reason || 'exit'})`);
+  }
   if (!summary.optedIn() || !rt.notionToken() || !rt.userOption('notion_page')) return;
-  const worked = rt.readEvents(root).some((e) => e.sid === sid && (e.type === 'gate' || e.type === 'correction'));
+  const worked = trees.flatMap((r) => rt.readEvents(r)).some((e) => e.sid === sid && (e.type === 'gate' || e.type === 'correction'));
   if (!worked) return;
   const child = spawn(process.execPath, [path.join(__dirname, 'lib', 'summary.js'), root], {
     detached: true,

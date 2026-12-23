@@ -10,14 +10,16 @@ const rules = require('./lib/rules');
 const detect = require('./lib/detect');
 const checks = require('./lib/checks');
 const prose = require('./lib/prose');
+const { enter } = require('./lib/baseline');
 
 rt.run(async () => {
   const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
   const sid = input.session_id || 'none';
   const ti = input.tool_input || {};
   const file = ti.file_path || ti.notebook_path;
   if (!file) return;
+  // A file is checked by the worktree it is in, which need not be the one Claude is in.
+  const root = enter(input, path.dirname(path.resolve(input.cwd || '', file)));
   const rel = rt.relTo(root, path.resolve(input.cwd || root, file));
   if (rel.startsWith('..')) return;
   rt.recordTouched(root, sid, rel);

@@ -56,9 +56,10 @@ function rulesOnlyAdded(root, base) {
 }
 
 // Returns { kind, out }: kind is off, clean, red, released, advised, ask or green; out is what the hook prints.
+// Kind is moved when the checks passed but files changed under them, so what passed is not what is there now.
 // In a loop the report and the large-change review are left to the loop's own audit phase.
-async function gate(input, root, sid, cfg, looping, state) {
-  const started = Date.now();
+// away: this is a tree Claude left. again: the second pass, after files changed during the first.
+async function gate(input, root, sid, cfg, looping, state, { started = Date.now(), away, again } = {}) {
   const touched = rt.readTouched(root, sid);
   const fp = git.fingerprint(root, touched);
   const mode = state.mode;
@@ -70,6 +71,8 @@ async function gate(input, root, sid, cfg, looping, state) {
   // (caches) are not the agent's work, and a tree that only gained them has not changed.
   const reportOnly = cfg.gate.preexisting === 'report';
   let known = reportOnly ? baselineRun.load(root, sid) : null;
+  // Only the tree the session started in had that run. It holds for a worktree that began at the same commit.
+  if (reportOnly && !known && state.home && baseline.head === ((rt.loadSession(state.home, sid) || {}).baseline || {}).head) known = baselineRun.load(state.home, sid);
   if (known && known.done && known.clean) {
     if (state.lastGreen === known.fpStart) state.lastGreen = known.fpEnd;
     baseline.dirty = [...new Set((baseline.dirty || []).concat(known.artefacts || []))];
@@ -77,7 +80,8 @@ async function gate(input, root, sid, cfg, looping, state) {
     for (const p of known.artefacts || []) if (baseline.seen) delete baseline.seen[p];
   }
 
-  const open = ledger.listOpen(root, sid);
+  // Open corrections are the session's, so the tree Claude is in answers for them.
+  const open = away ? [] : ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
   if (!dirty && !open.length && !state.reportDue) return { kind: 'clean' };
   // "Already handed back" is specific to this tree and these open corrections; anything new is gated again.
@@ -95,8 +99,11 @@ async function gate(input, root, sid, cfg, looping, state) {
   let glance = [];
   let sums = null;
   let ranFull = false;
+  let fpEnd = fp;
+  let shifted = []; // files that changed while the checks ran, less those the checks write themselves
 
   if (dirty) {
+    const atStart = git.snapshot(root, touched);
     const plan = detect.resolve(root, cfg);
     // Files moved with a plain mv are paired as moves, so their old lines are not new and a moved test is not deleted.
     const scan = git.withMoveIndex(root, base, git.createdFiles(root, state), (env) => {
@@ -189,7 +196,7 @@ async function gate(input, root, sid, cfg, looping, state) {
     let testRed = false;
     for (const original of nonCodeOnly ? [] : plan.checks) {
       if (already.has(original.name)) {
-        ran.push({ name: original.name, kind: original.kind, run: original.run, ok: true, ms: 0, reused: true });
+        ran.push({ name: original.name, kind: original.kind, run: original.run, ok: true, ms: 0, reused: true, at: atStart });
         continue;
       }
       let check = original;
@@ -203,12 +210,20 @@ async function gate(input, root, sid, cfg, looping, state) {
         waiting.push(check.name);
         continue;
       }
+      // The first pass already ran this on the tree as it is now.
+      const kept = again && again.kept.find((r) => r.name === check.name && r.run === check.run);
+      if (kept) {
+        ran.push(kept);
+        continue;
+      }
       const budgetMs = BUDGET_MS - (Date.now() - started);
       if (budgetMs < 5000) {
         problems.push({ name: check.name, body: `Not run: the gate ran out of time. Make the earlier checks faster or raise gate.checkTimeout in .potato/config.json.` });
         continue;
       }
+      const at = git.snapshot(root, touched);
       const res = checks.runCheck(root, check, { timeout: cfg.gate.checkTimeout, outputChars: cfg.gate.outputChars, budgetMs });
+      res.at = at;
       ran.push(res);
       if (res.ok) continue;
       if (reportOnly) {
@@ -228,6 +243,34 @@ async function gate(input, root, sid, cfg, looping, state) {
       problems.push({ name: `${res.name}  \`${res.run}\`  (${res.timedOut ? 'timed out' : 'exit ' + res.code}, ${secs(res.ms)})`, body: res.output });
       if (later) testRed = true;
       else staticRed = true;
+    }
+    // Green counts for the tree the checks started on. The fingerprint comes first, so a change after it is either
+    // seen in the snapshot or makes the next gate run.
+    fpEnd = git.fingerprint(root, touched);
+    const edited = rt.readTouched(root, sid);
+    const now = git.snapshot(root, edited);
+    const own = new Set(state.outputs || []);
+    shifted = git.differing(atStart, now).filter((p) => !own.has(p));
+    if (shifted.length && !problems.length) {
+      // Checks write files too. One that settles (a formatter, a new snapshot or build) is the same after a second
+      // pass. One written anew each time (a report with a date in it) changes in both passes, and from then on is known
+      // to be the checks' own. For code and tracked files, which a person may be typing in, that takes two gates; a
+      // file an edit tool wrote is never the checks' own.
+      const before = state.moving || [];
+      const written = shifted.filter((p) => {
+        if (edited.includes(p)) return false;
+        const twice = !!again && again.shifted.includes(p);
+        return String(now[p]).startsWith('?') && !rules.isCode(p) ? twice || before.includes(p) : twice && before.includes(p);
+      });
+      state.outputs = [...own, ...written];
+      shifted = shifted.filter((p) => !written.includes(p));
+      if (shifted.length && !again && Date.now() - started < BUDGET_MS / 2) {
+        // Judge the tree again as it is now, keeping what already ran on it. Docs cannot turn a check red.
+        const matters = (p) => !state.outputs.includes(p) && !(cfg.gate.skipNonCode && rules.matchAny(p, cfg.gate.nonCode));
+        const kept = ran.filter((r) => r.ok && !git.differing(r.at, now).some(matters));
+        return gate(input, root, sid, cfg, looping, state, { started, away, again: { shifted, kept } });
+      }
+      state.moving = shifted;
     }
     // Everything the baseline run found red, whether or not a scoped gate happened to run it again.
     if (reportOnly && known && known.done)
@@ -262,7 +305,7 @@ async function gate(input, root, sid, cfg, looping, state) {
 
     if (mode === 'advise') {
       state.blocks = 0;
-      state.advisedAt = settledKey(git.fingerprint(root, touched));
+      state.advisedAt = settledKey(shifted.length ? fp : git.fingerprint(root, touched));
       state.gate = { result: 'red', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'advised', failed, ms: tookMs });
@@ -291,7 +334,7 @@ async function gate(input, root, sid, cfg, looping, state) {
       if (!ledger.listDebt(root).some((d) => d.auto && d.what === what))
         ledger.addDebt(root, { what, upgrade: 'before this work is merged or built on', auto: true });
       state.blocks = 0;
-      state.releasedAt = settledKey(git.fingerprint(root, touched));
+      state.releasedAt = settledKey(shifted.length ? fp : git.fingerprint(root, touched));
       state.gate = { result: 'released', at: Date.now(), failed };
       rt.saveSession(root, sid, state);
       rt.logEvent(root, { sid, type: 'gate', result: 'released', failed, ms: tookMs });
@@ -318,8 +361,17 @@ async function gate(input, root, sid, cfg, looping, state) {
     };
   }
 
+  if (shifted.length) {
+    const what = `${shifted.slice(0, 5).join(', ')}${shifted.length > 5 ? ', …' : ''}`;
+    state.gate = { result: 'red', at: Date.now(), failed: ['files changed during the checks'] };
+    rt.saveSession(root, sid, state);
+    rt.logEvent(root, { sid, type: 'gate', result: 'moved', files: shifted.slice(0, 20), ms: tookMs });
+    return { kind: 'moved', out: { systemMessage: `potato: nothing failed, but ${what} changed while the checks ran, so this work is not verified. The checks run again when the agent next stops.` } };
+  }
+
   const firstTry = !state.blocks;
-  state.lastGreen = dirty ? git.fingerprint(root, touched) : fp;
+  state.lastGreen = fpEnd;
+  delete state.moving;
   state.blocks = 0;
   delete state.releasedAt;
   delete state.advisedAt;
@@ -407,8 +459,10 @@ function tellOnce(root, sid, cfg, res, joined) {
   if (res.kind === 'off') return;
   const said = [];
   if (joined) {
+    const moved = rt.homeRoot(root) !== root;
     const left = joined.length ? `. Already uncommitted and not gated: ${joined.slice(0, 8).join(', ')}${joined.length > 8 ? ', …' : ''}` : '';
-    said.push(['joined', `potato: it was not running when this session started, so it measures from here and cannot tell what changed before${left}.`]);
+    if (!moved) said.push(['joined', `potato: it was not running when this session started, so it measures from here and cannot tell what changed before${left}.`]);
+    else if (left) said.push(['joined', `potato: this session moved to ${root}, where potato measures from the moment it arrived${left}.`]);
   }
   if (cfg.error) {
     const mode = process.env.POTATO_MODE ? ' (the mode comes from POTATO_MODE, not the file)' : '';
@@ -428,16 +482,42 @@ function tellOnce(root, sid, cfg, res, joined) {
   res.out = { ...(res.out || {}), systemMessage: [res.out && res.out.systemMessage, ...fresh.map(([, msg]) => msg)].filter(Boolean).join('\n') };
 }
 
+const holds = (res) => !!(res.out && res.out.decision === 'block');
+
+// One answer for the tree Claude is in and one it left. The later one decides, unless it had nothing to say.
+function together(res, its, left) {
+  if (!its.out) return res;
+  const out = { ...res.out, ...its.out };
+  const about = (text) => `In ${left}, a worktree this session changed and then left:\n${text}`;
+  const join = (a, b) => [a, b && about(b)].filter(Boolean).join('\n');
+  const said = join(res.out && res.out.systemMessage, its.out.systemMessage);
+  if (said) out.systemMessage = said;
+  if (out.reason) out.reason = `${about(out.reason)}\n\nThe files and checks above are in that worktree. Go back there to fix them.`;
+  const context = (o) => o && o.hookSpecificOutput && o.hookSpecificOutput.additionalContext;
+  if (context(its.out)) out.hookSpecificOutput = { hookEventName: 'Stop', additionalContext: join(context(res.out), context(its.out)) };
+  return { kind: its.kind === 'green' || its.kind === 'clean' ? res.kind : its.kind, out };
+}
+
 rt.run(async () => {
   const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
+  const started = Date.now();
+  const root = baselineRun.enter(input);
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
-  const looping = loop.owns(loop.load(root), sid);
+  // A loop stays with the tree it was started in, wherever its session is now.
+  const loopRoot = [root, rt.homeRoot(root)].find((r) => loop.owns(loop.load(r), sid));
+  const looping = !!loopRoot;
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
-  const joined = state.mode !== 'off' && baselineRun.ensure(root, sid, state);
-  const res = await gate(input, root, sid, cfg, looping, state);
+  const joined = state.mode !== 'off' && (baselineRun.ensure(root, sid, state) || state.leftOut);
+  let res = await gate(input, root, sid, cfg, looping, state, { started });
   tellOnce(root, sid, cfg, res, joined);
-  const out = looping ? loop.afterGate(root, sid, cfg, input, res) : res.out;
+  // Moving to another worktree does not finish the work in the one that was left.
+  for (const left of res.kind === 'off' ? [] : baselineRun.owed(root, sid)) {
+    if (holds(res)) break;
+    const its = await gate(input, left, sid, rt.loadConfig(left), looping, rt.loadSession(left, sid), { started, away: true });
+    if (!holds(its) && its.kind !== 'moved') baselineRun.settle(root, sid, left);
+    res = together(res, its, left);
+  }
+  const out = looping ? loop.afterGate(loopRoot, sid, cfg, input, res) : res.out;
   if (out) rt.emit(out);
 });

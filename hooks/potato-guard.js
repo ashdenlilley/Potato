@@ -10,6 +10,7 @@ const deps = require('./lib/deps');
 const git = require('./lib/git');
 const shell = require('./lib/shell');
 const asked = require('./lib/asked');
+const { enter } = require('./lib/baseline');
 
 function decide(decision, reason) {
   rt.emit({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason } });
@@ -147,7 +148,9 @@ function deletedTests(cmd, cwd, root, testGlobs, ps) {
 
 rt.run(async () => {
   const input = await rt.readStdin();
-  const root = rt.findRoot(input.cwd);
+  const edited = input.tool_input && (input.tool_input.file_path || input.tool_input.notebook_path);
+  // A file is guarded by the worktree it is in, which need not be the one Claude is in.
+  const root = enter(input, edited && path.dirname(path.resolve(input.cwd || '', edited)));
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid);

@@ -140,7 +140,7 @@ Whether publishing is on is read from the plugin option each time and never from
 |---|---|
 | `POTATO_MODE` | Default mode, over the one in `config.json`. |
 | `POTATO_MAP=0` | No codebase map at session start. |
-| `POTATO_STATE_DIR` | Use this directory for the project's local state. |
+| `POTATO_STATE_DIR` | Use this directory for the project's local state. Linked worktrees get a folder each under `worktrees/`. |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own setting. Potato's local files follow it. |
 | `POTATO_CLAUDE` | The `claude` program the indestructible loop starts. |
 | `POTATO_LOOP_BACKOFF_MS` | First wait after a loop session that made no progress (default 30000). |

@@ -19,6 +19,9 @@
 - On Windows, a check that times out no longer leaves its test runner and other child processes running.
 - A linter run on an edit that takes too long, and any check or linter that prints too much, no longer leaves its child processes running.
 - A file you had already changed when the session started is now gated once something changes it again. Before, a change made to it through the shell escaped the rules and the test-first check for the whole session.
+- **The gate no longer passes code it never checked** in two cases:
+  - When Claude enters another git worktree during a session, edits there are now linted, guarded and gated in that worktree. Before, Potato kept watching only the one the session started in. A tree left with ungated changes is still gated at the next stop.
+  - When files change while the checks run, the gate checks again instead of calling the new state green. If they keep changing it says the work is not verified. Files the checks write themselves do not count.
 - One damaged line in the local activity log no longer makes the summary report no activity at all.
 
 ## 0.7.0 (2026-12-10)

@@ -3,6 +3,7 @@
 // those are, the checks run once when the session starts, in the background, and what was already
 // failing is written down. Run as: node baseline.js <root> <session id>
 
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const rt = require('./runtime');
@@ -72,7 +73,49 @@ function ensure(root, sid, state) {
   return dirty;
 }
 
-module.exports = { file, load, wait, runBaseline, ensure };
+// Which trees a session worked in, kept with the tree it started in: { at, owed }. `owed` are the ones it left with
+// changes no gate had passed.
+const trailFile = (home, sid) => rt.sidecar(home, sid, 'trees');
+const trail = (home, sid) => rt.readJson(trailFile(home, sid), { at: home, owed: [] });
+
+// The root for a hook that judges work: that of `dir`, by default where Claude is. The first time a session works in
+// another worktree its baseline is taken there, before the first change where a tool call is what got us here.
+function enter(input, dir) {
+  const root = rt.findRoot(dir || input.cwd);
+  const home = rt.homeRoot(root);
+  const sid = input.session_id || 'none';
+  if (root !== home && !rt.loadSession(root, sid)) {
+    const from = rt.loadSession(home, sid) || { mode: rt.defaultMode(rt.loadConfig(root)), prompts: 0 };
+    const state = { ...rt.shared(from), blocks: 0, home };
+    // In a worktree added since the session began, nothing uncommitted was there before the session.
+    if (rt.workTree(root).made > Date.parse(from.startedAt)) {
+      state.startedAt = from.startedAt;
+      state.baseline = { head: git.head(root), dirty: [], seen: {} };
+      state.lastGreen = git.status(root).length ? null : git.fingerprint(root, []);
+    } else state.leftOut = ensure(root, sid, state);
+    rt.saveSession(root, sid, state);
+  }
+  if (input.agent_id) return root; // a subagent in a worktree of its own has not moved the session
+  const t = trail(home, sid);
+  if (t.at === root) return root;
+  // Judged at the moment of leaving. What changes there later is most likely somebody else's: a second worktree is
+  // what people use to keep out of each other's way.
+  const state = rt.loadSession(t.at, sid);
+  const owes = state && state.baseline && fs.existsSync(t.at) && git.fingerprint(t.at, rt.readTouched(t.at, sid)) !== state.lastGreen;
+  rt.writeJson(trailFile(home, sid), { at: root, owed: t.owed.filter((r) => r !== t.at && r !== root).concat(owes ? t.at : []) });
+  return root;
+}
+
+// The trees still owed a gate that exist: one that was removed holds nothing to check.
+const owed = (root, sid) => trail(rt.homeRoot(root), sid).owed.filter((r) => r !== root && fs.existsSync(r));
+
+function settle(root, sid, done) {
+  const home = rt.homeRoot(root);
+  const t = trail(home, sid);
+  rt.writeJson(trailFile(home, sid), { ...t, owed: t.owed.filter((r) => r !== done) });
+}
+
+module.exports = { file, load, wait, runBaseline, ensure, enter, owed, settle };
 
 if (require.main === module) {
   try {

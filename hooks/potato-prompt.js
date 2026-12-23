@@ -23,7 +23,7 @@ const reminder = (confirm) =>
 rt.run(async () => {
   const input = await rt.readStdin();
   const prompt = String(input.prompt || '');
-  const root = rt.findRoot(input.cwd);
+  const root = baselineRun.enter(input);
   const sid = input.session_id || 'none';
   const cfg = rt.loadConfig(root);
   const state = rt.loadSession(root, sid) || { mode: rt.defaultMode(cfg), prompts: 0, blocks: 0 };
@@ -32,19 +32,21 @@ rt.run(async () => {
 
   // The loop's commands answer the human directly and never reach the model, except a fragile start,
   // whose first phase is this turn's work.
+  const home = rt.homeRoot(root);
   const lp = prompt.trim().match(LOOP);
   if (lp) {
     const kind = (lp[1] || '').toLowerCase();
     const arg = (lp[2] || '').trim();
     const tell = (reason) => rt.emit({ decision: 'block', reason });
     if (!kind) {
-      const cur = loop.active(root);
+      const at = [root, home].find((r) => loop.active(r)) || root;
+      const cur = loop.active(at);
       if (/^(off|stop)$/i.test(arg)) {
         if (!cur) return tell('potato loop: none is running.');
-        loop.stop(root, cur);
+        loop.stop(at, cur);
         return tell(`potato loop stopped in cycle ${cur.cycle} (${cur.phase}). ${cur.kind === 'indestructible' ? 'The session it is running finishes its turn and is not continued. ' : ''}The work is on branch ${cur.branch}.`);
       }
-      if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(root)));
+      if (!arg || /^status$/i.test(arg)) return tell(loop.describe(loop.load(at)));
       return tell('potato loop: use /potato loop-fragile [goal], /potato loop-indestructible [goal], /potato loop off or /potato loop status.');
     }
     const r = loop.start(root, { kind, goal: arg, sid, input });
@@ -76,6 +78,7 @@ rt.run(async () => {
     delete state.releasedAt;
     delete state.advisedAt;
     rt.saveSession(root, sid, state);
+    rt.shareSession(sid, state);
     rt.logEvent(root, { sid, type: 'mode', mode: arg });
     if (arg === 'off') rt.emitContext('UserPromptSubmit', 'POTATO MODE OFF. Gates, guards and edit checks are disabled for this session. Tell the user in one line.');
     else if (was === 'off') rt.emitContext('UserPromptSubmit', instructions.full(arg, root, cfg, detect.resolve(root, cfg)));
@@ -92,9 +95,10 @@ rt.run(async () => {
   state.prompt = prompt.slice(0, 4000);
   const first = state.prompts === 1;
   rt.saveSession(root, sid, state);
+  rt.shareSession(sid, state);
   if (state.mode === 'off') return;
   // A loop settles its seams in its own phases, which carry the same rules.
-  const tdd = cfg.tdd.enabled && !loop.owns(loop.load(root), sid) ? reminder(cfg.tdd.confirm) : '';
+  const tdd = cfg.tdd.enabled && ![root, home].some((r) => loop.owns(loop.load(r), sid)) ? reminder(cfg.tdd.confirm) : '';
   const tell = (text) => rt.emitContext('UserPromptSubmit', [text, tdd].filter(Boolean).join('\n\n'));
   if (first || !ledger.looksLikeCorrection(prompt)) {
     if (tdd) tell('');

@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { stateDir, readJson, writeJson } = require('./runtime');
+const { stateDir, mainRoot, readJson, writeJson } = require('./runtime');
 const { loadRules } = require('./rules');
 
 const LAYERS = ['codebase', 'static', 'verification', 'prose', 'human'];
@@ -39,8 +39,9 @@ function looksLikeCorrection(prompt) {
   return lasting.some((s) => CORRECTION.some((re) => re.test(s)));
 }
 
+// One place for all worktrees: a correction given in one is often resolved from another.
 function openDir(root) {
-  return path.join(stateDir(root), 'open');
+  return path.join(stateDir(mainRoot(root)), 'open');
 }
 
 function ledgerDir(root) {
