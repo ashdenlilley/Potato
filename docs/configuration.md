@@ -27,7 +27,7 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
   "gate": { "maxAttempts": 5, "outputChars": 3000, "checkTimeout": 300,
             "preexisting": "fix", "skipNonCode": true, "nonCode": [],
             "scope": "changed", "reuse": true, "fullEvery": 5 },
-  "ratchet": { "promote": "now" },
+  "ratchet": { "promote": "now", "block": false },
   "guard": { "allow": [], "exclude": [], "protected": [], "tests": [], "dependencies": "ask" },
   "prose": { "files": ["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md"], "budget": 200 },
   "review": { "suggestAtLines": 400 },
@@ -44,9 +44,10 @@ All settings are optional. Apart from `checks`, `extraChecks` and `onEdit`, the 
 - `guard.allow` lists suppression kinds to permit everywhere, for example `"rust-allow"` or `"ts-ignore"`. The guard names the kind when it asks or refuses. `guard.exclude` lists paths the suppression guard skips. `guard.protected` and `guard.tests` add to the built-in globs.
 - `guard.dependencies: "allow"` turns the dependency guard off.
 - `prose.budget` is the line count above which an instruction file is reported.
+- `ratchet.block: true` keeps the agent from finishing while a [correction](how-it-works.md#the-ratchet) is open. In `strict` mode and in the loop it always does. It has no effect with `promote: "later"`.
 - `review.suggestAtLines: 0` turns the reviewer prompt off.
 - `loop.maxCycles` and `loop.maxCost` (US dollars, indestructible only) cap [the loop](loop-and-test-first.md#the-loop). `maxCycles: 0` means no cap. The indestructible loop does not start until `maxCost`, or `--max-cost` when starting it, sets an amount. `loop.maxRedCycles` is how many cycles in a row may end with the gate red before the loop stops; `0` never stops for that.
-- `tdd.enabled: false` turns [test-first](loop-and-test-first.md#test-first) off: the per-prompt reminder, the gate's test check and the loop's seams phase. `tdd.confirm: true` has the agent wait for your yes to its seams before coding in an ordinary session; the loop never waits.
+- `tdd.enabled: false` turns [test-first](loop-and-test-first.md#test-first) off: the reminder at session start, the gate's test check and the loop's seams phase. `tdd.confirm: true` has the agent wait for your yes to its seams before coding in an ordinary session; the loop never waits.
 
 A setting that cannot be used falls back to its default, and you are told which one. On/off settings take `true` or `false` without quotes; `"false"` in quotes is not off. The loop does not start on such a file.
 
@@ -70,7 +71,7 @@ Six settings trade assurance for time and tokens. `skipNonCode`, `scope`, `reuse
 | `gate.reuse` | `true` | `potato doctor` runs the gate's checks exactly as the gate does. What was green there is not run again at the gate while the tree is identical to the one doctor saw. The gate's line says which results were reused. An agent's own `npm test` is never reused: only doctor has the gate's environment and timeout. | A file git ignores (`.env`, a build output) can change between doctor and the gate without the tree counting as changed; the gate's own "already verified" check has the same blind spot. Set `false` to always run. |
 | `gate.fullEvery` | `5` | After this many scoped green gates in a session, the next gate runs every check in full. | One full run of the suite every sixth gate. Set `0` to scope every gate after the first. |
 | `gate.preexisting` | `"fix"`: any red check blocks | `"report"`: only failures this session caused block. The checks run once in the background when the session starts; what was already failing is reported once and recorded as debt. | A suite that was red stays red. If there is no trusted baseline (the run had not finished or overlapped the agent's edits), the gate blocks as usual. |
-| `ratchet.promote` | `"now"`: the agent turns a correction into a check before the turn ends | `"later"`: the correction is logged to `.potato/backlog/` (committed, with the first 300 characters of your message) and the turn carries on. `/potato:promote` clears the backlog, by default through a subagent on a smaller model. | Until the backlog is cleared, the correction lives only in the code the agent changed. Only cheaper when the promoter costs much less than the working model. |
+| `ratchet.promote` | `"now"`: the agent is asked to turn a correction into a check in the same session | `"later"`: the correction is logged to `.potato/backlog/` (committed, with the first 300 characters of your message) and the turn carries on. `/potato:promote` clears the backlog, by default through a subagent on a smaller model. | Until the backlog is cleared, the correction lives only in the code the agent changed. Only cheaper when the promoter costs much less than the working model. |
 
 ## Files
 
@@ -80,7 +81,7 @@ In your repository, meant to be committed and shared by every teammate and cloud
 |---|---|
 | `.potato/config.json`, `.potato/rules.json` | Settings and pattern rules. Protected files: the agent asks before it edits them, or creates `config.json` by hand. |
 | `.potato/ledger/`, `.potato/backlog/` | Lessons, and corrections waiting to become checks. Both hold the first 300 characters of the message that corrected the agent. |
-| `.potato/debt/` | Shortcuts on record, some written by the gate itself, and the suppressions you approved. |
+| `.potato/debt/` | Shortcuts and "no test" exceptions on record, some written by the gate itself, and the suppressions you approved. |
 | `.potato/loop/` | The notes of each loop cycle. The loop commits them. |
 | `.potato/check.js` | The rule runner, copied in by `potato init` so CI and people without the plugin run the same rules. |
 
@@ -88,7 +89,7 @@ On your machine only, in `~/.claude/potato/` (under `CLAUDE_CONFIG_DIR` if you s
 
 | Path | | Deleted |
 |---|---|---|
-| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, a hash of each file that was already uncommitted, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
+| `projects/<key>/sessions/` | One set of files per session: mode, gate state, files touched, a hash of each file that was already uncommitted or that a green gate passed, the first 4,000 characters of the latest prompt, what Potato put into context, the lines of suppressions you were asked about, and the background baseline | after 14 days |
 | `projects/<key>/open/` | Open corrections, with the first 300 characters of your message | when resolved, or after 14 days |
 | `projects/<key>/logs/` | Full output of failed checks. Also the command and full output of folded commands, unless Claude Code gives the session a scratchpad directory, which is used instead | after 14 days |
 | `projects/<key>/events.jsonl` | Activity: gate results, guard decisions with the file or command they were about, corrections, loop events, Notion results | entries after 90 days |

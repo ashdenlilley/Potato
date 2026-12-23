@@ -19,6 +19,7 @@ const reuse = require('./lib/reuse');
 const humanNotes = require('./lib/notes');
 const loop = require('./lib/loop');
 const approvals = require('./lib/approvals');
+const logicOf = require('./lib/logic');
 const { potato } = require('./lib/command');
 
 const BUDGET_MS = 1000 * 1000;
@@ -91,7 +92,8 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   }
 
   // Open corrections are the session's, so the tree Claude is in answers for them.
-  const open = away ? [] : ledger.listOpen(root, sid);
+  // Telling a correction from an instruction is a guess, so it holds nobody up unless that was asked for.
+  const open = away || !(cfg.ratchet.block || mode === 'strict' || looping) ? [] : ledger.listOpen(root, sid);
   const dirty = fp !== state.lastGreen;
   // Whether a check has passed on this work: a pass on which none ran leaves that as it was.
   const standing = (checked) => ({ result: checked ? 'green' : 'unchecked', at: Date.now() });
@@ -210,18 +212,25 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
     const nonCodeOnly = cfg.gate.skipNonCode && delta.length > 0 && delta.every((p) => rules.matchAny(p, cfg.gate.nonCode));
 
     // Test-first, as far as a gate can see it: logic changed since the last green gate comes with a test change,
-    // or with a debt entry written since then that says why it has none.
+    // or with a debt entry that says why it has none. An entry covers the files it was written for while it is on record.
     if (cfg.tdd.enabled) {
       const live = delta.filter((p) => p in sums && sums[p] !== 'gone');
-      const logic = live.filter((p) => rules.isCode(p) && kind(p) === 'src');
-      const waived = live.some((p) => p.startsWith('.potato/debt/') && /^no test\b/i.test(String((rt.readJson(path.join(root, p), null) || {}).what)));
-      if (logic.length && !waived && !live.some((p) => kind(p) === 'test'))
+      const src = live.filter((p) => rules.isCode(p) && kind(p) === 'src');
+      const logic = src.length && !live.some((p) => kind(p) === 'test') ? logicOf.changed(root, base, src, { mine, state, cfg }) : [];
+      const waivers = { ...state.waivers };
+      for (const p of live) if (p.startsWith('.potato/debt/') && /^no test\b/i.test(String((rt.readJson(path.join(root, p), null) || {}).what))) waivers[p] = [...new Set(logic.concat(waivers[p] || []))];
+      state.waivers = Object.fromEntries(Object.entries(waivers).filter(([p]) => fs.existsSync(path.join(root, p))));
+      const waived = new Set(Object.values(state.waivers).flat());
+      const untested = logic.filter((p) => !waived.has(p));
+      const excused = state.noTests && mode !== 'strict' && !looping;
+      if (untested.length && excused) glance.push('you asked for no tests, so logic changed without one is let through in this session. Ask for tests to bring the check back.');
+      else if (untested.length)
         problems.push({
           name: 'tdd',
           body:
-            `logic changed with no test changed: ${logic.slice(0, 8).join(', ')}${logic.length > 8 ? ', …' : ''}\n` +
+            `logic changed with no test changed: ${untested.slice(0, 8).join(', ')}${untested.length > 8 ? ', …' : ''}\n` +
             `Write the failing test this change should have started from, at a seam ${cfg.tdd.confirm && !looping ? 'the human agreed' : 'you named'}, and see it pass.\n` +
-            'If no test can hold it (a rename, a pure refactor, generated code), put that on the record instead:\n' +
+            'If no test can hold it (a rename, a pure refactor, generated code), put that on the record once for these files instead:\n' +
             `  ${potato('debt add --what "no test: <why>" --upgrade "<when it needs one>"')}`,
         });
     }
@@ -423,7 +432,10 @@ async function gate(input, root, sid, cfg, looping, state, { started = Date.now(
   delete state.releasedAt;
   delete state.advisedAt;
   delete state.lastRed;
-  if (sums) state.verified = sums;
+  if (sums) {
+    state.verified = sums;
+    if (cfg.tdd.enabled) state.prints = logicOf.prints(root, Object.keys(sums).filter((p) => kind(p) === 'src'));
+  }
   if (ranFull) {
     state.fullGreen = true;
     state.scopedGreens = 0;

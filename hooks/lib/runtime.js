@@ -22,7 +22,8 @@ const DEFAULTS = {
   // fullEvery: after this many scoped green gates the next one runs every check in full (0 = never again).
   gate: { maxAttempts: 5, outputChars: 3000, checkTimeout: 300, preexisting: 'fix', skipNonCode: true, nonCode: [], scope: 'changed', reuse: true, fullEvery: 5 },
   // promote: 'now' has the agent turn a correction into a check in the same session; 'later' logs it to .potato/backlog/.
-  ratchet: { promote: 'now' },
+  // block: an open correction holds the agent at the Stop gate. Always so in strict mode and in a loop.
+  ratchet: { promote: 'now', block: false },
   guard: { allow: [], exclude: [], protected: [], tests: [], dependencies: 'ask' },
   prose: { files: ['CLAUDE.md', 'AGENTS.md', '.claude/CLAUDE.md'], budget: 200 },
   review: { suggestAtLines: 400 },
@@ -32,7 +33,7 @@ const DEFAULTS = {
   // The research-challenge-build-audit loop. 0 = no limit. maxCost is measured by the indestructible
   // driver only, which will not run without one.
   loop: { maxCycles: 0, maxCost: 0, maxRedCycles: 2 },
-  // Test-first: every prompt is reminded to name the seams, the gate refuses a logic change with no test change,
+  // Test-first: session start says to name the seams, the gate refuses a logic change with no test change,
   // and the loop names its seams before it researches. confirm: the agent also waits for the human's yes to the
   // seams in an ordinary session.
   tdd: { enabled: true, confirm: false },
@@ -360,7 +361,7 @@ function sessionFile(root, sid) {
 }
 
 // What belongs to the session and not to the tree: a mode set or a prompt given in one worktree holds in all.
-const shared = (s) => ({ mode: s.mode, prompt: s.prompt, prompts: s.prompts });
+const shared = (s) => ({ mode: s.mode, prompt: s.prompt, prompts: s.prompts, noTests: s.noTests });
 
 function loadSession(root, sid) {
   const state = readJson(sessionFile(root, sid), null);

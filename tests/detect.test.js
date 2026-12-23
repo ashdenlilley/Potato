@@ -59,6 +59,6 @@ test('the injected prose for every mode fits a small budget', () => {
   const p = project();
   for (const mode of ['advise', 'gate', 'strict']) {
     const words = instructions.full(mode, p.dir, rt.loadConfig(p.dir), plan(p)).split(/\s+/).length;
-    assert.ok(words < 420, `${mode}: ${words} words`);
+    assert.ok(words < 490, `${mode}: ${words} words`);
   }
 });

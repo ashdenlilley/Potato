@@ -124,7 +124,7 @@ test('worktree: a subfolder, a submodule or another repository does not move the
 });
 
 test('worktree: the mode, the prompt and open corrections go along, and potato in a subdirectory is found there', () => {
-  const p = repo();
+  const p = repo({}, { ratchet: { block: true } });
   const wt = p.worktree(`${p.dir}-wt`);
   const main = p.at(p.dir);
   const there = p.at(wt);

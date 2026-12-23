@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The test rule and the ratchet raise fewer false alarms.** A logic change still needs a test change, on by default.
+  - No test is asked for when only comments, docstrings, blank lines or type annotations changed, or when whole top-level functions were removed and nothing was added. [Where the line is](docs/loop-and-test-first.md#what-needs-no-test).
+  - "No tests please" in your prompt is honoured for the session, in `gate` and `advise` mode. You are told once.
+  - One "no test" debt entry now covers later changes to the same files in that session, so small exceptions no longer pile up files.
+  - The test-first reminder is given at session start, and again after a resume or compaction, not on every prompt.
+  - A correction is now a suggestion and does not hold up finishing. `"ratchet": { "block": true }` brings that back; `strict` mode and the loop always do it. Approvals, questions, the terms of a new task and pasted text are no longer taken for corrections.
 - **A rule with a runaway pattern no longer freezes potato.** A pattern such as `(a+)+$` could spin on one line until Claude Code cancelled the hook, and nothing was reported. A rule is now stopped after 2 seconds, and named with the file and line it was stopped at.
   - The Stop gate and the edit hook tell the human and do not block, because the agent did not write the rule. `potato check` and the CI runner fail, because a check that did not finish is not a pass.
   - `potato rule add` refuses such a pattern.

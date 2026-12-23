@@ -72,7 +72,7 @@ for (const name of ["it's a plugin", ...(WIN ? [] : ['cost $HOME'])])
     test(`${shell[0]}: the commands potato hands out run as written from "${name}"`, () => {
       const root = install(name);
       const p = project({ 'src/a.js': 'fetch(1)\n' });
-      config(p, { checks: [{ name: 'unit', kind: 'test', run: PASS }] });
+      config(p, { ratchet: { block: true }, checks: [{ name: 'unit', kind: 'test', run: PASS }] });
       const context = hookOf(root, p, 'potato-activate.js', { hook_event_name: 'SessionStart', source: 'startup' }).hookSpecificOutput.additionalContext;
       const [form] = spans(context);
       assert.match(form, / <command>$/);

@@ -35,7 +35,13 @@ const LOOP = {
 - New suppressions, skipped tests, new dependencies, and edits to check config or CI are refused. If one is needed, stop and say so.`,
 };
 
-const PROMOTE_NOW = `- A human correction is logged as c-<id>. Apply it, promote it as high as it holds, and record where:
+// Facts, not orders: this is read once, before anybody has said what the session is for.
+const testFirst = (mode, confirm) =>
+  `Test-first: the gate ${mode === 'advise' ? 'reports' : 'refuses'} a logic change with no test change (comments, types and removed functions need none). ` +
+  `Work starts by naming the seams, the public interfaces its tests will use, ${confirm ? "and getting the human's yes to them (with nobody to ask, they are stated)" : 'without waiting for an answer'}; ` +
+  'then one failing test at a time, each with only the code that passes it. The potato:tdd skill has the rest.';
+
+const PROMOTE_NOW = `- A human correction is logged as c-<id>. Apply it. If the lesson lasts beyond the task, promote it as high as it holds and record where:
   \`potato ledger resolve <id> --layer codebase|static|verification|prose|human --ref <file|rule:id> --lesson "<one line>"\`
   (prose/human need --why-not. Not a correction: \`potato ledger dismiss <id>\`. Caught it yourself: \`potato ledger add\`.)`;
 
@@ -91,7 +97,8 @@ function status(root, cfg, plan) {
   return rows.join('\n');
 }
 
-function full(mode, root, cfg, plan) {
+// untested: this session has no test-first line, because the human wants no tests or a loop has its own.
+function full(mode, root, cfg, plan, untested) {
   return [
     `POTATO MODE: ${mode}. You are trusted to work unattended because checks, not prose, hold the line.`,
     `\`potato <command>\` below is short for \`${potato('<command>')}\`.`,
@@ -100,6 +107,7 @@ function full(mode, root, cfg, plan) {
     cfg.gate.preexisting === 'report'
       ? LOOP[mode].replace('You cannot finish while lint, types or tests are red.', 'You cannot finish with a lint, type or test failure this session introduced. Failures that were already there are reported to the human, not yours to fix unless asked.')
       : LOOP[mode],
+    ...(cfg.tdd.enabled && !untested ? [testFirst(mode, cfg.tdd.confirm)] : []),
     `Ratchet:\n${cfg.ratchet.promote === 'later' ? PROMOTE_LATER : PROMOTE_NOW}\n${DEBT}`,
     cfg.report.required && mode !== 'advise' ? REPORT : REPORT.split('\n').slice(-1)[0],
     status(root, cfg, plan),

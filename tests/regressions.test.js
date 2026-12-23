@@ -63,7 +63,7 @@ test('before the first commit, editing a staged file still triggers the gate', (
 
 test('after a release, a new correction on the same tree is still enforced', () => {
   const p = project();
-  config(p, { checks: [{ name: 'unit', kind: 'test', run: FAIL }], gate: { maxAttempts: 1 } });
+  config(p, { ratchet: { block: true }, checks: [{ name: 'unit', kind: 'test', run: FAIL }], gate: { maxAttempts: 1 } });
   start(p);
   write(p.dir, { 'x.js': '1\n' });
   stop(p);
